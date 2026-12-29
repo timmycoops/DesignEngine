@@ -10,11 +10,12 @@
 //! revision number comes round again after an undo. A setup whose formulas can't be worked out is never kept.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use zd_core::{Body, Object, ObjectId, Project, Table};
+use zd_sched::roads::{Ground, RoadString, road_names};
 use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, ReleaseLogic, Stacks, Task, TruckShare, release_logic, tasks_without};
 
 use super::schedule::{Given, columns_named, groups_in_plan, leaf_extents, params_for, plan_strings, structure_not_ready, work_out_setup, work_out_table};
@@ -24,6 +25,8 @@ use crate::table_calc::{ParameterLookup, ReadById};
 const KEPT: usize = 2;
 /// How many tables' readiness is kept: a scenario's own and those its cases could use.
 const TABLES_KEPT: usize = 8;
+/// How many tables' solids, and how many grounds.
+const LEAVES_KEPT: usize = 4;
 
 /// The scheduled table, as an object and as it's read, and what its pits stack.
 pub(crate) type KeptStacks = (Arc<Object>, Arc<Table>, Arc<Stacks>);
@@ -48,6 +51,8 @@ pub(crate) struct SetupParts {
     pub dumps: Option<Arc<Table>>,
     pub tips: Option<Arc<Table>>,
     pub releases: Option<Arc<Table>>,
+    pub roads: Option<Arc<Table>>,
+    pub speeds: Option<Arc<Table>>,
     pub truck_limit: bool,
     pub truck_share: TruckShare,
     /// What the blender reads (`BLEND_PARTS`), for a case to change (0137, CL4). A schedule reads none of them.
@@ -75,6 +80,8 @@ impl SetupParts {
             "dumps" => self.dumps.as_ref(),
             "tips" => self.tips.as_ref(),
             "releases" => self.releases.as_ref(),
+            "roads" => self.roads.as_ref(),
+            "speeds" => self.speeds.as_ref(),
             other => self.blend.get(other),
         }
     }
@@ -98,6 +105,8 @@ impl SetupParts {
             "cycles" => self.cycles = Some(table),
             "tips" => self.tips = Some(table),
             "releases" => self.releases = Some(table),
+            "roads" => self.roads = Some(table),
+            "speeds" => self.speeds = Some(table),
             other => {
                 let part = zd_core::BLEND_PARTS.into_iter().find(|p| *p == other).unwrap_or_else(|| unreachable!("no setup table {other}"));
                 self.blend.insert(part, table);
@@ -138,6 +147,9 @@ impl SetupParts {
             dumps: self.dumps.as_deref(),
             tips: self.tips.as_deref(),
             releases: self.releases.as_deref(),
+            roads: self.roads.as_deref(),
+            speeds: self.speeds.as_deref(),
+            ground: None,
             truck_limit: self.truck_limit,
             truck_share: self.truck_share,
         }
@@ -165,6 +177,8 @@ impl SetupParts {
             && same_table(&self.dumps, &o.dumps)
             && same_table(&self.tips, &o.tips)
             && same_table(&self.releases, &o.releases)
+            && same_table(&self.roads, &o.roads)
+            && same_table(&self.speeds, &o.speeds)
             && self.truck_limit == o.truck_limit
             && self.truck_share == o.truck_share
     }
@@ -175,6 +189,15 @@ fn same_table_part(a: &SetupParts, b: &SetupParts, part: &str) -> bool {
 }
 
 fn same_table(a: &Option<Arc<Table>>, b: &Option<Arc<Table>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Whether two setups' roads, blocks and dumps are in the very same places.
+fn same_ground(a: &Option<Arc<Ground>>, b: &Option<Arc<Ground>>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         (None, None) => true,
@@ -300,6 +323,8 @@ pub(crate) struct Base {
     parts: SetupParts,
     params: Arc<Params>,
     places: Option<Arc<Places>>,
+    /// Where its roads, blocks and dumps are, for its cycle times to be worked out from (0139).
+    ground: Option<Arc<Ground>>,
     /// The scheduled table's calculated columns the setup names.
     named: BTreeSet<String>,
     /// What the setup tables' formulas read, and the scheduled table's.
@@ -324,11 +349,13 @@ struct Survey {
     rest: Arc<Vec<Arc<Object>>>,
 }
 
-/// A solid of the scheduled table: the leaf it is, and the middle of its box in plan, at its top.
+/// A solid of a table: the leaf it is, and the middle of its box in plan, at its top, and its floor.
 pub(crate) struct SolidLeaf {
     pub id: String,
+    pub solid: ObjectId,
     pub leaf: usize,
     pub top: [f64; 3],
+    pub floor: f64,
 }
 
 struct KeptLeaves {
@@ -338,11 +365,35 @@ struct KeptLeaves {
     leaves: Arc<Vec<SolidLeaf>>,
 }
 
+/// The middle in plan of each row's solids, together where it has several: at the highest top, or the lowest floor.
+fn middles(solids: &[SolidLeaf], rows: usize, top: bool, of: impl Fn(ObjectId) -> bool) -> Vec<Option<[f64; 3]>> {
+    let mut sums = vec![([0.0f64; 3], 0usize); rows];
+    for s in solids.iter().filter(|s| of(s.solid)) {
+        let (sum, n) = &mut sums[s.leaf];
+        let z = match (top, *n) {
+            (true, 0) => s.top[2],
+            (false, 0) => s.floor,
+            (true, _) => sum[2].max(s.top[2]),
+            (false, _) => sum[2].min(s.floor),
+        };
+        (*sum, *n) = ([sum[0] + s.top[0], sum[1] + s.top[1], z], *n + 1);
+    }
+    sums.into_iter().map(|(s, n)| (n > 0).then(|| [s[0] / n as f64, s[1] / n as f64, s[2]])).collect()
+}
+
 /// A table with every calculated column worked out, and what their formulas read.
 struct KeptWorked {
     table: Arc<Table>,
     read: LookedUp,
     worked: Arc<Table>,
+}
+
+/// Where a scenario's roads, blocks and dumps are, and what of the project it was read from.
+struct KeptGround {
+    solids: Arc<Vec<Seen>>,
+    /// The scheduled table and the dumps.
+    tables: [Option<Seen>; 2],
+    ground: Arc<Ground>,
 }
 
 struct KeptPlaces {
@@ -356,7 +407,9 @@ struct Held {
     /// The last used first.
     bases: Vec<Arc<Base>>,
     survey: Option<Survey>,
-    leaves: Option<Arc<KeptLeaves>>,
+    /// The solids of the tables last asked about: a scenario's own and its dumps, and those a case could use.
+    leaves: Vec<Arc<KeptLeaves>>,
+    grounds: Vec<Arc<KeptGround>>,
     places: Option<Arc<KeptPlaces>>,
     worked: Option<Arc<KeptWorked>>,
     /// Why tables can't be scheduled, the last asked about first.
@@ -380,6 +433,9 @@ pub struct SetupCache {
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+/// Where the solid of each row of a table is; none for a row with no solid.
+type SolidPlaces = Vec<Option<[f64; 3]>>;
 
 impl SetupCache {
     /// How many times a schedule's tasks have been made: an edit to a path adds none.
@@ -453,6 +509,8 @@ impl SetupCache {
         let noting = Noting::new(lookup);
         let mut worked = work_out_setup(given, &noting)?;
         let setup_read = noting.read.into_inner();
+        let ground = self.ground(project, table_object, parts, worked.roads.as_ref());
+        let given = Given { ground: ground.as_ref(), ..given };
         let named = columns_named(given, &worked);
 
         let bases = lock(&self.held).bases.clone();
@@ -461,6 +519,7 @@ impl SetupCache {
                 && b.named == named
                 && same_params(&b.params, &survey.params)
                 && b.places == places
+                && same_ground(&b.ground, &ground)
                 && same_read(&b.setup_read, &setup_read)
                 && same_read(&b.table_read, &read_again(&b.table_read, lookup))
         });
@@ -476,6 +535,7 @@ impl SetupCache {
                     parts: SetupParts { paths: None, sorts: None, ..parts.clone() },
                     params: survey.params.clone(),
                     places: places.clone(),
+                    ground: ground.clone(),
                     named,
                     setup_read,
                     table_read: noting.read.into_inner(),
@@ -531,6 +591,79 @@ impl SetupCache {
         (sums.into_iter().map(|(s, n)| (n > 0).then_some([s[0] / n as f64, s[1] / n as f64])).collect(), leaves)
     }
 
+    /// Where a scenario's roads, blocks and dumps are, where it has roads and dumps: the strings its roads name, each block at
+    /// its solids' floor and each dump block at its solids' top, in the middle of them in plan. The same one for as long as
+    /// none of them changes. `roads` are its roads with their formulas worked out, where they have any.
+    fn ground(&self, project: &Project, table_object: &Arc<Object>, parts: &SetupParts, roads: Option<&Table>) -> Option<Arc<Ground>> {
+        let roads = roads.or(parts.roads.as_deref())?;
+        let dumps = parts.dumps.as_ref()?;
+        let survey = self.survey(project);
+        let named = road_names(roads);
+        let strings: Vec<RoadString> = survey
+            .rest
+            .iter()
+            .filter_map(|o| match &o.body {
+                Body::String(p) if named.iter().any(|n| n.eq_ignore_ascii_case(o.name.trim())) => Some(RoadString { name: o.name.clone(), closed: p.closed, points: p.vertices.clone() }),
+                _ => None,
+            })
+            .collect();
+        let dumps_object = survey.rest.iter().find(|o| matches!(&o.body, Body::Table(t) if Arc::ptr_eq(t, dumps)));
+        let of = [Some(table_object), dumps_object];
+        let kept = lock(&self.held).grounds.clone();
+        let mut there = kept.iter().filter(|k| {
+            Arc::ptr_eq(&k.solids, &survey.solids)
+                && k.tables.iter().zip(of).all(|(then, now)| match (then, now) {
+                    (Some(then), Some(now)) => still(then, now),
+                    (None, None) => true,
+                    _ => false,
+                })
+        });
+        let last = there.clone().next();
+        if let Some(k) = there.find(|k| k.ground.strings == strings) {
+            return Some(k.ground.clone());
+        }
+        let (blocks, dumps) = match last {
+            Some(k) => (k.ground.blocks.clone(), k.ground.dumps.clone()),
+            None => self.places_of(project, table_object, &parts.table, dumps_object.map(|o| (o, dumps))),
+        };
+        let ground = Arc::new(Ground { strings, blocks, dumps });
+        let mut held = lock(&self.held);
+        held.grounds.insert(0, Arc::new(KeptGround { solids: survey.solids.clone(), tables: of.map(|o| o.map(Arc::downgrade)), ground: ground.clone() }));
+        held.grounds.truncate(LEAVES_KEPT);
+        Some(ground)
+    }
+
+    /// Each block's place at its floor, and each dump block's at its top.
+    fn places_of(&self, project: &Project, table_object: &Arc<Object>, table: &Arc<Table>, dumps: Option<(&Arc<Object>, &Arc<Table>)>) -> (SolidPlaces, SolidPlaces) {
+        let leaves = |o: &Arc<Object>, t: &Arc<Table>| {
+            let words = || {
+                let by = t.level_words();
+                std::borrow::Cow::Owned((0..t.rows()).map(|r| by.iter().map(|l| l[r].clone()).collect()).collect::<Vec<Vec<String>>>())
+            };
+            self.solid_leaves_by(project, o, t, &t.level_names(), words)
+        };
+        let dug = leaves(table_object, table);
+        let Some((dumps_object, dumps_table)) = dumps else { return (middles(&dug, table.rows(), false, |_| true), Vec::new()) };
+        let tipped = leaves(dumps_object, dumps_table);
+        // One solid is a block or a dump, not both. A table that took its solids in has them on its own layer; of the rest, a
+        // solid both tables' levels find is the table's whose levels name more of what it says of itself, and the pit's where
+        // they name as much: `strip` alone finds a dump cut in strips, and every block of the pit's strips too.
+        let on = |t: &Table, id: ObjectId| t.own_layer().is_none_or(|l| project.object(id).is_some_and(|o| o.layer == l));
+        let names = |t: &Table, id: ObjectId| {
+            let levels = t.level_names();
+            project.object(id).map_or(0, |o| levels.iter().filter(|l| o.attributes.keys().any(|k| k.eq_ignore_ascii_case(l))).count())
+        };
+        let both: HashSet<ObjectId> = {
+            let dug: HashSet<ObjectId> = dug.iter().filter(|s| on(table, s.solid)).map(|s| s.solid).collect();
+            tipped.iter().map(|s| s.solid).filter(|id| on(dumps_table, *id) && dug.contains(id)).collect()
+        };
+        let a_dump = |id: ObjectId| names(dumps_table, id) > names(table, id);
+        (
+            middles(&dug, table.rows(), false, |id| on(table, id) && !(both.contains(&id) && a_dump(id))),
+            middles(&tipped, dumps_table.rows(), true, |id| on(dumps_table, id) && (!both.contains(&id) || a_dump(id))),
+        )
+    }
+
     /// The base kept of a setup just checked, for others like it to be checked on; none once two more setups have been.
     pub(crate) fn base_of(&self, parts: &SetupParts) -> Option<Arc<Base>> {
         lock(&self.held).bases.iter().find(|b| b.parts.same_but_paths(parts)).cloned()
@@ -545,6 +678,8 @@ impl SetupCache {
         let noting = Noting::new(lookup);
         let mut worked = work_out_setup(given, &noting)?;
         let setup_read = noting.read.into_inner();
+        let ground = self.ground(project, table_object, parts, worked.roads.as_ref());
+        let given = Given { ground: ground.as_ref(), ..given };
         let named = columns_named(given, &worked);
 
         let same_table = Arc::ptr_eq(&parts.table, &base.parts.table) && named == base.named && same_read(&base.table_read, &read_again(&base.table_read, lookup));
@@ -563,7 +698,7 @@ impl SetupCache {
             && same_read(&base.setup_read, &setup_read)
             && same_params(&base.params, params)
             && base.places == places;
-        let made = match (same_plan, base.parts.same_but_paths(parts)) {
+        let made = match (same_plan, base.parts.same_but_paths(parts) && same_ground(&base.ground, &ground)) {
             (true, true) => None,
             (true, false) => Some(CheckBase::again(tables, &base.base)),
             _ => Some(CheckBase::new(tables)),
@@ -589,16 +724,24 @@ impl SetupCache {
     pub(crate) fn solid_leaves_by<'w>(&self, project: &Project, table_object: &Arc<Object>, t: &Table, of: &[String], words: impl FnOnce() -> std::borrow::Cow<'w, [Vec<String>]>) -> Arc<Vec<SolidLeaf>> {
         let survey = self.survey(project);
         let last = lock(&self.held).leaves.clone();
-        if let Some(l) = last.filter(|l| Arc::ptr_eq(&l.solids, &survey.solids) && still(&l.table, table_object) && l.levels == of) {
+        if let Some(l) = last.into_iter().find(|l| Arc::ptr_eq(&l.solids, &survey.solids) && still(&l.table, table_object) && l.levels == of) {
             return l.leaves.clone();
         }
         let leaves: Arc<Vec<SolidLeaf>> = Arc::new(
             super::schedule_setup::table_solids(project, table_object, t, of, &words())
                 .into_iter()
-                .map(|(id, leaf)| SolidLeaf { id: id.to_string(), leaf, top: super::schedule_paths::top_middle(project, id) })
+                .map(|(id, leaf)| {
+                    let (top, floor) = super::schedule_paths::middle(project, id);
+                    SolidLeaf { id: id.to_string(), solid: id, leaf, top, floor }
+                })
                 .collect(),
         );
-        lock(&self.held).leaves = Some(Arc::new(KeptLeaves { solids: survey.solids, table: Arc::downgrade(table_object), levels: of.to_vec(), leaves: leaves.clone() }));
+        let kept = Arc::new(KeptLeaves { solids: survey.solids, table: Arc::downgrade(table_object), levels: of.to_vec(), leaves: leaves.clone() });
+        let mut held = lock(&self.held);
+        // Those of solids or a table that have gone are never asked for again.
+        held.leaves.retain(|l| Arc::ptr_eq(&l.solids, &kept.solids) && !still(&l.table, table_object));
+        held.leaves.insert(0, kept);
+        held.leaves.truncate(LEAVES_KEPT);
         leaves
     }
 

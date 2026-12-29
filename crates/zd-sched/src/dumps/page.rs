@@ -71,6 +71,8 @@ pub enum Shut {
     /// A releases row opens it from a day.
     NotBefore { row: usize, until: f64 },
     NoRoom,
+    /// No road took this unit's load there that day (DH3).
+    NoRoad,
 }
 
 /// A dump block a load could go to by its lines.
@@ -225,7 +227,7 @@ impl Dumps {
                     let left = (self.room[b] - taken[b]).max(0.0);
                     let full = (self.room[b] > 0.0 && left <= FULL * self.room[b]).then_some(Shut::Full);
                     let minutes = haulage.and_then(|h| h.minutes_to(unit, &plan.tasks[task], at, b));
-                    out.push(Choice { block: b, row: self.rows[l as usize].row, on, left, minutes, shut: self.shut(ran, b, at).or(full) });
+                    out.push(Choice { block: b, row: self.rows[l as usize].row, on, left, minutes, shut: self.shut(ran, b, at).or(full).or_else(|| haulage.filter(|h| h.no_road(unit, &plan.tasks[task], at, b)).map(|_| Shut::NoRoad)) });
                 }
             }
         }
@@ -239,6 +241,7 @@ impl Dumps {
         match *why {
             Shut::Full => "Full".into(),
             Shut::NoRoom => "It holds nothing".into(),
+            Shut::NoRoad => "No road to it that day".into(),
             Shut::Task { row, task, until } => format!("{} {}{}", plan.task_words(task), until.map_or("was never done".into(), |h| format!("wasn't done until {}", day(h))), by(row)),
             Shut::Dump { row, block, until } => format!("{} {}{}", self.block_words(block), until.map_or("was never full".into(), |h| format!("wasn't full until {}", day(h))), if row.is_none() { ", the one below it".into() } else { by(row) }),
             Shut::Settling { row, until } => format!("Settling until {}{}", day(until), by(row)),

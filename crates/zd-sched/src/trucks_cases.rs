@@ -48,6 +48,12 @@ pub(crate) struct Case {
     pub cycle_dumps: Vec<&'static str>,
     /// `unit, line, process, where, advance`; none, and each digs wherever its rates allow.
     pub paths: Vec<[&'static str; 5]>,
+    /// `road, from, to, limit, resistance`; `fleet, grade, loaded, empty`; where they and the blocks are; and each trucks
+    /// row's `fixed minutes` and `site factor`, none and the columns aren't there (0139, DH3).
+    pub roads: Vec<[&'static str; 5]>,
+    pub speeds: Vec<[&'static str; 4]>,
+    pub ground: Option<std::sync::Arc<crate::roads::Ground>>,
+    pub fixed: Vec<[&'static str; 2]>,
 }
 
 pub(crate) fn words<const N: usize>(names: [&str; N], numbers: &[&str], rows: &[[&'static str; N]]) -> Table {
@@ -96,6 +102,10 @@ pub(crate) fn case(of: &[(f64, f64)], trucks: &'static str) -> Case {
         releases: Vec::new(),
         cycle_dumps: Vec::new(),
         paths: Vec::new(),
+        roads: Vec::new(),
+        speeds: Vec::new(),
+        ground: None,
+        fixed: Vec::new(),
     }
 }
 
@@ -119,6 +129,15 @@ impl Case {
         }
         let rates = words(["unit", "process", "where", "rate"], &["rate"], &self.rates);
         let trucks = words(["fleet", "from", "trucks", "calendar", "waste", "coal"], &["trucks", "waste", "coal"], &self.trucks);
+        let trucks = if self.fixed.is_empty() {
+            trucks
+        } else {
+            let mut t = trucks;
+            t.columns.extend(words(["fixed minutes", "site factor"], &["fixed minutes", "site factor"], &self.fixed).columns);
+            t
+        };
+        let roads = words(["road", "from", "to", "limit", "resistance"], &["limit", "resistance"], &self.roads);
+        let speeds = words(["fleet", "grade", "loaded", "empty"], &["grade", "loaded", "empty"], &self.speeds);
         let cycles = words(["unit", "process", "where", "from", "to", "minutes"], &[], &self.cycles);
         let cycles = if self.cycle_dumps.is_empty() {
             cycles
@@ -141,7 +160,7 @@ impl Case {
         };
         let downtime = words(["who", "from", "to"], &[], &self.downtime);
         let rules = words(["rule", "lag", "where"], &[], &self.rules);
-        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: Some(&paths).filter(|_| !self.paths.is_empty()), sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: Some(&rules).filter(|_| !self.rules.is_empty()), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles), truck_limit: self.limit, truck_share: self.share, dumps: self.dumps.as_ref(), tips: Some(&tips), releases: Some(&releases) })
+        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: Some(&paths).filter(|_| !self.paths.is_empty()), sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: Some(&rules).filter(|_| !self.rules.is_empty()), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles).filter(|_| self.roads.is_empty() || !self.cycles.is_empty()), truck_limit: self.limit, truck_share: self.share, dumps: self.dumps.as_ref(), tips: Some(&tips), releases: Some(&releases), roads: Some(&roads).filter(|_| !self.roads.is_empty()), speeds: Some(&speeds).filter(|_| !self.speeds.is_empty()), ground: self.ground.as_ref() })
     }
 
     pub fn run(&self) -> Ran {
@@ -441,9 +460,9 @@ fn a_cycle_time_is_the_first_row_that_fits() {
     c.scheduled.columns.push(TableColumn::number("haul", "min", vec![Some(41.0), Some(42.0), Some(43.0)]));
     c.cycles = vec![["", "", "strip: 1", "", "", "20"], ["EX1", "", "strip: 2", "2027-01-02", "", "25"], ["", "", "", "", "", "haul"]];
     let took = |r: &Ran| r.s.events.iter().map(|e| e.haul.map(|h| (h.minutes, h.row)).unwrap()).collect::<Vec<_>>();
-    assert_eq!(took(&c.run()), [(20.0, 1), (42.0, 3), (43.0, 3)]);
+    assert_eq!(took(&c.run()), [(20.0, Some(1)), (42.0, Some(3)), (43.0, Some(3))]);
     c.cycles[1][3] = "2027-01-01";
-    assert_eq!(took(&c.run()), [(20.0, 1), (25.0, 2), (43.0, 3)]);
+    assert_eq!(took(&c.run()), [(20.0, Some(1)), (25.0, Some(2)), (43.0, Some(3))]);
 }
 
 #[test]

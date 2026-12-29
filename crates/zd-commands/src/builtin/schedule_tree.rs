@@ -47,7 +47,7 @@ pub struct ScheduleTreeView {
 }
 
 /// The parts the tree lists, in the setup's order, and the input role each shared one is listed under.
-const TREE_PARTS: [(&str, Option<&str>); 29] = [
+const TREE_PARTS: [(&str, Option<&str>); 31] = [
     ("table", Some("deposit")),
     ("dumps", Some("dumps")),
     ("surface", Some("surface")),
@@ -73,6 +73,8 @@ const TREE_PARTS: [(&str, Option<&str>); 29] = [
     ("cycles", None),
     ("tips", None),
     ("releases", None),
+    ("roads", None),
+    ("speeds", None),
     ("levers", None),
     ("cases", None),
     ("reports", None),

@@ -266,9 +266,9 @@ export function publishCheck(id: string, lines: readonly CheckLineView[]): void 
   for (const listener of checkListeners) listener();
 }
 
-/** The part a check line marks: the setup's inputs, the table and its calendars, under Settings, the rest under their own part. */
+/** The part a check line marks: the setup's inputs, the table and its calendars, and the roads and truck speeds (0139, till they have a page), under Settings, the rest under their own part. */
 export function partOfCheck(line: { part: string }): ScenarioPart | null {
-  if (['schedule', 'table', 'calendars', 'downtime'].includes(line.part)) return 'settings';
+  if (['schedule', 'table', 'calendars', 'downtime', 'roads', 'speeds'].includes(line.part)) return 'settings';
   // The sorts are a sheet of the Groups page (0133).
   if (line.part === 'sorts') return 'groups';
   // The sets and the shared names are what the dependencies are written with (0134).
@@ -294,7 +294,7 @@ export function setScheduleShower(show: (() => void) | null): void {
 }
 
 /** The parts a scenario owns (decision 0130, decision 1); the rest of its setup are inputs any scenario shares. */
-export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'prices', 'feed', 'plant', 'stockpiles', 'trucks', 'cycles', 'tips', 'releases', 'levers', 'cases', 'reports'];
+export const OWNED_PARTS: readonly string[] = ['processes', 'rates', 'paths', 'equipment', 'dependencies', 'sets', 'names', 'groups', 'sorts', 'periods', 'fields', 'products', 'prices', 'feed', 'plant', 'stockpiles', 'trucks', 'cycles', 'tips', 'releases', 'roads', 'speeds', 'levers', 'cases', 'reports'];
 
 /** The scenario an object is the own of (a setup table or a run's table, 0130), if any. */
 export function scheduleOwnerOf(o: { attributes: Record<string, unknown> }, objects: readonly { id: string; kind: string }[]): string | null {

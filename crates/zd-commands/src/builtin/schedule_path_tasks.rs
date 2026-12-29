@@ -204,8 +204,11 @@ fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, Strin
     }
     let formulas = s.table.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(&t.calculated) } else { None });
     let read: BTreeSet<ObjectId> = formulas.into_iter().flatten().flat_map(|c| c.parameters.iter().chain(&c.scripts).chain(&c.lookups)).copied().collect();
+    // The strings its roads name (0139): moved, and every haul on them is another.
+    let roads: Vec<String> = parts.iter().filter(|(part, ..)| *part == "roads").flat_map(|(.., t)| zd_sched::roads::road_names(t)).collect();
     for o in project.objects() {
         let said = match &o.body {
+            Body::String(p) if roads.iter().any(|r| r.eq_ignore_ascii_case(o.name.trim())) => Ok(format!("{:?}", (p.closed, &p.vertices))),
             Body::ParameterTable(p) if read.contains(&o.id) || parts.iter().any(|(_, x, _)| names_parameter_table(&x.body, o.id, &o.name)) => serde_json::to_string(&**p),
             Body::Script(x) if read.contains(&o.id) => serde_json::to_string(&**x),
             _ => continue,

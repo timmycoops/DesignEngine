@@ -487,10 +487,10 @@ pub struct PathOrderView {
 }
 
 /// A solid's place for a route or a label on the pit: the middle of its box in plan, at its top; none for an object that
-/// isn't a solid.
-pub(crate) fn top_middle(project: &Project, id: ObjectId) -> [f64; 3] {
-    let Some(Body::Solid(s)) = project.object(id).map(|o| &o.body) else { return [0.0; 3] };
-    s.mesh().bounds().map(|b| [(b.min[0] + b.max[0]) / 2.0, (b.min[1] + b.max[1]) / 2.0, b.max[2]]).unwrap_or([0.0; 3])
+/// isn't a solid. With it, the level of its floor.
+pub(crate) fn middle(project: &Project, id: ObjectId) -> ([f64; 3], f64) {
+    let Some(Body::Solid(s)) = project.object(id).map(|o| &o.body) else { return ([0.0; 3], 0.0) };
+    s.mesh().bounds().map(|b| ([(b.min[0] + b.max[0]) / 2.0, (b.min[1] + b.max[1]) / 2.0, b.max[2]], b.min[2])).unwrap_or_default()
 }
 
 /// The pit coloured by who takes what (0131, S6c, decision 10): every solid of the scheduled table, its leaf's words, and

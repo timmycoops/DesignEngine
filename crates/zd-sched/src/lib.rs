@@ -20,6 +20,7 @@
 //! - [`sequence`]: the rule-based sequencer, event driven, deterministic: a free unit goes along its path to the
 //!   earliest line with a released task, and every placement says why it started when it did.
 //! - [`trucks`]: truck fleets, their cycle times, and how a fleet is shared when there aren't enough (0136).
+//! - [`hauls`]: the quickest way through the roads and how long it takes (0139); [`roads`], the tables it's worked from.
 //! - [`setup`]: the check before a run, and what a run reads.
 //! - [`periods`]: the event log, and period tables cut from it.
 //! - [`report_periods`]: the periods a report is by (0138): months, quarters, years from January or July, or months then quarters.
@@ -52,6 +53,7 @@ pub mod dumps;
 mod dumps_cases;
 pub mod fields;
 pub mod groups;
+pub mod hauls;
 pub mod moved;
 pub mod names;
 pub mod sets;
@@ -76,6 +78,9 @@ mod stacks_cases;
 pub mod inputs;
 pub mod periods;
 pub mod report_periods;
+pub mod roads;
+#[cfg(test)]
+mod roads_cases;
 pub mod plant_run;
 #[cfg(test)]
 mod plant_run_cases;

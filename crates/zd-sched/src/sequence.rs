@@ -390,8 +390,8 @@ struct Tipping<'a> {
 }
 
 impl<'a> Tipping<'a> {
-    fn new(dumps: &'a Dumps, units: usize) -> Tipping<'a> {
-        Tipping { dumps, fill: Filling::new(dumps), pours: (0..units).map(|_| None).collect(), away: vec![(None, 0.0); units] }
+    fn new(dumps: &'a Dumps, units: usize, haulage: Option<&Haulage>) -> Tipping<'a> {
+        Tipping { dumps, fill: Filling::new(dumps, &haulage.map(Haulage::changes).unwrap_or_default()), pours: (0..units).map(|_| None).collect(), away: vec![(None, 0.0); units] }
     }
 
     /// Whether a unit is on a task and between dump blocks.
@@ -399,15 +399,18 @@ impl<'a> Tipping<'a> {
         self.pours[u].as_ref().is_some_and(|p| p.tip.is_none())
     }
 
-    /// Whether a task's waste has nowhere to go now.
-    fn nowhere(&self, t: usize) -> bool {
-        self.dumps.tipped(t) && !self.fill.takes(t)
+    /// Whether a task's waste has nowhere a unit can take it now.
+    fn nowhere(&self, plan: &Plan, haulage: Option<&Haulage>, u: usize, t: usize, now: f64) -> bool {
+        let task = &plan.tasks[t];
+        let roads = haulage.filter(|h| h.needs_road(u, task));
+        let ways = roads.map(|h| h.minutes_from(u, task, now));
+        self.dumps.tipped(t) && !self.fill.takes(t, &|b| ways.as_ref().is_none_or(|w| w(b).is_some()))
     }
 
     /// Where a task's next load would go now.
     fn to(&self, plan: &Plan, haulage: Option<&Haulage>, u: usize, t: usize, now: f64) -> Option<(usize, usize)> {
-        let minutes = |b: usize| haulage.and_then(|h| h.minutes_to(u, &plan.tasks[t], now, b));
-        self.fill.choose(plan, t, haulage.filter(|h| h.by_dump()).map(|_| &minutes as &dyn Fn(usize) -> Option<f64>))
+        let minutes = haulage.filter(|h| h.by_dump()).map(|h| h.minutes_from(u, &plan.tasks[t], now));
+        self.fill.choose(plan, t, minutes.as_ref().map(|m| m as &dyn Fn(usize) -> Option<f64>), haulage.is_some_and(|h| h.needs_road(u, &plan.tasks[t])))
     }
 
     /// A unit's looked and taken nothing: whether for want of a dump.
@@ -602,7 +605,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
     let mut last: Vec<Option<usize>> = vec![None; units];
     let mut waits: Vec<StayWait> = Vec::new();
     let mut hauling = haulage.filter(|_| limit).map(|h| Hauling::new(h, clocks, order));
-    let mut tipping = dumps.map(|d| Tipping::new(d, units));
+    let mut tipping = dumps.map(|d| Tipping::new(d, units, haulage));
     // Whether a unit was turned away for want of a dump when it last looked.
     let turned: Vec<Cell<bool>> = vec![Cell::new(false); units];
     // When a unit whose fleet has no trucks on site looks again, and when it was last told to.
@@ -613,7 +616,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
     // those it was found to leave unfinished; and where it goes to a dump, there's one open.
     let trucked = |u: usize, t: usize, now: f64, rate: f64, tipping: Option<&Tipping<'_>>| -> bool {
         let tipping = tipping.filter(|x| x.dumps.tipped(t));
-        if tipping.is_some_and(|x| x.nowhere(t)) {
+        if tipping.is_some_and(|x| x.nowhere(plan, haulage, u, t, now)) {
             turned[u].set(true);
             return false;
         }
@@ -728,7 +731,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                         }
                         if pick.is_none() {
                             // Something is released there that it can't finish or another has claimed: no wait would help.
-                            let stuck = step.advance && here.clone().any(|&k| none_till(u, step.tasks[k], now).is_none() && !tipping.as_ref().is_some_and(|x| x.nowhere(step.tasks[k])));
+                            let stuck = step.advance && here.clone().any(|&k| none_till(u, step.tasks[k], now).is_none() && !tipping.as_ref().is_some_and(|x| x.nowhere(plan, haulage, u, step.tasks[k], now)));
                             let since = *stays[u].as_mut().expect("staying").since.get_or_insert(now);
                             let most = step.stay.unwrap_or(f64::INFINITY);
                             if !stuck && now - since < most {
@@ -788,7 +791,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                                 break 'lines;
                             }
                             // One only waiting for trucks to come, or a dump to open, isn't.
-                            if none_till(u, t, now).is_some() || tipping.as_ref().is_some_and(|x| x.nowhere(t)) {
+                            if none_till(u, t, now).is_some() || tipping.as_ref().is_some_and(|x| x.nowhere(plan, haulage, u, t, now)) {
                                 break 'lines;
                             }
                         }
@@ -1003,8 +1006,8 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
     let (nowhere, fills) = match tipping {
         Some(x) => {
             let part: Vec<usize> = x.pours.iter().flatten().map(|p| p.task).collect();
-            let rest = undone.iter().copied().filter(|&t| is_released[t] && !taken[t] && x.nowhere(t));
-            (part.iter().copied().chain(rest).collect(), x.fill.finish(events.iter().map(|e| e.finish).fold(0.0, f64::max), &done))
+            let rest = undone.iter().copied().filter(|&t| is_released[t] && !taken[t] && reach.holders[t].iter().all(|h| x.nowhere(plan, haulage, h.0, t, now)));
+            (part.iter().copied().chain(rest).collect(), x.fill.finish(events.iter().map(|e| e.finish).fold(0.0, f64::max), &done, |b| haulage.is_none_or(|h| h.has_way(b))))
         }
         None => Default::default(),
     };

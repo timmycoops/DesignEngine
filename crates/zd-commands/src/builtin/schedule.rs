@@ -257,6 +257,11 @@ pub struct RunScheduleParams {
     pub tips: Option<ObjectId>,
     #[serde(default)]
     pub releases: Option<ObjectId>,
+    /// The roads its waste is hauled on and how fast its trucks go by grade (0139), if any.
+    #[serde(default)]
+    pub roads: Option<ObjectId>,
+    #[serde(default)]
+    pub speeds: Option<ObjectId>,
     #[serde(default)]
     pub truck_limit: Option<bool>,
     /// How they're shared when there aren't enough: `soonest`, the waste needed soonest first, or `evenly`; the schedule's
@@ -292,6 +297,8 @@ struct Picked {
     dumps: Option<ObjectId>,
     tips: Option<ObjectId>,
     releases: Option<ObjectId>,
+    roads: Option<ObjectId>,
+    speeds: Option<ObjectId>,
     truck_limit: bool,
     truck_share: TruckShare,
     /// A schedule's run revises its earlier tables; a run of loose tables makes new ones.
@@ -333,6 +340,8 @@ fn picked(inputs: &Inputs<'_>, p: &RunScheduleParams) -> Result<Picked, CommandE
         dumps: of(p.dumps, |s| s.dumps),
         tips: of(p.tips, |s| s.tips),
         releases: of(p.releases, |s| s.releases),
+        roads: of(p.roads, |s| s.roads),
+        speeds: of(p.speeds, |s| s.speeds),
         truck_limit: p.truck_limit.unwrap_or_else(|| schedule.as_ref().is_some_and(|(_, s)| s.truck_limit)),
         truck_share: match &p.truck_share {
             Some(w) => share_from(w)?,
@@ -396,6 +405,10 @@ pub(crate) struct Given<'a> {
     pub dumps: Option<&'a Table>,
     pub tips: Option<&'a Table>,
     pub releases: Option<&'a Table>,
+    /// The roads and truck speeds (0139), and where the roads, the blocks and the dumps are.
+    pub roads: Option<&'a Table>,
+    pub speeds: Option<&'a Table>,
+    pub ground: Option<&'a Arc<zd_sched::roads::Ground>>,
     pub truck_limit: bool,
     pub truck_share: TruckShare,
 }
@@ -475,6 +488,8 @@ pub(crate) struct Worked {
     dumps: Option<Table>,
     tips: Option<Table>,
     releases: Option<Table>,
+    pub roads: Option<Table>,
+    speeds: Option<Table>,
     pub said: Vec<String>,
 }
 
@@ -500,6 +515,9 @@ impl Worked {
             dumps: self.dumps.as_ref().or(g.dumps),
             tips: self.tips.as_ref().or(g.tips),
             releases: self.releases.as_ref().or(g.releases),
+            roads: self.roads.as_ref().or(g.roads),
+            speeds: self.speeds.as_ref().or(g.speeds),
+            ground: g.ground,
             truck_limit: g.truck_limit,
             truck_share: g.truck_share,
         }
@@ -552,6 +570,8 @@ pub(crate) fn work_out_setup(g: Given<'_>, lookup: crate::table_calc::ParameterL
         dumps,
         tips,
         releases,
+        roads: g.roads.map(|t| own(t, "roads")).transpose()?.flatten(),
+        speeds: g.speeds.map(|t| own(t, "speeds")).transpose()?.flatten(),
         said: Vec::new(),
     })
 }
@@ -665,6 +685,8 @@ impl Command for RunSchedule {
                 Field::object("dumps", ObjectKind::Table, "Dumps, if any (0139): a table of dump blocks, its levels their names, each block's room in `room` or its volume, filled in the table's order from the bottom lift up"),
                 Field::object("tips", ObjectKind::Table, "What goes to the dumps (0139): process, where, dumps, from, to, pick (shortest, order or low to low), swell, note; a line a row, the first that takes the waste and has room going first; waste no line names isn't followed"),
                 Field::object("releases", ObjectKind::Table, "What opens a dump (0139): dump, after (a place in the scheduled table, `strip: same` or `strip: +1` counted from the dump's own), process, after dump, lag, from, note; every row that fits a dump must be met"),
+                Field::object("roads", ObjectKind::Table, "Roads, if any (0139): road (a string's name), from, to (the days it's open), limit (km/h), resistance (rolling, %): with the speeds, a waste load's cycle time to a dump is worked out by the quickest way there loaded and back empty; a typed cycle time still wins"),
+                Field::object("speeds", ObjectKind::Table, "Truck speeds, if any (0139): fleet (empty, every one), grade (%, down below zero), loaded, empty (km/h), a row a grade; the trucks table gives each fleet its fixed minutes and site factor"),
             ],
             params: vec![
                 Field::new("schedule", FieldType::Text, "A schedule: its tables, name and layer, its earlier tables revised"),
@@ -704,6 +726,8 @@ impl Command for RunSchedule {
         let dumps = picked.dumps.map(|id| table_of(inputs, id, "dumps table").map(|(_, t)| t)).transpose()?;
         let tips = picked.tips.map(|id| table_of(inputs, id, "tips table").map(|(_, t)| t)).transpose()?;
         let releases = picked.releases.map(|id| table_of(inputs, id, "releases table").map(|(_, t)| t)).transpose()?;
+        let roads = picked.roads.map(|id| table_of(inputs, id, "roads table").map(|(_, t)| t)).transpose()?;
+        let speeds = picked.speeds.map(|id| table_of(inputs, id, "truck speeds table").map(|(_, t)| t)).transpose()?;
 
         let not_ready = inputs.setups().not_ready(table);
         if !not_ready.is_empty() {
@@ -729,6 +753,8 @@ impl Command for RunSchedule {
             dumps: dumps.cloned(),
             tips: tips.cloned(),
             releases: releases.cloned(),
+            roads: roads.cloned(),
+            speeds: speeds.cloned(),
             truck_limit: picked.truck_limit,
             truck_share: picked.truck_share,
             blend: Default::default(),
@@ -771,6 +797,8 @@ impl Command for RunSchedule {
             dumps: picked.dumps,
             tips: picked.tips,
             releases: picked.releases,
+            roads: picked.roads,
+            speeds: picked.speeds,
             truck_limit: picked.truck_limit,
             truck_share: share_kept(picked.truck_share).into(),
             ..Default::default()
