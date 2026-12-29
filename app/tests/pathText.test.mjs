@@ -28,7 +28,7 @@ const CTX = {
   sorts: [{ name: 'Big first', by: 'Size, coal_t ↓' }],
   firstProcess: 'Waste dig',
 };
-const row = (line, place, more = {}) => ({ line, process: 'Waste dig', place, order: '', add: '', leave: '', advance: 'yes', group: '', by: '', stay: '', claim: '', pick: '', label: '', note: '', ...more });
+const row = (line, place, more = {}) => ({ line, process: 'Waste dig', place, order: '', add: '', leave: '', advance: 'yes', group: '', by: '', stay: '', claim: '', pick: '', label: '', deadhead: '', note: '', ...more });
 const note = (line, words) => ({ ...row(line, ''), process: '', advance: '', note: words });
 const node = (...words) => `${words.join('_')} @ ${['North', ...words].join(' › ')}`;
 const back = (rows) => textToRows(rowsToText(rows, CTX), CTX);
@@ -470,6 +470,43 @@ test('a line whose tasks are all taken above can go above the first line set the
   assert.equal(higherLine(2, read('process Waste dig\n*\n2 / B03')), 1);
   assert.equal(higherLine(0, read('*')), null);
   assert.equal(higherLine(3, read('*\ngroup strip, stay\n# note\n2')), null, 'a move would change what is set on it');
+});
+
+test('a deadhead is a line of its own, kept through the table and back', () => {
+  const walk = (line, time, more = {}) => ({ ...row(line, ''), process: '', advance: '', deadhead: time, ...more });
+  const rows = [row(1, 'strip: 1-3'), walk(2, '36 h', { note: 'Walk to the south' }), row(3, 'strip: 5', { group: 'Strip', stay: 'yes' }), walk(4, '2 days'), row(5, 'strip: 4', { group: 'Strip', stay: 'yes' })];
+  assert.equal(rowsToText(rows, CTX), ['process Waste dig', '1-3', 'deadhead 36h    # Walk to the south', 'group Strip, stay', '5', 'deadhead 2 days', '4'].join('\n'));
+  holds(rows);
+  // Last on a path, or first, and a time written another way, are the same.
+  holds([walk(1, '12'), row(2, 'strip: 1'), walk(3, '1 day')]);
+  assert.ok(sameRows([walk(1, '36')], [walk(1, '36.0 hours')], CTX));
+  assert.ok(!sameRows([walk(1, '36 h')], [walk(1, '35 h')], CTX));
+
+  const read = textToRows('1\ndeadhead 36h\n2', CTX);
+  assert.deepEqual(read.lines.map((l) => [l.kind, l.line]), [['path', 1], ['walk', 2], ['path', 3]]);
+  assert.match(read.lines[1].says, /walks 36h of its operating hours/);
+  assert.deepEqual(linesOut(read.rows, { rows: [], extra: [] }, CTX)[1], { line: '2', deadhead: '36 h' });
+  // Read from the table's rows, as the pad does.
+  const t = { columns: ['line', 'process', 'place', 'deadhead'].map((name) => ({ name })), rows: [['1', 'Waste dig', 'strip: 1', ''], ['2', '', '', '36 h'], ['3', 'Waste dig', 'strip: 2', '']] };
+  const kept = readRows(t, linesOf([0, 1, 2].map((r) => ({ row: r, line: t.rows[r][0] }))));
+  assert.equal(rowsToText(kept.rows, CTX), 'process Waste dig\n1\ndeadhead 36h\n2');
+
+  assert.equal(textToRows('1\ndeadhead', CTX).lines[1].says, 'how long the walk takes, like 36h or 2 days');
+  for (const bad of ['deadhead soon', 'deadhead 0h', 'deadhead 36h strip 2']) assert.match(lineErr(bad), /^deadhead and how long/, bad);
+  assert.match(lineErr('1\ndeadhead 5h\n+ 2 / B01'), /there's none/);
+  // A note on its line is its own, as one above it is; both together go above.
+  assert.deepEqual(textToRows('1\ndeadhead 36h    # walk to 5\n5', CTX).rows.map((r) => r.note), ['', 'walk to 5', '']);
+  assert.equal(textToRows('1\ndeadhead 36h #\n5', CTX).rows[1].note, '');
+  const two = textToRows('# Night shift\ndeadhead 2 days # to 5', CTX).rows;
+  assert.equal(two[0].note, 'Night shift\nto 5');
+  assert.equal(rowsToText(two, CTX), '# Night shift\n# to 5\ndeadhead 2 days');
+  assert.deepEqual(tokensOf('deadhead 36h  # to 5').map((t) => t.kind), ['word', 'option', 'note']);
+  // A row that digs and walks can't be said, so the text isn't let write over it.
+  assert.ok(cantSay([row(1, 'strip: 1', { deadhead: '5 h' })], CTX));
+  // A line isn't offered a place on the other side of a walk, and one moves whole with its note.
+  assert.equal(higherLine(2, textToRows('*\ndeadhead 5h\n2 / B03', CTX)), null);
+  const text = '1\n# south\ndeadhead 5h\n2';
+  assert.deepEqual(pieceMoved(text, textToRows(text, CTX).lines, 2, 1).put, ['2', '# south', 'deadhead 5h']);
 });
 
 test('every example reads, in the words of the table', () => {

@@ -32,6 +32,7 @@ import { PickedAside, ScheduleReports } from './ScheduleReports';
 import { ScheduleSetup } from './SchedulePanel';
 import { ReleaseClock, ReleaseContext, ReleaseOf, useRelease } from './ScheduleRelease';
 import { ScenarioTree, type TreeForm } from './ScenarioTree';
+import { deadheadsAt } from './scheduleNow';
 import { ranOf, runKeyOf, solidsKeyOf } from './scheduleRan';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { ViewBar, ViewToolsContext } from './ViewBar';
@@ -689,6 +690,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
   // A tick a year; a name every few years on a long schedule, a dozen or so across.
   const yearEvery = Math.max(1, Math.ceil(yearEdges.length / 12));
 
+  const walking = deadheadsAt(results, now.t);
   return (
     <div className={cn('flex shrink-0 flex-col gap-1 border-t border-border bg-card px-2 py-1.5', !visible && 'hidden')} data-slot="schedule-timeline" data-end={fixed.end} data-time={now.t} data-playing={playing ? 'yes' : 'no'} data-visible={visible ? 'yes' : 'no'} data-ground={live.surface === null ? 'none' : live.ground} data-outlines={live.outlines === 'shown' ? live.periods.length : live.outlines}>
       <div className="flex items-center gap-1">
@@ -719,7 +721,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
           const k = after(fixed.unitStarts[u], now.t) - 1;
           const task = k >= 0 ? list[k] : undefined;
           const working = task !== undefined && results.tasks.finish[task] > now.t;
-          const words = working ? results.leaves[results.tasks.leaf[task]]?.join(' ') : 'idle';
+          const words = working ? results.leaves[results.tasks.leaf[task]]?.join(' ') : walking[u] ? 'deadhead' : 'idle';
           return (
             <button
               type="button"

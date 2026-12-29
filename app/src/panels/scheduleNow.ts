@@ -90,3 +90,8 @@ export function unitTasksAt(view: ScheduleResultsView, t: number): (number | nul
   }
   return at;
 }
+
+/** The deadhead each unit is walking at `t` (0141), null for one that isn't. */
+export function deadheadsAt(view: ScheduleResultsView, t: number): (ScheduleResultsView['deadheads'][number] | null)[] {
+  return view.units.map((u) => view.deadheads.find((d) => d.unit === u && underWay(d.start, d.finish, t)) ?? null);
+}

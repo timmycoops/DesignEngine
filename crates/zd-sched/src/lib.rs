@@ -72,6 +72,8 @@ mod paths_cases;
 #[cfg(test)]
 mod stay_cases;
 #[cfg(test)]
+mod deadhead_cases;
+#[cfg(test)]
 mod groups_cases;
 #[cfg(test)]
 mod params_cases;
@@ -132,9 +134,9 @@ pub use fields::{Carried, Carry, ReportField};
 pub use periods::{Cut, Grain, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, cut, cut_amounts, cut_run, event_log, kind_edges, period_edges};
 pub use report_periods::{ReportBy, YearStart, report_edges};
 pub use release::{Needed, ReleaseLogic, RuleNeed, release_logic};
-pub use sequence::{Event, Release, Sequenced, StayEnd, StayWait, Why, sequence, sequence_with};
+pub use sequence::{Event, HeldAt, Release, Sequenced, StayEnd, StayWait, Walked, Why, sequence, sequence_with};
 pub use setup::{Capacity, Check, CheckBase, CheckLine, Part, PathTables, Prepared, RuleLinks, SetupTables, amount, check, where_tasks};
-pub use paths::{PathRow, Reach, Step, paths_from_table};
+pub use paths::{Deadhead, PathRow, Reach, Step, deadheads_from_table, paths_from_table};
 pub use names::{NameRow, Names, name_rows_from_table};
 pub use sets::{SetRow, set_rows_from_table};
 pub use stacks::{NameColumn, StackLevel, StackWord, Stacks, Stretch, Suggested, stacks};

@@ -23,7 +23,7 @@ mod setup_from_the_log;
 mod trucks_shared_evenly;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 21;
+pub const ZDP_VERSION: u32 = 22;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -136,6 +136,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         from: 20,
         what: "A project keeps what its solids are coloured by, their legends and saved looks (decision 0140): an older build would drop them when it saved.",
+        rewrite: None,
+    },
+    Migration {
+        from: 21,
+        what: "A unit's path may have a deadhead between its lines (decision 0141): an older build would refuse the path.",
         rewrite: None,
     },
 ];

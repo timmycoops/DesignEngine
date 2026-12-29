@@ -40,7 +40,9 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   it, and rows sharing a line number are one line. `group`, `groups by`, `stay`, `claim`, `pick`, `label` and `note`
   (0133) are optional columns, put in the table when a line first uses one; a path using none runs as it did before them.
   `group` may name several, `strip / horizon` (`group_names` in the engine, `groupItems` in the pad: one rule, both sides).
-  A row with only a note digs nothing: the pad's note after a path's last line. The pad writes `schedule.set_path`, and
+  A row with only a note digs nothing: the pad's note after a path's last line. A row with a `deadhead` (0141) digs nothing either: a walk on
+  a line of its own, once everything above it is dug. It's no task and no row of the output: the walks are kept beside them (`deadheads`),
+  their hours are never among those worked, and nothing is charged for them. The pad writes `schedule.set_path`, and
   keeps a unit's line numbers where its class has lines too, as the two are dug by number.
 - **Sorts** (`zd_sched::sorts`) are a part of the scenario, as its groups are: a name and what it goes by. A name can't be
   a level's, a field's, a grouping's and a sort's at once.

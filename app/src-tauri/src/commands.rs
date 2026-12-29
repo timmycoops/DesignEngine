@@ -3710,6 +3710,8 @@ pub struct BenchConfig {
     hauls: bool,
     /// With `--trucks`, the Trucks page driven on a made-up pit (0136, TH2).
     trucks: bool,
+    /// With `--deadheads`, a deadhead put on a digger's path on a made-up pit (0141).
+    deadheads: bool,
     /// With `--compare <project.zdp>`, Compare, Play it and Make a scenario driven on it (0137, CL3). Counts and timings only.
     compare: Option<String>,
     /// With `--cases`, the Cases page driven on a made-up pit (0137, CL2).
@@ -3803,6 +3805,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         costs: args.iter().any(|a| a == "--costs"),
         hauls: args.iter().any(|a| a == "--hauls"),
         trucks: args.iter().any(|a| a == "--trucks"),
+        deadheads: args.iter().any(|a| a == "--deadheads"),
         compare: args.iter().position(|a| a == "--compare").and_then(|i| args.get(i + 1)).cloned(),
         cases: args.iter().any(|a| a == "--cases"),
         report_pictures: args.iter().position(|a| a == "--report-pictures").and_then(|i| args.get(i + 1)).cloned(),

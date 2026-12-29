@@ -85,7 +85,7 @@ pub(super) fn as_if_run(tried: &Tried, trial: &Trial, ran: &Ran) -> Result<Proje
 
     let of = OutputOf { name, table_object: trial.used.get("table").unwrap_or(tried.table_object), project: &out, setup: &setup, schedule: Some(id) };
     let attributes = output_attributes(&of, &ran.ready, &ran.done, ran.trucks.as_ref());
-    let body = Body::Table(Arc::new(output_table(&ran.ready, &ran.done.events)));
+    let body = Body::Table(Arc::new(output_table(&ran.ready, &ran.done)));
     let earlier = result_tables(out.objects(), name).into_iter().find(|r| r.what == OUTPUT_TABLE).and_then(|r| out.object(r.id));
     let layer = if was.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { was.layer.clone() };
     let output = match earlier {

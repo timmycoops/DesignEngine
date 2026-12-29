@@ -198,6 +198,8 @@ pub struct NamedPeriodsView {
     /// Each unit's hours worked and operating hours a period.
     pub worked: std::collections::BTreeMap<String, Vec<f64>>,
     pub operating: std::collections::BTreeMap<String, Vec<f64>>,
+    /// Those of them it spent walking deadheads (0141).
+    pub deadhead: std::collections::BTreeMap<String, Vec<f64>>,
     /// Each reporting field a period, by its rule; none where a period has none of it.
     pub fields: std::collections::BTreeMap<String, FieldSeries>,
     /// How many leaves were finished a period.
@@ -254,6 +256,7 @@ pub fn named_periods(project: &Project, scenario: &str, by: &str) -> Result<Name
     let processes = r.processes.iter().zip(&p.done).map(|(pr, done)| (pr.name.clone(), PeriodSeries { unit: pr.unit.clone(), values: done.clone() })).collect();
     let worked = r.units.iter().cloned().zip(p.worked.iter().cloned()).collect();
     let operating = r.units.iter().cloned().zip(p.operating.iter().cloned()).collect();
+    let deadhead = r.units.iter().cloned().zip(p.deadhead.iter().cloned()).collect();
     let fields = r.fields.iter().zip(&p.fields).map(|(f, v)| (f.name.clone(), FieldSeries { unit: f.unit.clone(), rule: f.rule.clone(), values: v.clone() })).collect();
     let trucks = r.trucks.as_ref().zip(p.trucks.as_ref()).map(|(ran, t)| {
         let by_fleet = |v: &[Vec<f64>]| ran.fleets.iter().cloned().zip(v.iter().cloned()).collect();
@@ -266,5 +269,5 @@ pub fn named_periods(project: &Project, scenario: &str, by: &str) -> Result<Name
             waited: r.units.iter().cloned().zip(t.waited.iter().cloned()).collect(),
         }
     });
-    Ok(NamedPeriodsView { scenario: o.name.clone(), what: what.into(), labels: p.labels.clone(), from: p.from.clone(), to: p.to.clone(), processes, worked, operating, fields, dug: p.dug.clone(), trucks })
+    Ok(NamedPeriodsView { scenario: o.name.clone(), what: what.into(), labels: p.labels.clone(), from: p.from.clone(), to: p.to.clone(), processes, worked, operating, deadhead, fields, dug: p.dug.clone(), trucks })
 }

@@ -361,6 +361,17 @@ pub struct PathsView {
     pub lines: Vec<PathLineView>,
     pub units: Vec<PathUnitView>,
     pub processes: Vec<PathProcessView>,
+    /// The deadheads walked in the last run (0141).
+    pub deadheads: Vec<PathDeadheadView>,
+}
+
+/// A deadhead a unit walked in the last run: its row in the Paths table, from 1, and when it set off and got there.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PathDeadheadView {
+    pub row: usize,
+    pub unit: String,
+    pub from: String,
+    pub to: String,
 }
 
 /// What a schedule's paths cover, as its check reads its setup now. Refused while the check doesn't pass, naming why.
@@ -383,10 +394,10 @@ pub fn schedule_paths(held: &SetupCache, project: &Project, id: ObjectId) -> Res
         if blocks.is_empty() { String::new() } else { zd_sched::paths::blocks_in_words(&t, &levels, strip, block, &blocks).map(|w| w.join(" and ")).unwrap_or_default() }
     };
     let covered: Vec<(usize, usize)> = reach.covered();
-    let ran: Vec<super::schedule::RowStays> = super::schedule_results::result_tables(held.rest(project).iter(), &o.name)
-        .into_iter()
-        .find(|r| r.what == super::schedule::OUTPUT_TABLE)
-        .and_then(|r| project.object(r.id))
+    let output = super::schedule_results::result_tables(held.rest(project).iter(), &o.name).into_iter().find(|r| r.what == super::schedule::OUTPUT_TABLE).and_then(|r| project.object(r.id));
+    let when = |hour: f64| zd_sched::calendar::when(ready.line.at(hour));
+    view.deadheads = output.map(|out| super::schedule::deadheads_ran(out)).unwrap_or_default().into_iter().map(|d| PathDeadheadView { row: d.row, unit: d.unit, from: when(d.start), to: when(d.finish) }).collect();
+    let ran: Vec<super::schedule::RowStays> = output
         .and_then(|out| match out.attributes.get(super::schedule::PATH_STAYS_ATTRIBUTE) {
             Some(zd_core::AttrValue::Text(w)) => serde_json::from_str(w).ok(),
             _ => None,

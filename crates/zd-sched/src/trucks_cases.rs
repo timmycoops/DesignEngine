@@ -46,8 +46,9 @@ pub(crate) struct Case {
     pub tips: Vec<[&'static str; 7]>,
     pub releases: Vec<[&'static str; 6]>,
     pub cycle_dumps: Vec<&'static str>,
-    /// `unit, line, process, where, advance`; none, and each digs wherever its rates allow.
+    /// `unit, line, process, place, advance`; none, and each digs wherever its rates allow. Then `unit, line, deadhead`.
     pub paths: Vec<[&'static str; 5]>,
+    pub deadheads: Vec<[&'static str; 3]>,
     /// `road, from, to, limit, resistance`; `fleet, grade, loaded, empty`; where they and the blocks are; and each trucks
     /// row's `fixed minutes` and `site factor`, none and the columns aren't there (0139, DH3).
     pub roads: Vec<[&'static str; 5]>,
@@ -102,6 +103,7 @@ pub(crate) fn case(of: &[(f64, f64)], trucks: &'static str) -> Case {
         releases: Vec::new(),
         cycle_dumps: Vec::new(),
         paths: Vec::new(),
+        deadheads: Vec::new(),
         roads: Vec::new(),
         speeds: Vec::new(),
         ground: None,
@@ -146,7 +148,8 @@ impl Case {
             c.columns.push(text("dump", &self.cycle_dumps));
             c
         };
-        let paths = words(["unit", "line", "process", "where", "advance"], &["line"], &self.paths);
+        let rows: Vec<[&str; 6]> = self.paths.iter().map(|&[a, b, c, d, e]| [a, b, c, d, e, ""]).chain(self.deadheads.iter().map(|&[a, b, d]| [a, b, "", "", "", d])).collect();
+        let paths = words(["unit", "line", "process", "place", "advance", "deadhead"], &["line"], &rows);
         let tips = words(["process", "where", "dumps", "from", "to", "pick", "swell"], &["swell"], &self.tips);
         let releases = words(["dump", "after", "process", "after dump", "lag", "from"], &[], &self.releases);
         let calendars = words(["calendar", "from", "hours", "availability"], &["hours"], &self.calendars);

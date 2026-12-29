@@ -125,6 +125,60 @@ fn a_bar_is_a_unit_s_stay_in_one_strip() {
     }
 }
 
+/// The same mine with EX2 walking ten days between South's two blocks, both in S1, and LD1 a day and a half from North to
+/// South: EX2 digs to 240 h, walks to 480 and digs to 720, so S1 is two bars. LD1 finishes North first, S2 once it's stripped
+/// at 480 h, to 600, walks to 636 and digs South's coal: B1 to 876, then B2 to 1,116. June ends at 360 h, so EX2's walk is 120 h
+/// in each month, on a row of its own that no hour worked is in.
+#[test]
+fn a_deadhead_is_a_dashed_bar_and_a_row_of_hours() {
+    let mut s = session();
+    let id = mine(&mut s);
+    let paths = schedule_setup(s.project(), id).unwrap().parts.into_iter().find(|p| p.part == "paths").unwrap().id.unwrap();
+    s.run("table.set_rows", json!({ "table": paths, "columns": ["unit", "line", "process", "place", "deadhead"], "rows": [
+        ["EX1", "1", "Prestrip", "pit: North", ""],
+        ["EX2", "1", "Prestrip", "pit: South; block: B1", ""], ["EX2", "2", "", "", "10 days"], ["EX2", "3", "Prestrip", "pit: South; block: B2", ""],
+        ["LD1", "1", "Coal dig", "pit: North", ""], ["LD1", "2", "", "", "36 h"], ["LD1", "3", "Coal dig", "pit: South", ""],
+    ] })).unwrap();
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let v = report(&s, id, &ReportAsk::default());
+    let g = v.gantt.as_ref().unwrap();
+    let is = |unit: &str, bars: &[(&str, f64, f64)], walks: &[(f64, f64, f64)]| {
+        let u = g.units.iter().find(|u| u.name == unit).unwrap();
+        assert_eq!(u.bars.iter().map(|b| b.place.join(" ")).collect::<Vec<_>>(), bars.iter().map(|b| b.0).collect::<Vec<_>>(), "{unit}");
+        assert_eq!(u.walks.len(), walks.len(), "{unit}");
+        for (b, w) in u.bars.iter().map(|b| (b.start, b.finish)).zip(bars.iter().map(|b| (b.1, b.2))).chain(u.walks.iter().map(|w| (w.start, w.finish)).zip(walks.iter().map(|w| (w.0, w.1)))) {
+            near(b.0, w.0, 1e-6);
+            near(b.1, w.1, 1e-6);
+        }
+        u.walks.iter().zip(walks).for_each(|(w, want)| near(w.hours, want.2, 1e-6));
+    };
+    is("EX1", &[("North S1", 0.0, 240.0), ("North S2", 240.0, 480.0)], &[]);
+    is("EX2", &[("South S1", 0.0, 240.0), ("South S1", 480.0, 720.0)], &[(240.0, 480.0, 240.0)]);
+    is("LD1", &[("North S1", 240.0, 360.0), ("North S2", 480.0, 600.0), ("South S1", 636.0, 1_116.0)], &[(600.0, 636.0, 36.0)]);
+
+    // Its hours, where a unit has any; EX2 works 480 h in all, and none of its walk is among them.
+    let of = |unit: &str, name: &str| v.equipment.rows.iter().find(|r| r.group == unit && r.name == name);
+    let walked = of("EX2", "Deadhead hours").unwrap();
+    [120.0, 120.0].iter().enumerate().for_each(|(p, want)| near(walked.values[p].unwrap(), *want, 1e-6));
+    near(walked.total.unwrap(), 240.0, 1e-6);
+    near(of("EX2", "Hours worked").unwrap().total.unwrap(), 480.0, 1e-6);
+    near(of("LD1", "Deadhead hours").unwrap().total.unwrap(), 36.0, 1e-6);
+    assert!(of("EX1", "Deadhead hours").is_none());
+
+    // On the page a dashed bar each; in the workbook a row each, in the order they happen, its days in each month adding to it.
+    let html = s.schedule_report_page(id, &ReportAsk::default(), 600).unwrap();
+    assert_eq!(html.matches("class=\"walk\"").count(), 2);
+    assert!(html.contains("EX2, deadhead: 26 Jun 2027 to 6 Jul 2027, 240 operating hours"));
+    let book = Book::read(&s.schedule_report_workbook(id, &ReportAsk::default(), 600).unwrap());
+    book.formulas_hold();
+    // EX1's two rows, then EX2's: its first bar, its walk and its second.
+    let row = 5 + 3;
+    near(book.worked("Gantt", (row, 6)).n(), 10.0, 1e-5);
+    let months: Vec<f64> = (12..30).map(|c| book.worked("Gantt", (row, c)).n()).filter(|d| *d > 0.0).collect();
+    assert_eq!(months.len(), 2, "{months:?}");
+    months.iter().for_each(|d| near(*d, 5.0, 1e-5));
+}
+
 /// By hand: June ends at 360 h, just as the first block's coal is done, and all four are by the finish, 960 h, on 25 July.
 #[test]
 fn a_picture_says_how_much_is_dug() {

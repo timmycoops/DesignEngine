@@ -41,7 +41,7 @@ parts of what follows (notes kept, a group renamed, the dates tasks were dug) we
 And Tim's three answers: the path table is kept one click away behind the pad through PP3 and PP4; a sort belongs to its
 scenario; stay is off unless typed.
 
-Left out: dependencies (a project of their own), pasting a path from Spry, move time, a rate factor on a line, one list
+Left out: dependencies (a project of their own), pasting a path from Spry, move time (since added as a line of the path, 0141), a rate factor on a line, one list
 of every reason a unit waited, truck limits and the blender.
 
 ## Workstreams

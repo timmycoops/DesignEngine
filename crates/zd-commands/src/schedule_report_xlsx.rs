@@ -12,7 +12,7 @@ use rust_xlsxwriter::{Chart, ChartFormat, ChartLegendPosition, ChartLine, ChartS
 use serde::Serialize;
 use zd_core::ObjectId;
 
-use crate::builtin::{COAL, PRODUCT, PictureAt, PicturesTaken, ReportAsk, ReportCases, ReportCheck, ReportGantt, ReportRow, ReportSection, ReportSheet, ReportTasks, RowMade, RowsOf, ScheduleReportView, SheetOf, WASTE, schedule_report_tasks};
+use crate::builtin::{COAL, GanttBar, PRODUCT, PictureAt, PicturesTaken, ReportAsk, ReportCases, ReportCheck, ReportGantt, ReportRow, ReportSection, ReportSheet, ReportTasks, RowMade, RowsOf, ScheduleReportView, SheetOf, WASTE, schedule_report_tasks};
 use crate::schedule_report_html::{COALS, GREY, PRODUCTS, PageMade, RATIO_MOST, WASTES, capital, case_said, day, dug_by, is_amount, list, months_words, part_colours, places_of, thousands, unit_words, when};
 use crate::report_html::fixed;
 use crate::schedule_report_sheet::{ReportFrom, ReportPreview};
@@ -703,7 +703,11 @@ fn stamp(first_day: f64, hour: f64) -> f64 {
     first_day + (hour * 3_600.0).round() / 86_400.0
 }
 
-/// A row a bar: a unit's work in one place, how long it's there, and the days of each month it's there for, coloured.
+/// A deadhead's days, the grey of the page's.
+const GREY_CELL: [u8; 3] = [0x8b, 0x93, 0xa0];
+
+/// A row a bar: a unit's work in one place, how long it's there, and the days of each month it's there for, coloured. A
+/// deadhead is a row of its own among them, in grey, with nothing dug and no hours worked.
 fn gantt(w: &mut Page<'_>, v: &ScheduleReportView, g: &ReportGantt, first_day: f64, l: &Looks) -> Result<(), XlsxError> {
     let levels = g.levels.len() as u16;
     let (from, days) = (1 + levels, 3 + levels);
@@ -723,7 +727,7 @@ fn gantt(w: &mut Page<'_>, v: &ScheduleReportView, g: &ReportGantt, first_day: f
         head(w, &format!("{name}, {}", unit_words(unit)), true)?;
     }
     // A month a column, its first day over it; the day after the last is over the column past it.
-    let end = stamp(first_day, g.units.iter().flat_map(|u| &u.bars).map(|b| b.finish).fold(0.0, f64::max));
+    let end = stamp(first_day, g.units.iter().flat_map(|u| u.bars.iter().map(|b| b.finish).chain(u.walks.iter().map(|w| w.finish))).fold(0.0, f64::max));
     let first = c + 1;
     let months: Vec<(f64, &str)> = v.by_month.from.iter().zip(&v.by_month.labels).filter_map(|(d, label)| Some((serial(d.parse().ok()?), label.as_str()))).filter(|(d, _)| *d < end).collect();
     let mut edges: Vec<f64> = months.iter().map(|m| m.0).collect();
@@ -737,24 +741,35 @@ fn gantt(w: &mut Page<'_>, v: &ScheduleReportView, g: &ReportGantt, first_day: f
     }
     let (whole, places) = (l.text.clone().places(0), l.text.clone().places(1));
     let bars: std::collections::HashMap<&str, Look> = v.colours.places.iter().map(|(p, c)| (p.as_str(), l.bar.clone().filled(*c))).collect();
+    let walked = l.bar.clone().filled(GREY_CELL);
+    // Each unit's bars and deadheads as they come.
+    type Row<'a> = (&'a str, f64, f64, Option<&'a GanttBar>);
+    let rows = g.units.iter().flat_map(|u| {
+        let mut its: Vec<Row<'_>> = u.bars.iter().map(|b| (u.name.as_str(), b.start, b.finish, Some(b))).chain(u.walks.iter().map(|w| (u.name.as_str(), w.start, w.finish, None))).collect();
+        its.sort_by(|a, b| a.1.total_cmp(&b.1));
+        its
+    });
     let mut row = TASK_HEADS;
-    for (u, b) in g.units.iter().flat_map(|u| u.bars.iter().map(move |b| (u, b))) {
+    for (unit, start, finish, dug) in rows {
         row += 1;
-        say(w, row, 0, &u.name, &l.text)?;
-        for (k, words) in b.place.iter().enumerate() {
-            say(w, row, 1 + k as u16, words, &l.text)?;
+        say(w, row, 0, unit, &l.text)?;
+        match dug {
+            Some(b) => b.place.iter().enumerate().try_for_each(|(k, words)| say(w, row, 1 + k as u16, words, &l.text))?,
+            None => say(w, row, 1, "Deadhead", &l.mut_)?,
         }
-        let (start, finish) = (stamp(first_day, b.start), stamp(first_day, b.finish));
+        let (start, finish) = (stamp(first_day, start), stamp(first_day, finish));
         figure(w, row, from, start, &l.stamp)?;
         figure(w, row, from + 1, finish, &l.stamp)?;
         let (s, f) = (column(from), column(from + 1));
         put(w, row, days, &format!("={f}{row}-{s}{row}"), Some(finish - start), &places)?;
-        figure(w, row, days + 1, b.tasks as f64, &whole)?;
-        figure(w, row, days + 2, b.hours, &places)?;
-        for (k, done) in b.done.iter().enumerate().filter(|(_, d)| **d > 0.0) {
-            figure(w, row, days + 3 + k as u16, *done, &whole)?;
+        if let Some(b) = dug {
+            figure(w, row, days + 1, b.tasks as f64, &whole)?;
+            figure(w, row, days + 2, b.hours, &places)?;
+            for (k, done) in b.done.iter().enumerate().filter(|(_, d)| **d > 0.0) {
+                figure(w, row, days + 3 + k as u16, *done, &whole)?;
+            }
         }
-        let bar = bars.get(b.place[0].as_str()).unwrap_or(&l.bar);
+        let bar = dug.map_or(&walked, |b| bars.get(b.place[0].as_str()).unwrap_or(&l.bar));
         for (k, edge) in edges.windows(2).enumerate() {
             let there = finish.min(edge[1]) - start.max(edge[0]);
             if there > 0.0 {

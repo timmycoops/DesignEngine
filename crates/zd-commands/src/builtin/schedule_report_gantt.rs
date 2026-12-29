@@ -42,6 +42,20 @@ impl ReportGantt {
 pub struct GanttUnit {
     pub name: String,
     pub bars: Vec<GanttBar>,
+    /// The deadheads it walked (0141), in order: a bar stops at one.
+    pub walks: Vec<GanttWalk>,
+}
+
+/// A unit walking from one place to another, digging nothing.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GanttWalk {
+    /// Clock hours from the run's first day, and those as a date and time.
+    pub start: f64,
+    pub finish: f64,
+    pub from: String,
+    pub to: String,
+    /// Its operating hours.
+    pub hours: f64,
 }
 
 /// A unit's tasks one after another in one place, from the first's start to the last's finish.
@@ -102,10 +116,15 @@ fn gantt_within(run: &RunRead<'_>, line: &Timeline, most: usize) -> Result<Repor
     }
     let last = run.levels.len().checked_sub(1).ok_or("its table has no levels")?;
     let first = run.levels.iter().position(|l| l.trim().eq_ignore_ascii_case("strip")).unwrap_or(1.min(last));
+    let when = |hour: f64| line.at(hour).format("%Y-%m-%d %H:%M").to_string();
+    let walks_of = |unit: &str| run.deadheads.iter().filter(|d| d.unit == unit).map(|d| GanttWalk { start: d.start, finish: d.finish, from: when(d.start), to: when(d.finish), hours: d.hours }).collect::<Vec<_>>();
+    let walks: Vec<Vec<GanttWalk>> = run.units.iter().map(|u| walks_of(u)).collect();
+    // How many deadheads its unit had walked before a task.
+    let after = |k: usize| walks[t.unit[k] as usize].iter().filter(|w| w.finish <= t.start[k] + 1e-9).count();
     for level in (0..=first).rev() {
         let (of, names) = places(&run.leaves, level);
         let place = |k: usize| of[t.leaf[k] as usize];
-        let runs: Vec<Vec<&[usize]>> = by_unit.iter().map(|tasks| tasks.chunk_by(|a, b| place(*a) == place(*b)).collect()).collect();
+        let runs: Vec<Vec<&[usize]>> = by_unit.iter().map(|tasks| tasks.chunk_by(|a, b| place(*a) == place(*b) && after(*a) == after(*b)).collect()).collect();
         if runs.iter().map(Vec::len).sum::<usize>() > most {
             continue;
         }
@@ -113,13 +132,12 @@ fn gantt_within(run: &RunRead<'_>, line: &Timeline, most: usize) -> Result<Repor
             let (start, finish) = tasks.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &k| (a.min(t.start[k]), b.max(t.finish[k])));
             let mut done = vec![0.0; run.processes.len()];
             tasks.iter().for_each(|&k| done[t.process[k] as usize] += t.done[k]);
-            let when = |hour: f64| line.at(hour).format("%Y-%m-%d %H:%M").to_string();
             GanttBar { place: names[place(tasks[0])].to_vec(), start, finish, from: when(start), to: when(finish), tasks: t.count(tasks.iter().copied()), hours: tasks.iter().map(|&k| run.hours[k]).sum(), done }
         };
         return Ok(ReportGantt {
             levels: run.levels[..=level].to_vec(),
             processes: run.processes.iter().map(|p| (p.name.clone(), p.unit.clone())).collect(),
-            units: run.units.iter().zip(runs).map(|(name, runs)| GanttUnit { name: name.clone(), bars: runs.into_iter().map(bar).collect() }).collect(),
+            units: run.units.iter().zip(runs).zip(walks.clone()).map(|((name, runs), walks)| GanttUnit { name: name.clone(), bars: runs.into_iter().map(bar).collect(), walks }).collect(),
             instead_of: (level < first).then(|| run.levels[first].clone()),
         });
     }

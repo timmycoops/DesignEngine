@@ -17,13 +17,15 @@ const span = (from: string, to: string) => (dayOf(from) === dayOf(to) ? dayOf(to
 /** This line or the whole path, kept from unit to unit. */
 let wholeWas = false;
 
-export function PathTasks({ view, unit, row, line, piece, tried, stale, onRun }: {
+export function PathTasks({ view, unit, row, line, piece, tried, stale, numbers, onRun }: {
   view: ScheduleSetupView;
   unit: string;
   /** Any row of the line in the Paths table, from 1. */
   row: number | null;
   /** Its number in the text. */
   line: number | null;
+  /** The path's line numbers, those that dig nothing too, so a run has its line's colour in the text. */
+  numbers?: readonly number[];
   /** What the line's runs are of: a strip, or what it's grouped by. */
   piece: string;
   /** An order not saved yet, seen in place of the line's own. */
@@ -67,7 +69,7 @@ export function PathTasks({ view, unit, row, line, piece, tried, stale, onRun }:
   const cols = got ? got.levels.length + got.by.length + 3 + (got.ran ? 1 : 0) : 0;
   const allFolded = heads && folded.size === runs.length;
   // Each line's place on the path, for its colour in the text.
-  const placeOf = useMemo(() => new Map([...new Set((got?.runs ?? []).map((r) => r.line))].map((n, i) => [n, i])), [got]);
+  const placeOf = useMemo(() => new Map([...new Set(numbers?.length ? numbers : (got?.runs ?? []).map((r) => r.line))].map((n, i) => [n, i])), [got, numbers]);
   return (
     <div className={cn('flex min-h-0 flex-1 flex-col gap-1.5', (stale || (listed && listed.of !== key)) && 'opacity-50')} data-slot="path-tasks" data-tasks={got?.tasks ?? ''} data-dug={got?.ran ? got.dug : ''} data-stale={got?.stale ?? ''} data-of={listed?.of !== key ? '' : tried ? tried.order : all ? 'path' : (line ?? '')}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

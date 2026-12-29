@@ -172,10 +172,11 @@ function useSteady(view: ScheduleSetupView, fleet: FleetSheet, share: Share) {
 interface Colours {
   used: string;
   short: string;
+  deadhead: string;
   idle: string;
 }
-const LIGHT: Colours = { used: '#1f5fa8', short: '#e39a2d', idle: '#dfe3e8' };
-const DARK: Colours = { used: '#5b9bdc', short: '#c98222', idle: '#3b4048' };
+const LIGHT: Colours = { used: '#1f5fa8', short: '#e39a2d', deadhead: '#8b93a0', idle: '#dfe3e8' };
+const DARK: Colours = { used: '#5b9bdc', short: '#c98222', deadhead: '#7a828e', idle: '#3b4048' };
 function useLook(): [(el: HTMLElement | null) => void, Colours] {
   const [dark, setDark] = useState(false);
   return [(el) => el && setDark(!!el.closest('.dark')), dark ? DARK : LIGHT];
@@ -471,6 +472,12 @@ function HoursCard({ rows, colours }: { rows: ReturnType<typeof hoursRows>; colo
             <Swatch colour={colours.short} />
             waiting for trucks
           </span>
+          {rows.some((x) => x.deadhead > 0.5) && (
+            <span>
+              <Swatch colour={colours.deadhead} />
+              deadhead
+            </span>
+          )}
           <span>
             <Swatch colour={colours.idle} />
             no block to dig
@@ -480,13 +487,14 @@ function HoursCard({ rows, colours }: { rows: ReturnType<typeof hoursRows>; colo
     >
       <div className="grid grid-cols-[auto_minmax(5rem,1fr)_auto] items-center gap-x-3 gap-y-2">
         {rows.map((x) => {
-          const all = Math.max(1e-9, x.digging + x.waiting + x.idle);
+          const all = Math.max(1e-9, x.digging + x.waiting + x.deadhead + x.idle);
           const part = (hours: number, colour: string) => hours > 0.5 && <i className="block h-full" style={{ width: `${(100 * hours) / all}%`, background: colour }} />;
           return [
             <b key={`${x.unit}-n`}>{x.unit}</b>,
-            <span key={`${x.unit}-b`} className="flex h-4 gap-0.5 overflow-hidden rounded-sm" title={`${fmt(x.digging)} h digging\n${fmt(x.waiting)} h waiting for trucks\n${fmt(x.idle)} h with no block to dig`} data-slot="trucks-unit-hours" data-unit={x.unit} data-hours={[x.digging, x.waiting, x.idle].join('|')}>
+            <span key={`${x.unit}-b`} className="flex h-4 gap-0.5 overflow-hidden rounded-sm" title={`${fmt(x.digging)} h digging\n${fmt(x.waiting)} h waiting for trucks\n${x.deadhead > 0.5 ? `${fmt(x.deadhead)} h walking deadheads\n` : ''}${fmt(x.idle)} h with no block to dig`} data-slot="trucks-unit-hours" data-unit={x.unit} data-hours={[x.digging, x.waiting, x.deadhead, x.idle].join('|')}>
               {part(x.digging, colours.used)}
               {part(x.waiting, colours.short)}
+              {part(x.deadhead, colours.deadhead)}
               {part(x.idle, colours.idle)}
             </span>,
             <span key={`${x.unit}-s`} className="text-muted-foreground tabular-nums">

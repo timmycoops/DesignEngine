@@ -490,6 +490,10 @@ fn gantt(h: &mut String, v: &ScheduleReportView, g: &ReportGantt) {
     let pits: std::collections::HashMap<&str, String> = v.colours.places.iter().map(|(p, c)| (p.as_str(), hex(*c))).collect();
     let colour = |pit: &str| pits.get(pit).map_or(GREY, |c| c.as_str());
     let _ = write!(h, "<section><h2>What each unit digs, and when</h2><p class=\"mut\">A bar is a unit's work in one {} before it moves to another.", esc(&level));
+    let walked = g.units.iter().any(|u| !u.walks.is_empty());
+    if walked {
+        h.push_str(" A dashed one is a deadhead: the unit walks, and digs nothing.");
+    }
     if let Some(finer) = &g.instead_of {
         let _ = write!(h, " By {} there are too many moves to draw.", esc(&finer.to_lowercase()));
     }
@@ -500,9 +504,12 @@ fn gantt(h: &mut String, v: &ScheduleReportView, g: &ReportGantt) {
     if pits.len() > MOST_KEYED {
         let _ = write!(h, "<span>and {} more, named on their bars</span>", pits.len() - MOST_KEYED);
     }
+    if walked {
+        let _ = write!(h, "<span><i style=\"box-sizing:border-box;border:1px dashed {GREY}\"></i>deadhead</span>");
+    }
     let longest = g.units.iter().map(|u| u.name.chars().count()).max().unwrap_or(0).min(24);
     let (width, left) = (1176.0, 14.0 + 7.0 * longest as f64);
-    let end = bars().map(|b| b.finish).fold(1e-6, f64::max);
+    let end = bars().map(|b| b.finish).chain(g.units.iter().flat_map(|u| &u.walks).map(|w| w.finish)).fold(1e-6, f64::max);
     let (x, bottom) = (|hour: f64| left + hour / end * (width - left), g.units.len() as f64 * ROW + 4.0);
     let _ = write!(h, "</div><svg id=\"gantt\" viewBox=\"0 0 {width} {}\" role=\"img\" aria-label=\"What each unit digs along the dates\">", bottom + 20.0);
     // A line a month, or every few where they'd run together.
@@ -529,6 +536,13 @@ fn gantt(h: &mut String, v: &ScheduleReportView, g: &ReportGantt) {
             let _ = write!(h, "<rect x=\"{from:.1}\" y=\"{y:.1}\" width=\"{:.1}\" height=\"16\" fill=\"{}\" fill-opacity=\"{shade}\"><title>{}, {}: {} to {}, {}</title></rect>", (to - from - 0.8).max(0.6), colour(&b.place[0]), esc(&u.name), esc(&b.place.join(" ")), day(&b.from), day(&b.to), esc(&dug(g, b)));
             if to - from > 8.0 + 6.4 * name.chars().count() as f64 {
                 let _ = write!(h, "<text class=\"in\" x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\">{}</text>", (from + to) / 2.0, y + 12.0, esc(name));
+            }
+        }
+        for w in &u.walks {
+            let (from, to) = (x(w.start), x(w.finish));
+            let _ = write!(h, "<rect class=\"walk\" x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"15\" fill=\"none\" stroke=\"{GREY}\" stroke-dasharray=\"3 2\"><title>{}, deadhead: {} to {}, {} operating hours</title></rect>", from + 0.5, y + 0.5, (to - from - 1.8).max(0.6), esc(&u.name), day(&w.from), day(&w.to), zd_sched::amount(w.hours));
+            if to - from > 60.0 {
+                let _ = write!(h, "<text class=\"in\" x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\">deadhead</text>", (from + to) / 2.0, y + 12.0);
             }
         }
     }

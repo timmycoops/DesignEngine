@@ -560,6 +560,12 @@ def a_scenario_is_read_by_name():
     columns = s.output("Base")["columns"]
     dug = [(b, g, l) for u, b, g, l in zip(columns["Unit"], columns["Block"], columns["Path group"], columns["Path label"]) if u == "EX1"]
     assert dug == [("B2", "East", "Main"), ("B1", "West", "Main")], dug
+    # A deadhead (0141): 6 operating hours from B2 to B1 on a line of its own, walked in March and no hour worked.
+    s.run("schedule.set_path", schedule=scenario, unit="EX1", lines=[{"process": "Waste dig", "place": "block: B2"}, {"deadhead": "6 h"}, {"process": "Waste dig", "place": "block: B1"}])
+    assert s.scenario_table("Base", "Paths")["columns"]["deadhead"] == [None, "6 h", None], s.scenario_table("Base", "Paths")
+    s.run("schedule.run", schedule=scenario)
+    months = s.output_periods("Base", by="month")
+    assert months["deadhead"]["EX1"] == [6] and months["deadhead"]["LD1"] == [0] and months["worked"]["EX1"] == [20], months
     # A shared name and a dependency written on it (0134): B1's top seam finished before B2 starts.
     s.run("schedule.save_name", schedule=scenario, name="Top seam", places=["seam: U"])
     rows = [{"rule": "process order"}, {"rule": "before", "from": "block: B1; seam: Top seam", "to": "block: B2", "note": "B1 first"}]
@@ -600,6 +606,19 @@ def a_scenario_s_waste_goes_to_its_dumps():
     assert columns["Dump to"] == ["S1 › L1", "S1 › L2"], columns
     assert abs(columns["Finish hour"][0] - 80) < 1e-6 and abs(columns["Finish hour"][1] - 100) < 1e-6, columns
     assert abs(columns["Tipped"][0] - 100_000) < 1e-3 and abs(columns["Tipped"][1] - 25_000) < 1e-3, columns
+    # A block tipped in two pieces is dug when its last one is, so a deadhead below it (0141) sets off at 100 h, not at 80:
+    # the next strip's 20,000 BCM is dug from 110 to 130 h, into what room the second lift has left.
+    two = made("Two strips", f"Strip,Block,{waste} (m3)\nS1,B1,100000\nS2,B1,20000\n")
+    s.run("table.levels", table=two, levels=[{"name": "Strip"}, {"name": "Block"}])
+    outputs = s.run("schedule.new", name="Two", table=two, **parts)["outputs"]
+    walks = next(o["id"] for o in outputs if o["name"] == "Two")
+    s.run("schedule.set", schedule=walks, parts={"dumps": dumps, "tips": made("Tips two", "process,swell\nWaste dig,1.25\n")})
+    s.run("schedule.set_path", schedule=walks, unit="EX1", lines=[{"process": "Waste dig", "place": "strip: S1"}, {"deadhead": "10 h"}, {"process": "Waste dig", "place": "strip: S2"}])
+    said = s.run("schedule.run", schedule=walks)["messages"]
+    assert any("EX1: a deadhead of 10 operating hours from 2027-01-05 04:00" in m for m in said), said
+    finish = s.output("Two")["columns"]["Finish hour"]
+    assert len(finish) == 3 and all(abs(a - b) < 1e-6 for a, b in zip(finish, [80, 100, 130])), finish
+    assert s.output_periods("Two", by="month")["deadhead"]["EX1"] == [10]
     # No dumps in Settings and it's as it was: one row, no word of a dump.
     s.run("schedule.set", schedule=scenario, parts={"dumps": None, "tips": None})
     s.run("schedule.run", schedule=scenario)

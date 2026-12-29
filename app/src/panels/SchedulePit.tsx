@@ -116,6 +116,8 @@ export function PitBar({
   const pathsTable = view.tables.find((x) => x.part === 'paths') ?? null;
   const itsLines = useMemo(() => unitLines(pathsTable, unit.name), [pathsTable, unit.name]);
   const tableLines = useMemo(() => itsLines.map((l) => l.line), [itsLines]);
+  // Those that dig something: a deadhead (0141) keeps its number, and none of the pit is its colour.
+  const digs = useMemo(() => itsLines.map((l) => !l.rows.some((r) => groupCell(pathsTable, pathsTable?.rows[r] ?? [], 'deadhead').trim())), [itsLines, pathsTable]);
   const rowsLit = (row: number | null) => (row === null ? null : ((wholeLine && itsLines.find((l) => l.rows.includes(row))?.rows) || [row]).map((r) => r + 1));
   const hoverLit = rowsLit(hoverRow), pickLit = rowsLit(pathRow);
   const litKey = (hoverLit ?? pickLit)?.join() ?? '';
@@ -363,8 +365,8 @@ export function PitBar({
         </RightClickMenu>
       )}
       {shown === 'lines' && !editing && !wholeLine && tableLines.length > 0 && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-line-legend" data-lines={tableLines.length}>
-          {tableLines.map((l, i) => (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-line-legend" data-lines={digs.filter(Boolean).length}>
+          {tableLines.map((l, i) => digs[i] && (
             <span key={l} className="inline-flex items-center gap-1" data-slot="pit-line-key" data-colour={hexOf(lineColour(i))}>
               <span className="inline-flex min-w-4 justify-center rounded px-1 text-[10px] font-semibold text-white" style={{ background: hexOf(lineColour(i)) }}>
                 {Number.isInteger(l) ? l : l.toFixed(1)}

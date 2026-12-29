@@ -339,7 +339,7 @@ pub fn schedule_try_changes(held: &SetupCache, project: &Project, id: ObjectId, 
 pub fn schedule_case_output(held: &SetupCache, project: &Project, id: ObjectId, changes: &[CaseChange]) -> Result<Table, String> {
     let tried = Tried::new(held, project, id)?;
     let ran = tried.run(changes).map_err(|e| format!("{}: {e}", tried.schedule.name))?;
-    Ok(output_table(&ran.ready, &ran.done.events))
+    Ok(output_table(&ran.ready, &ran.done))
 }
 
 /// A part of a scenario as a table.

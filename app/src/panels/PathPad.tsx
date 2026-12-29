@@ -328,7 +328,7 @@ function Pad({
       });
       showSide('mine');
     },
-    reads: (row, all) => ['path', 'set', 'note', 'more'].includes(textToRows(all, ctx).lines[row]?.kind ?? ''),
+    reads: (row, all) => ['path', 'walk', 'set', 'note', 'more'].includes(textToRows(all, ctx).lines[row]?.kind ?? ''),
     letGo: () => {
       setHeld(false);
       onPick(null);
@@ -367,8 +367,14 @@ function Pad({
       if (l.kind === 'set') rail = true;
       const said: LineSaid[] = [];
       if (l.kind === 'err') said.push({ words: l.err ?? '', tone: 'bad' });
+      // A deadhead: what it does, and when it was walked.
+      if (l.kind === 'walk' && !dirty && !writing) {
+        const row = (stored.at[(l.line ?? 0) - 1]?.[0] ?? -1) + 1;
+        const ran = paths?.deadheads.find((d) => d.row === row && same(d.unit, unit.name));
+        if (ran) said.push({ words: `last run: ${ran.from} to ${ran.to}`, tone: 'count', title: 'When it set off and got there when the schedule last ran' });
+      }
       else if (l.kind === 'part') said.push({ words: `next: ${l.says ?? ''}`, tone: 'next' });
-      else if (l.kind === 'set' || l.kind === 'more') said.push({ words: l.says ?? '', tone: 'said' });
+      else if (l.kind === 'set' || l.kind === 'more' || l.kind === 'walk') said.push({ words: l.says ?? '', tone: 'said' });
       else if (l.kind === 'path') {
         const views = viewsOf(l);
         if (views?.length) said.push(...takenSaid(views, unitOf));
@@ -564,8 +570,10 @@ function Pad({
   // The path line the cursor is on, or the next one down from a set line or a note, or the last above.
   const near = (() => {
     const lines = read.lines;
-    const down = lines.findIndex((l, i) => i >= at.row && !!l.line);
-    return (down >= 0 ? lines[down] : lines.slice(0, at.row).reverse().find((l) => l.line))?.line ?? null;
+    // A deadhead digs nothing, so nothing is set on it.
+    const digs = (l: TextLine) => !!l.line && l.kind !== 'walk';
+    const down = lines.findIndex((l, i) => i >= at.row && digs(l));
+    return (down >= 0 ? lines[down] : lines.slice(0, at.row).reverse().find(digs))?.line ?? null;
   })();
   // Its row in the table, while the table has as many lines as the text: typing on one keeps its place.
   const nearRow = near !== null && stored.at.length === new Set(read.lines.flatMap((l) => (l.line ? [l.line] : []))).size ? (stored.at[near - 1]?.[0] ?? null) : null;
@@ -657,7 +665,7 @@ function Pad({
             <div className="relative min-h-80" data-slot="path-pad-side" data-side={side}>
               <div className="absolute inset-0 flex flex-col">
                 {side === 'tasks' ? (
-                  <PathTasks view={view} unit={unit.name} row={nearRow === null ? null : nearRow + 1} line={near} piece={(nearSets?.group || ctx.slash[0] || '').toLowerCase()} stale={dirty || writing} onRun={() => void edit.run('schedule.run', { schedule: view.id })} />
+                  <PathTasks view={view} unit={unit.name} row={nearRow === null ? null : nearRow + 1} line={near} piece={(nearSets?.group || ctx.slash[0] || '').toLowerCase()} stale={dirty || writing} numbers={had} onRun={() => void edit.run('schedule.run', { schedule: view.id })} />
                 ) : (
                   <PathOptions view={view} unit={unit.name} ctx={ctx} edit={edit} process={nearSets?.process || process} row={nearRow === null ? null : nearRow + 1} editing={editing} onEditing={setEditing} onUse={useOption} />
                 )}

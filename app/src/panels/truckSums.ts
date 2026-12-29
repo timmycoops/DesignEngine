@@ -118,6 +118,8 @@ export interface HoursRow {
   unit: string;
   digging: number;
   waiting: number;
+  /** Walking its deadheads (0141). */
+  deadhead: number;
   idle: number;
   said: string;
 }
@@ -125,11 +127,12 @@ export function hoursRows(r: ScheduleResultsView, periods: PeriodsView, loading:
   const total = (v: readonly number[] | undefined) => (v ?? []).reduce((a, x) => a + x, 0);
   return r.units.map((unit, u) => {
     const [digging, waiting] = [total(periods.worked[u]), total(periods.trucks?.waited[u])];
-    const idle = Math.max(0, total(periods.operating[u]) - digging - waiting);
+    const deadhead = total(periods.deadhead?.[u]);
+    const idle = Math.max(0, total(periods.operating[u]) - digging - waiting - deadhead);
     const its = loading.filter((l) => same(l.unit, unit));
     const share = digging + waiting > 0 ? (100 * waiting) / (digging + waiting) : 0;
     const said = waiting > 0.5 ? `${fmt(share)}% of its time on blocks` : its.length === 0 ? 'loads no trucks' : !r.trucks?.limited ? 'no waiting, the limit is off' : its.every((l) => l.load === 'coal') ? 'coal goes first: no waiting' : 'no waiting';
-    return { unit, digging, waiting, idle, said };
+    return { unit, digging, waiting, deadhead, idle, said };
   });
 }
 
