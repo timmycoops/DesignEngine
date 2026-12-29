@@ -28,6 +28,16 @@ pub struct ReportGantt {
     pub instead_of: Option<String>,
 }
 
+impl ReportGantt {
+    /// The names its bars are at on the first of its levels, in the order they're first dug.
+    pub fn places(&self) -> Vec<String> {
+        let mut bars: Vec<&GanttBar> = self.units.iter().flat_map(|u| &u.bars).collect();
+        bars.sort_by(|a, b| a.start.total_cmp(&b.start));
+        let mut met = std::collections::HashSet::new();
+        bars.into_iter().map(|b| &b.place[0]).filter(|p| met.insert(p.as_str())).cloned().collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GanttUnit {
     pub name: String,

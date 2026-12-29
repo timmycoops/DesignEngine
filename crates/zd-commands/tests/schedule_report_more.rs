@@ -77,7 +77,7 @@ fn near(got: f64, want: f64, within: f64) {
 /// Pictures of every day the report asks for.
 fn taken(v: &ScheduleReportView) -> ReportAsk {
     let each = v.pictures.iter().map(|p| PictureTaken { hour: p.hour, file: DOT.to_vec() }).collect();
-    ReportAsk { pictures: PicturesTaken { each, key: vec![PictureLook { words: "EX1".into(), colour: "#257de0".into() }], none: None }, ..ReportAsk::default() }
+    ReportAsk { pictures: PicturesTaken { each, key: vec![PictureLook { words: "EX1".into(), colour: "#257de0".into(), of: String::new() }], none: None }, ..ReportAsk::default() }
 }
 
 /// Every unit's stays, by hand, and together what was dug and the hours worked.
@@ -207,15 +207,47 @@ fn a_report_keeps_where_its_pictures_are_taken_from() {
     let mut s = session();
     let id = mine(&mut s);
     let reports = part(&mut s, id, "reports");
-    let columns = ["report", "section", "view"];
+    let columns = ["report", "section", "view", "look"];
     let from = "looking 329, 34 down, at 512340 E 7451200 N 85 RL, 900 m high";
-    rows(&mut s, reports, &columns, &[&["Board", "Summary", ""], &["Board", "Pit pictures", from], &["Bare", "Summary", ""]]);
+    rows(&mut s, reports, &columns, &[&["Board", "Summary", "", "By seam"], &["Board", "Pit pictures", from, "by seam"], &["Bare", "Summary", "", ""]]);
     let listed = schedule_reports_listed(s.project(), id).unwrap().reports;
-    assert_eq!(listed.iter().map(|r| r.view.as_str()).collect::<Vec<_>>(), [from, ""]);
+    assert_eq!(listed.iter().map(|r| (r.view.as_str(), r.look.as_str())).collect::<Vec<_>>(), [(from, "By seam"), ("", "")]);
     let days = |name: &str| schedule_report_days(s.setups(), s.project(), id, &ReportAsk { name: name.into(), ..ReportAsk::default() }).unwrap();
     assert_eq!((days("Board"), days("Bare").len()), (report(&s, id, &ReportAsk::default()).pictures, 0));
-    rows(&mut s, reports, &columns, &[&["Board", "Summary", from], &["Board", "Pit pictures", "plan, at 1 E 2 N 3 RL, 4 m high"]]);
+    rows(&mut s, reports, &columns, &[&["Board", "Summary", from, ""], &["Board", "Pit pictures", "plan, at 1 E 2 N 3 RL, 4 m high", ""]]);
     assert_eq!(schedule_reports_listed(s.project(), id).unwrap_err(), "reports row 2: Board's pictures are taken from another view above");
+    rows(&mut s, reports, &columns, &[&["Board", "Summary", "", "By seam"], &["Board", "Pit pictures", "", "By ash"]]);
+    assert_eq!(schedule_reports_listed(s.project(), id).unwrap_err(), "reports row 2: Board's pictures are in the look By seam above, and a report's are in one");
+}
+
+/// The charts and the Gantt have the colours the solids' legends have: a process's and a pit's set by hand, and the rest as asked
+/// for by name; the page, the workbook and a key with a legend's name over its rows.
+#[test]
+fn a_report_has_the_legends_colours() {
+    let mut s = session();
+    let id = mine(&mut s);
+    let set = |field: &str, word: &str, colour| zd_core::FieldLegend { words: [(word.to_string(), colour)].into(), ..zd_core::FieldLegend::new(field) };
+    s.set_legend(set("Process", "Prestrip", [10, 20, 30])).unwrap();
+    s.set_legend(set("Pit", "North", [200, 0, 0])).unwrap();
+    let v = report(&s, id, &ReportAsk::default());
+    let of = |list: &[(String, zd_core::Rgb)], name: &str| list.iter().find(|(n, _)| n == name).unwrap().1;
+    assert_eq!((of(&v.colours.processes, "Prestrip"), of(&v.colours.places, "North")), ([10, 20, 30], [200, 0, 0]));
+    let names = |list: &[(String, zd_core::Rgb)]| list.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    let mut again = s.name_colours(&[zd_commands::builtin::NamesAsked { field: "Process".into(), words: names(&v.colours.processes) }, zd_commands::builtin::NamesAsked { field: "Pit".into(), words: names(&v.colours.places) }]);
+    let (places, processes) = (again.pop().unwrap(), again.pop().unwrap());
+    assert_eq!((processes, places), (v.colours.processes.iter().map(|p| p.1).collect(), v.colours.places.iter().map(|p| p.1).collect()));
+
+    let mut ask = taken(&v);
+    ask.pictures.key = [("U", "#112233"), ("L", "#445566")].map(|(words, colour)| PictureLook { words: words.into(), colour: colour.into(), of: "Seam".into() }).into();
+    let page = s.schedule_report_page(id, &ask, 600).unwrap();
+    assert!(page.contains("fill=\"#c80000\"") && page.contains("<i style=\"background:#c80000\"></i>North"));
+    assert_eq!(page.matches("<b>Seam</b>").count(), 1);
+    assert!(page.contains("<b>Seam</b><span><i style=\"background:#112233\"></i>U</span><span><i style=\"background:#445566\"></i>L</span>"));
+    let book = s.schedule_report_from(id).workbook_sheets(&ask, 600, 200).unwrap().made;
+    let filled = |colour: &str| book.iter().flat_map(|b| &b.cells).filter(|c| c.fill.as_deref() == Some(colour)).count();
+    // A pit's days at 55 per cent of its colour over white: 200 to 225, 0 to 115.
+    assert!(filled("#e17373") > 0, "{:?}", book.iter().flat_map(|b| &b.cells).filter_map(|c| c.fill.clone()).collect::<std::collections::BTreeSet<_>>());
+    assert_eq!((filled("#112233"), filled("#445566")), (1, 1));
 }
 
 /// 2,400 strips of one block, dug by a unit a pit, or by one unit with no pits.

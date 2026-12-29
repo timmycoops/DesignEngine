@@ -851,6 +851,8 @@ export default function App() {
   }, []);
 
   const colouring = useSolidColours(summary, played !== null, syncRef, showColours, attempt, setStatus);
+  // An open section has the solids' colours, and plain ones under a run as the view does.
+  useEffect(() => sectionRef.current?.colourSolids(colouring.now !== null && played === null), [colouring.now, played]);
 
   const setActiveLayer = useCallback((name: string) => {
     layerRef.current = name.trim() || 'design';

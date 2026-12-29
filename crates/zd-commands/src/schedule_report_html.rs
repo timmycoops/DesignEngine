@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use zd_core::ObjectId;
 
-use crate::builtin::{COAL, COST_TOTAL, CaseMeasures, GanttBar, PRODUCT, PicturesTaken, ReportAsk, ReportCase, ReportCases, ReportGantt, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, WAITED, WASTE, picture_kind};
+use crate::builtin::{COAL, COST_TOTAL, CaseMeasures, GanttBar, PRODUCT, PicturesTaken, ReportAsk, ReportCase, ReportCases, ReportGantt, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, WAITED, WASTE, hex, picture_kind};
 use crate::report::civil;
 use crate::report_html::{esc, fixed};
 use crate::table_report_html::Axis;
@@ -30,7 +30,21 @@ pub(crate) const COALS: [&str; 6] = ["#3a4048", "#f2a600", "#257de0", "#00b894",
 pub(crate) const PRODUCTS: [&str; 6] = ["#257de0", "#f2a600", "#00b894", "#6a4ce2", "#ec4647", "#008a17"];
 pub(crate) const GREY: &str = "#8b93a0";
 /// The pits' on the Gantt, light enough to read a strip's name on.
-const PITS: [&str; 6] = ["#257de0", "#f2a600", "#00b894", "#6a4ce2", "#f47230", "#008a17"];
+/// The most a Gantt's key lists; the rest are named on their bars.
+const MOST_KEYED: usize = 24;
+/// The most parts a chart's bars have, the rest drawn as one.
+const MOST_PARTS: usize = 6;
+
+/// The colours of rows drawn one on another: each its process's, from its legend, else the chart's own in order, the last grey
+/// where it's several drawn as one.
+pub(crate) fn part_colours(v: &ScheduleReportView, rows: &[&ReportRow], own: &[&str]) -> Vec<String> {
+    let one = |(k, r): (usize, &&ReportRow)| v.colours.process(&r.name).filter(|_| r.id.starts_with("done ")).unwrap_or_else(|| own[k % own.len()].into());
+    let mut out: Vec<String> = rows.iter().enumerate().map(one).take(MOST_PARTS).collect();
+    if rows.len() > MOST_PARTS {
+        out[MOST_PARTS - 1] = GREY.into();
+    }
+    out
+}
 
 const STYLE: &str = r#"
 :root{color-scheme:light;--ink:#1b1f24;--mut:#5d6570;--line:#e3e6ea;--rule:#aab1bb;--ok:#1e7b45;--bad:#b3261e}
@@ -358,11 +372,11 @@ fn charts(h: &mut String, v: &ScheduleReportView) {
     for (what, kind, colours) in [(WASTE, "done ", &WASTES), (COAL, "done ", &COALS), (PRODUCT, "product ", &PRODUCTS)] {
         let rows = of(what, kind);
         if adds(what) {
-            columns(h, what, s, &rows, colours, None, long);
+            columns(h, what, s, &rows, &refs(&part_colours(v, &rows, colours)), None, long);
         } else {
             // In different units they can't be stacked, so each is its own.
             for (k, r) in rows.iter().enumerate() {
-                columns(h, &r.name, s, &[r], &colours[k % colours.len()..], None, long);
+                columns(h, &r.name, s, &[r], &refs(&part_colours(v, &[r], &colours[k % colours.len()..])), None, long);
             }
         }
     }
@@ -376,6 +390,10 @@ fn charts(h: &mut String, v: &ScheduleReportView) {
         h.push_str("</details>");
     }
     h.push_str("</section>");
+}
+
+fn refs(colours: &[String]) -> Vec<&str> {
+    colours.iter().map(String::as_str).collect()
 }
 
 const TOP: f64 = 8.0;
@@ -459,32 +477,28 @@ const ROW: f64 = 24.0;
 fn gantt(h: &mut String, v: &ScheduleReportView, g: &ReportGantt) {
     let (level, pitted) = (g.levels.last().map(|l| l.to_lowercase()).unwrap_or_default(), g.levels.len() > 1);
     let bars = || g.units.iter().flat_map(|u| &u.bars);
-    let mut pits: Vec<&str> = Vec::new();
     let mut places: Vec<&[String]> = Vec::new();
-    // In the order they're first dug, so the colours follow the plan.
     let mut first: Vec<&GanttBar> = bars().collect();
     first.sort_by(|a, b| a.start.total_cmp(&b.start));
     let mut known = std::collections::HashMap::new();
     for b in first {
-        if !pits.contains(&b.place[0].as_str()) {
-            pits.push(&b.place[0]);
-        }
         known.entry(b.place.as_slice()).or_insert_with(|| {
             places.push(&b.place);
             places.iter().filter(|p| p[0] == b.place[0]).count() - 1
         });
     }
-    let colour = |pit: &str| pits.iter().position(|p| *p == pit).and_then(|k| PITS.get(k)).copied().unwrap_or(GREY);
+    let pits: std::collections::HashMap<&str, String> = v.colours.places.iter().map(|(p, c)| (p.as_str(), hex(*c))).collect();
+    let colour = |pit: &str| pits.get(pit).map_or(GREY, |c| c.as_str());
     let _ = write!(h, "<section><h2>What each unit digs, and when</h2><p class=\"mut\">A bar is a unit's work in one {} before it moves to another.", esc(&level));
     if let Some(finer) = &g.instead_of {
         let _ = write!(h, " By {} there are too many moves to draw.", esc(&finer.to_lowercase()));
     }
     h.push_str("</p><div class=\"key\">");
-    for p in pits.iter().take(PITS.len()) {
+    for (p, _) in v.colours.places.iter().take(MOST_KEYED) {
         let _ = write!(h, "<span><i style=\"background:{}\"></i>{}</span>", colour(p), esc(p));
     }
-    if pits.len() > PITS.len() {
-        let _ = write!(h, "<span><i style=\"background:{GREY}\"></i>{} others</span>", pits.len() - PITS.len());
+    if pits.len() > MOST_KEYED {
+        let _ = write!(h, "<span>and {} more, named on their bars</span>", pits.len() - MOST_KEYED);
     }
     let longest = g.units.iter().map(|u| u.name.chars().count()).max().unwrap_or(0).min(24);
     let (width, left) = (1176.0, 14.0 + 7.0 * longest as f64);
@@ -530,8 +544,16 @@ pub(crate) fn dug_by(p: &crate::builtin::PictureAt) -> String {
 fn pictures(h: &mut String, v: &ScheduleReportView, taken: &PicturesTaken) {
     let Ok(each) = taken.of(&v.pictures) else { return };
     h.push_str("<section id=\"pictures\"><h2>The pit as it goes</h2><div class=\"key\">");
+    // A legend's rows after its name.
+    let mut of = "";
     for k in &taken.key {
-        let _ = write!(h, "<span><i style=\"background:{}\"></i>{}</span>", esc(&k.colour), esc(&k.words));
+        if k.of != of {
+            of = &k.of;
+            let _ = write!(h, "<b>{}</b>", esc(of));
+        }
+        // One that only says how many more there are has no colour.
+        let swatch = if k.colour.is_empty() { String::new() } else { format!("<i style=\"background:{}\"></i>", esc(&k.colour)) };
+        let _ = write!(h, "<span>{swatch}{}</span>", esc(&k.words));
     }
     h.push_str("</div><div class=\"pits\">");
     for (p, file) in v.pictures.iter().zip(each) {

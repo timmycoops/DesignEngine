@@ -2744,7 +2744,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     speeds: 'fleet, grade, loaded, empty: how fast its trucks go in km/h, a row a grade in %, down below zero; a row with no fleet is for them all (optional)',
     levers: 'lever, part, where, column, how, low, high: what is tried low and high to see what moves the plan (optional)',
     cases: 'case, change, part, where, column, how, to: each case the scenario with its changes made (optional)',
-    reports: 'report, section, periods, year starts: the reports made of its run, a row a section in order (optional: without it, one with what it has the figures of)',
+    reports: 'report, section, periods, year starts, view, look: the reports made of its run, where their pit pictures are from and the saved look they are in, a row a section in order (optional: without it, one with what it has the figures of)',
   };
   return (
     <CardBody title="Settings" line="What it reads, each an input any scenario may share, and the parts it owns: copied with it, deleted with it, never another scenario's.">

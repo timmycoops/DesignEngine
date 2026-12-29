@@ -5,7 +5,7 @@ import test from 'node:test';
 import { added, byWords, cellName, changed, copied, gridOf, holds, listed, moved, REPORT_COLUMNS, rowsSaid, runsOn, SECTION_WORDS, ticked, written } from '../src/panels/reportRows.ts';
 
 const ALL = ['Summary', 'Physicals', 'Charts', 'By pit', 'Equipment', 'Trucks', 'Gantt', 'Pit pictures', 'Cases', 'Checks'];
-const plan = { name: 'Mine plan', sections: ['Summary', 'Trucks', 'Physicals', 'Checks'], by: 'months then quarters', year_starts: 'July', view: '' };
+const plan = { name: 'Mine plan', sections: ['Summary', 'Trucks', 'Physicals', 'Checks'], by: 'months then quarters', year_starts: 'July', view: '', look: '' };
 
 test('every section is listed, one not ticked where it would go', () => {
   const l = listed(plan.sections, ALL);
@@ -31,7 +31,7 @@ test('a section moves past the next one ticked, and stays at the ends', () => {
 
 test('new and copied reports have names of their own', () => {
   const two = added([plan], plan, 'Summary');
-  assert.deepEqual(two[1], { name: 'Report 2', sections: ['Summary'], by: 'months then quarters', year_starts: 'July', view: '' });
+  assert.deepEqual(two[1], { name: 'Report 2', sections: ['Summary'], by: 'months then quarters', year_starts: 'July', view: '', look: '' });
   assert.equal(added([plan, { ...plan, name: 'report 3' }], plan, 'Summary')[2].name, 'Report 4');
   const three = copied(copied(two, 'Mine plan'), 'Mine plan');
   assert.deepEqual(three.map((r) => r.name), ['Mine plan', 'Mine plan copy 2', 'Mine plan copy', 'Report 2']);
@@ -50,7 +50,7 @@ test('the table is written a row a section, a column of its own kept', () => {
   ]);
   const renamed = written(t, changed([plan], 'Mine plan', { name: 'Budget' }), { from: 'Mine plan', to: 'Budget' });
   assert.deepEqual([renamed[0][1], renamed[0][2], renamed[3][2]], ['Budget', 'for Jo', 'last']);
-  assert.deepEqual(written({ columns: REPORT_COLUMNS.map((name) => ({ name })), rows: [] }, [{ ...plan, view: 'plan, at 1 E 2 N 3 RL, 4 m high' }]).slice(0, 2), [['Mine plan', 'Summary', 'months then quarters', 'July', 'plan, at 1 E 2 N 3 RL, 4 m high'], ['Mine plan', 'Trucks', '', '', '']]);
+  assert.deepEqual(written({ columns: REPORT_COLUMNS.map((name) => ({ name })), rows: [] }, [{ ...plan, view: 'plan, at 1 E 2 N 3 RL, 4 m high', look: 'By seam' }]).slice(0, 2), [['Mine plan', 'Summary', 'months then quarters', 'July', 'plan, at 1 E 2 N 3 RL, 4 m high', 'By seam'], ['Mine plan', 'Trucks', '', '', '', '']]);
   assert.equal(byWords('months then quarters'), 'Months, then quarters');
   assert.equal(byWords('years'), 'Years');
 });

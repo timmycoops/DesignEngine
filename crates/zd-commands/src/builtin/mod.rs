@@ -188,7 +188,7 @@ pub use schedule_trucks::{FleetTotal, LoadingView, NoLimitView, NoTimeView, RowF
 pub use schedule_blend_try::{BlendTries, BlendTry, MOST_TRIED, schedule_try_prices};
 pub use schedule_blend_view::{BlendAtPlant, BlendBalance, BlendBeside, BlendCampaign, BlendCoal, BlendCoalAtPlant, BlendCoalPlanned, BlendFraction, BlendLot, BlendMade, BlendMet, BlendPeriod, BlendPile, BlendPlanned, BlendPrice, BlendProduct, BlendQuality, BlendRun, BlendSpec, BlendView, BlendWashing, BlendWay, schedule_blend_fractions, schedule_blend_view};
 pub use colour_choices::{ColourChoice, ColourChoiceGroup, ColourChoices, colour_choices};
-pub use solid_colours::{LegendChart, LegendKind, LegendRow, LegendView, NamesAsked, Settled, SolidColours, name_colours, solid_colours, solids_on_hidden_rows};
+pub use solid_colours::{LegendChart, LegendKind, LegendRow, LegendView, NamesAsked, Settled, SolidColours, colours_of_look, name_colours, solid_colours, solids_on_hidden_rows};
 pub use solid_values::{NONE as NO_WORD, SolidValues, Values, solid_values};
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_dependency_pad::{LoopView, SetDependencies, SetDependenciesParams, schedule_loop, schedule_places};
@@ -201,8 +201,8 @@ pub use schedule_paths::{AddToPath, AddToPathParams, PathLineView, PathProcessVi
 pub use schedule_ground_view::{GroundView, OutlinePeriodView, OutlinesView, schedule_dug_hours, schedule_ground_view, schedule_outlines_view};
 pub use schedule_ground::{EveryPeriod, GroundOutput, PeriodPolygons, PeriodPolygonsParams, SurfaceAt, SurfaceAtParams};
 pub use schedule_release::{ReleaseLineView, ReleaseView, ReleaseWaitView, ReleaseWhyView, schedule_release, schedule_release_why};
-pub(crate) use schedule_report::{COAL, COST_TOTAL, picture_kind, PRODUCT, ReportTasks, WAITED, WASTE, pits_by, schedule_report_tasks, scheduled_levels};
-pub use schedule_report::{Headline, LeftOut, PictureLook, PictureTaken, PicturesTaken, ReportAsk, ReportCheck, ReportRead, ReportRow, ReportSheet, RowMade, RowsOf, RunState, ScheduleReportView, SheetOf, schedule_ran_at, schedule_report, schedule_report_days, schedule_reports, schedule_run_state};
+pub(crate) use schedule_report::{COAL, COST_TOTAL, hex, picture_kind, PRODUCT, ReportTasks, WAITED, WASTE, pits_by, schedule_report_tasks, scheduled_levels};
+pub use schedule_report::{Headline, LeftOut, PictureLook, PictureTaken, PicturesTaken, ReportAsk, ReportCheck, ReportColours, ReportRead, ReportRow, ReportSheet, RowMade, RowsOf, RunState, ScheduleReportView, SheetOf, schedule_ran_at, schedule_report, schedule_report_days, schedule_reports, schedule_run_state};
 pub use schedule_report_cases::{ReportCase, ReportCases};
 pub use schedule_report_gantt::{GanttBar, GanttUnit, PictureAt, ReportGantt};
 pub use schedule_report_rows::{ReportRows, ReportSection};

@@ -38,6 +38,8 @@ pub struct ReportListed {
     pub year_starts: &'static str,
     /// Where its pictures of the pit are taken from; empty is the whole pit.
     pub view: String,
+    /// The saved look they're in; empty is plain, with what's being dug in its digger's colour.
+    pub look: String,
 }
 
 /// A scenario's reports, and what one may have.
@@ -61,6 +63,9 @@ pub struct ReportPreview<T> {
     pub left_out: Vec<NotThere>,
     /// What has changed since the run, so what to run again for.
     pub changed: Vec<String>,
+    /// The colours names were given this time, for the project to keep (0140).
+    #[serde(skip)]
+    pub settled: crate::builtin::Settled,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -77,7 +82,7 @@ pub fn schedule_reports_listed(project: &Project, schedule: ObjectId) -> Result<
         reports.push(ReportRows::first());
     }
     let levels = scheduled_levels(project, schedule);
-    let listed = |r: ReportRows| ReportListed { sections: r.sections.iter().map(|s| s.words()).collect(), by: r.by.words(), year_starts: r.year.words(), view: r.view, name: r.name };
+    let listed = |r: ReportRows| ReportListed { sections: r.sections.iter().map(|s| s.words()).collect(), by: r.by.words(), year_starts: r.year.words(), view: r.view, look: r.look, name: r.name };
     Ok(ReportsListed {
         own,
         reports: reports.into_iter().map(listed).collect(),
@@ -99,6 +104,7 @@ impl<T> ReportPreview<T> {
             made,
             left_out: view.left_out.iter().map(|l| NotThere { section: l.section.words(), why: l.why.clone() }).collect(),
             changed: view.changed.iter().map(|c| c.said.clone()).collect(),
+            settled: view.colours.settled.clone(),
         }
     }
 }

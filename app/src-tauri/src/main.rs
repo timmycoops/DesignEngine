@@ -199,6 +199,7 @@ fn main() {
             commands::section_lines,
             commands::stage_seam_horizon,
             commands::solid_colours,
+            commands::look_colours,
             commands::colour_choices,
             commands::name_colours,
             commands::set_colouring,

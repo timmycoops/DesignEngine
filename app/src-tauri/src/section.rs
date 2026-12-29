@@ -6,16 +6,16 @@
 //! section costs only the cut: with tens of thousands of solids, finding them all again took twice
 //! as long as cutting them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use zd_core::{Body, LayerId, Object, ObjectId, ObjectKind, TriMesh};
+use zd_core::{Body, LayerId, Object, ObjectId, ObjectKind, Rgb, TriMesh};
 use zd_geom::{
-    CutSegment, SectionFill, SectionPlane, SectionSnapKind, SliceIndex, SliceLine, fill_between_lines, fill_section_loops, slice_indexed, slice_mesh, snap_to_section, string_near_plane, triangulate_grid,
+    CutSegment, SectionFill, SectionPlane, SectionSnapKind, SliceIndex, SliceLine, fill_between_lines, fill_section_loops, slice_bodies, slice_indexed, slice_mesh, snap_to_section, string_near_plane, triangulate_grid,
 };
 use zd_io::{StackGrids, read_stack_grids};
 
-use crate::state::{AppInner, geometry_key, holds_rls, joined_meshes, layer_solids, solid_layer_keys};
+use crate::state::{AppInner, every_layer_solid, geometry_key, holds_rls, joined_meshes, layer_solids, solid_layer_keys};
 
 /// Two ends of a segment, in mine grid coordinates.
 pub type Segment = CutSegment;
@@ -27,6 +27,8 @@ pub struct SectionGroup {
     /// The surface or seam model the lines belong to, or the selected object in a group of its own.
     /// Solids and strings share a group for each layer, so they name nothing here.
     pub object: Option<ObjectId>,
+    /// The colour the view has these solids in by a legend (decision 0140); none is their layer's, and for anything else.
+    pub colour: Option<Rgb>,
     /// A seam horizon's material in lower case, which sets its colour; empty for anything else.
     pub material: String,
     pub segments: Vec<Segment>,
@@ -114,32 +116,53 @@ pub fn add_selected(app: &AppInner, plane: &SectionPlane, width: f64, groups: &m
         _ => groups.iter().filter(|g| g.object == Some(id)).flat_map(|g| g.segments.iter().copied()).collect(),
     };
     if !segments.is_empty() {
-        groups.push(SectionGroup { layer: object.layer, kind: "selected", object: Some(id), material: String::new(), segments, fill: SectionFill::default() });
+        groups.push(SectionGroup { layer: object.layer, kind: "selected", object: Some(id), colour: None, material: String::new(), segments, fill: SectionFill::default() });
     }
 }
 
-/// A mesh to cut: its layer, kind, and the surface it is, if it is one object.
-type CutMesh = (LayerId, &'static str, Option<ObjectId>, Arc<SectionMesh>);
+/// A surface to cut: its layer and itself.
+type CutMesh = (LayerId, ObjectId, Arc<SectionMesh>);
+/// A layer's solids to cut, as one mesh: whose they are, and where each one's triangles end in it.
+struct CutSolids {
+    layer: LayerId,
+    mesh: Arc<SectionMesh>,
+    ids: Vec<ObjectId>,
+    ends: Vec<u32>,
+}
 /// A seam horizon to cut: its layer, model, material, roof and floor.
 type CutSeam = (LayerId, ObjectId, String, Arc<SectionMesh>, Arc<SectionMesh>);
 
 /// Everything a section cuts, as the project stood at `generation`.
 pub struct SectionInputs {
     generation: u64,
+    solids: Vec<CutSolids>,
     meshes: Vec<CutMesh>,
     seams: Vec<CutSeam>,
     strings: Vec<Arc<Object>>,
 }
 
 /// The lines where `plane` cuts every visible layer, and with `fill` what solids and seams fill.
-/// Strings within `width` of the plane draw flat on it.
-pub fn section_groups(app: &mut AppInner, plane: &SectionPlane, width: f64, fill: bool) -> Result<Vec<SectionGroup>, String> {
+/// Strings within `width` of the plane draw flat on it. `coloured`, each solid is in the colour the view was last given for it.
+pub fn section_groups(app: &mut AppInner, plane: &SectionPlane, width: f64, fill: bool, coloured: bool) -> Result<Vec<SectionGroup>, String> {
     let inputs = section_inputs(app)?;
+    let painted = coloured.then(|| app.painted.clone());
     let mut groups: Vec<SectionGroup> = Vec::new();
-    for (layer, kind, object, section) in &inputs.meshes {
+    for solids in &inputs.solids {
+        let mut each: BTreeMap<Option<Rgb>, Vec<SliceLine>> = BTreeMap::new();
+        for (k, line) in slice_bodies(&solids.mesh.mesh, &solids.mesh.index, &solids.ends, plane) {
+            each.entry(painted.as_ref().and_then(|p| p.get(&solids.ids[k]).copied())).or_default().push(line);
+        }
+        for (colour, lines) in each {
+            let filled = if fill { fill_section_loops(&lines, plane) } else { SectionFill::default() };
+            let segments = segments_of(lines);
+            if !segments.is_empty() {
+                groups.push(SectionGroup { layer: solids.layer, kind: "solid", object: None, colour, material: String::new(), segments, fill: filled });
+            }
+        }
+    }
+    for (layer, object, section) in &inputs.meshes {
         let lines = slice_indexed(&section.mesh, &section.index, plane);
-        let filled = if fill && *kind == "solid" { fill_section_loops(&lines, plane) } else { SectionFill::default() };
-        add(&mut groups, *layer, kind, *object, "", segments_of(lines), filled);
+        add(&mut groups, *layer, "surface", Some(*object), "", segments_of(lines), SectionFill::default());
     }
     // A model has a roof and floor for every horizon, and each pair stands alone.
     let cut: Vec<(LayerId, ObjectId, &str, Vec<Segment>, SectionFill)> = std::thread::scope(|scope| {
@@ -172,6 +195,7 @@ fn section_inputs(app: &mut AppInner) -> Result<Arc<SectionInputs>, String> {
     let project = app.session.project();
     let visible = |layer: LayerId| project.layer(layer).is_some_and(|l| l.visible);
     let shown = |object: &Object| visible(object.layer) && !project.is_concealed(object.id);
+    let mut solids: Vec<CutSolids> = Vec::new();
     let mut meshes: Vec<CutMesh> = Vec::new();
     let mut seams: Vec<CutSeam> = Vec::new();
     let mut made = std::mem::take(&mut app.section_meshes);
@@ -193,7 +217,16 @@ fn section_inputs(app: &mut AppInner) -> Result<Arc<SectionInputs>, String> {
     for (layer, key) in solid_layer_keys(project) {
         if visible(layer) {
             let mesh = keep(format!("solids {layer}"), key, &mut || Ok(Arc::new(joined_meshes(&layer_solids(project, layer)))))?;
-            meshes.push((layer, "solid", None, mesh));
+            let mut end = 0;
+            let (ids, ends) = every_layer_solid(project, layer)
+                .into_iter()
+                .filter(|(id, _)| !project.is_concealed(*id))
+                .map(|(id, m)| {
+                    end += m.triangle_count() as u32;
+                    (id, end)
+                })
+                .unzip();
+            solids.push(CutSolids { layer, mesh, ids, ends });
         }
     }
     for object in project.objects().filter(|o| shown(o)) {
@@ -201,11 +234,11 @@ fn section_inputs(app: &mut AppInner) -> Result<Arc<SectionInputs>, String> {
         match &object.body {
             Body::Surface(s) => {
                 let mesh = keep(object.id.to_string(), stamp, &mut || Ok(s.mesh_arc().clone()))?;
-                meshes.push((object.layer, "surface", Some(object.id), mesh));
+                meshes.push((object.layer, object.id, mesh));
             }
             Body::Grid(g) if holds_rls(object) => {
                 let mesh = keep(object.id.to_string(), stamp, &mut || Ok(Arc::new(triangulate_grid(g))))?;
-                meshes.push((object.layer, "surface", Some(object.id), mesh));
+                meshes.push((object.layer, object.id, mesh));
             }
             Body::SeamModel(model) => {
                 // Every grid reads at once, and only if one of them has to be made. A section shows the
@@ -227,7 +260,7 @@ fn section_inputs(app: &mut AppInner) -> Result<Arc<SectionInputs>, String> {
         }
     }
     let strings = project.objects().filter(|o| o.kind() == ObjectKind::String && shown(o)).cloned().collect();
-    let inputs = Arc::new(SectionInputs { generation, meshes, seams, strings });
+    let inputs = Arc::new(SectionInputs { generation, solids, meshes, seams, strings });
     app.section_meshes = kept;
     app.section_inputs = Some(inputs.clone());
     Ok(inputs)
@@ -254,7 +287,7 @@ fn add(groups: &mut Vec<SectionGroup>, layer: LayerId, kind: &'static str, objec
             group.fill.triangles.extend(fill.triangles);
             group.fill.unfilled += fill.unfilled;
         }
-        None => groups.push(SectionGroup { layer, kind, object, material: material.to_string(), segments, fill }),
+        None => groups.push(SectionGroup { layer, kind, object, colour: None, material: material.to_string(), segments, fill }),
     }
 }
 
@@ -302,7 +335,7 @@ mod tests {
     fn the_selected_object_is_cut_again_as_a_group_of_its_own() {
         let (mut app, a, _, sheet, plane) = cut_scene();
         let selected = |app: &mut AppInner, id: ObjectId| {
-            let mut groups = section_groups(app, &plane, 1.0, true).unwrap();
+            let mut groups = section_groups(app, &plane, 1.0, true, false).unwrap();
             add_selected(app, &plane, 1.0, &mut groups, id);
             groups.iter().filter(|g| g.kind == "selected").map(|g| length(&g.segments)).sum::<f64>()
         };
@@ -316,7 +349,7 @@ mod tests {
     #[test]
     fn a_click_on_a_section_names_the_solid_it_is_in_or_the_line_it_is_on() {
         let (mut app, a, b, sheet, plane) = cut_scene();
-        let groups = section_groups(&mut app, &plane, 1.0, true).unwrap();
+        let groups = section_groups(&mut app, &plane, 1.0, true, false).unwrap();
         app.section_cut = Some(SectionCut { plane, groups });
         assert_eq!(pick_on_section(&app, [5.0, 105.0], 1.0), Some(a), "inside");
         assert_eq!(pick_on_section(&app, [25.0, 105.0], 1.0), Some(b), "inside the other");
@@ -326,6 +359,19 @@ mod tests {
         assert_eq!(pick_on_section(&app, [5.0, 150.0], 1.0), None, "well over it");
         app.session.set_objects_visible(&[a], false);
         assert_eq!(pick_on_section(&app, [5.0, 105.0], 1.0), None, "a hidden solid isn't picked");
+    }
+
+    /// Two 10 m cubes, `a` red by a legend and `b` on none: 100 m² of each, and the same 200 m² with the colours off.
+    #[test]
+    fn solids_cut_by_a_section_have_the_colours_the_view_has() {
+        let (mut app, a, _, _, plane) = cut_scene();
+        app.painted = Arc::new(HashMap::from([(a, [200, 0, 0])]));
+        let solids = |app: &mut AppInner, coloured: bool| -> Vec<(Option<Rgb>, f64, f64)> {
+            let groups = section_groups(app, &plane, 1.0, true, coloured).unwrap();
+            groups.iter().filter(|g| g.kind == "solid").map(|g| (g.colour, (length(&g.segments) * 1e6).round() / 1e6, (area(&g.fill) * 1e6).round() / 1e6)).collect()
+        };
+        assert_eq!(solids(&mut app, true), [(None, 40.0, 100.0), (Some([200, 0, 0]), 40.0, 100.0)]);
+        assert_eq!(solids(&mut app, false), [(None, 80.0, 200.0)], "a layer's solids are one group, in its colour");
     }
 
     fn length(segments: &[Segment]) -> f64 {
@@ -361,7 +407,7 @@ mod tests {
 
         // A plane along y = N + 5, west to east, through both cubes on "coal" and the hidden one.
         let plane = SectionPlane::through([E - 10.0, N + 5.0], [E + 60.0, N + 5.0]).unwrap();
-        let groups = section_groups(&mut app, &plane, 1.0, true).unwrap();
+        let groups = section_groups(&mut app, &plane, 1.0, true, false).unwrap();
         let project = app.session.project();
         let coal = group(&groups, project, "coal", "solid").expect("the coal layer's cut");
         assert!((length(&coal.segments) - 80.0).abs() < 1e-9, "two 10 m squares: {}", length(&coal.segments));
@@ -422,7 +468,7 @@ mod tests {
     fn a_seam_section_groups_by_material_whatever_its_case() {
         let rows = "horizon,parent,material,working,roof,floor\na,,Waste,yes,a.srg,a.sfg\nb,,COAL,yes,b.srg,b.sfg\n";
         let (mut app, plane, dir) = seam_section(rows);
-        let groups = section_groups(&mut app, &plane, 1.0, true).unwrap();
+        let groups = section_groups(&mut app, &plane, 1.0, true, false).unwrap();
         let of = |material: &str| groups.iter().find(|g| g.material == material).unwrap_or_else(|| panic!("no {material} group"));
         assert_eq!(groups.len(), 2);
         assert!((area(&of("waste").fill) - 2_000.0).abs() < 1e-6, "200 by 10: {}", area(&of("waste").fill));
@@ -435,12 +481,12 @@ mod tests {
         // If the parent filled, or a roof paired with the wrong floor, the area would be wrong.
         let rows = "horizon,parent,material,working,roof,floor\np,,coal,no,p.srg,p.sfg\na,p,coal,yes,a.srg,a.sfg\nb,p,coal,yes,b.srg,b.sfg\n";
         let (mut app, plane, dir) = seam_section(rows);
-        let groups = section_groups(&mut app, &plane, 1.0, true).unwrap();
+        let groups = section_groups(&mut app, &plane, 1.0, true, false).unwrap();
         let project = app.session.project();
         let seam = group(&groups, project, "seams", "seam").expect("the model's cut");
         assert!((length(&seam.segments) - 800.0).abs() < 1e-6, "four lines of 200 m, none of the parent's: {}", length(&seam.segments));
         assert!((area(&seam.fill) - 3_000.0).abs() < 1e-6, "200 by 10 and 200 by 5: {}", area(&seam.fill));
-        let lines_only = section_groups(&mut app, &plane, 1.0, false).unwrap();
+        let lines_only = section_groups(&mut app, &plane, 1.0, false, false).unwrap();
         assert!(lines_only[0].fill.triangles.is_empty() && !lines_only[0].segments.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -458,7 +504,7 @@ mod tests {
         s.run("seam.build_model", json!({ "definition": definition.to_string_lossy(), "layer": "seams" })).unwrap();
         let mut app = AppInner::new(s, None);
         let plane = SectionPlane::through([E - 10.0, N + 33.0], [E + 210.0, N + 33.0]).unwrap();
-        let groups = section_groups(&mut app, &plane, 1.0, true).unwrap();
+        let groups = section_groups(&mut app, &plane, 1.0, true, false).unwrap();
         let seam = group(&groups, app.session.project(), "seams", "seam").expect("the model's cut");
         // Nodes to 90 m east are coal, so roof and floor each run 90 m, and they fill 90 by 10.
         assert!((length(&seam.segments) - 180.0).abs() < 1e-6, "{}", length(&seam.segments));
@@ -473,7 +519,7 @@ mod tests {
         let layer = s.project().layers().iter().find(|l| l.name == "coal").unwrap().id;
         let mut app = AppInner::new(s, None);
         let plane = SectionPlane::through([E - 10.0, N + 5.0], [E + 60.0, N + 5.0]).unwrap();
-        let cut = |app: &mut AppInner| section_groups(app, &plane, 1.0, true).unwrap().iter().map(|g| length(&g.segments)).sum::<f64>();
+        let cut = |app: &mut AppInner| section_groups(app, &plane, 1.0, true, false).unwrap().iter().map(|g| length(&g.segments)).sum::<f64>();
         assert!((cut(&mut app) - 40.0).abs() < 1e-9);
         let kept = app.section_inputs.clone().unwrap();
         cut(&mut app);
@@ -500,7 +546,7 @@ mod tests {
         let mut app = AppInner::new(s, None);
         let plane = SectionPlane::through([E - 10.0, N + 5.0], [E + 60.0, N + 5.0]).unwrap();
         assert!(snap_on_section(&app, [15.0, 110.0], 1.0, 1.0, None).is_none(), "nothing cut yet");
-        let groups = section_groups(&mut app, &plane, 1.0, true).unwrap();
+        let groups = section_groups(&mut app, &plane, 1.0, true, false).unwrap();
         app.section_cut = Some(SectionCut { plane, groups });
 
         // The cube's top corner: 10 m along from a start 10 m west of it, at RL 110.
@@ -520,7 +566,7 @@ mod tests {
         s.run("solid.from_mesh", cube("a", "coal", 0.0)).unwrap();
         let mut app = AppInner::new(s, None);
         let plane = SectionPlane::through([E - 10.0, N + 5.0], [E + 60.0, N + 5.0]).unwrap();
-        let groups = section_groups(&mut app, &plane, 1.0, false).unwrap();
+        let groups = section_groups(&mut app, &plane, 1.0, false, false).unwrap();
         assert!(groups[0].fill.triangles.is_empty());
         assert!(!groups[0].segments.is_empty(), "the lines still cut");
     }
@@ -531,13 +577,13 @@ mod tests {
         s.run("solid.from_mesh", cube("a", "coal", 0.0)).unwrap();
         let mut app = AppInner::new(s, None);
         let plane = SectionPlane::through([E - 10.0, N + 5.0], [E + 60.0, N + 5.0]).unwrap();
-        section_groups(&mut app, &plane, 1.0, true).unwrap();
+        section_groups(&mut app, &plane, 1.0, true, false).unwrap();
         let first = app.section_meshes.values().next().unwrap().1.clone();
-        section_groups(&mut app, &plane.stepped(1.0), 1.0, true).unwrap();
+        section_groups(&mut app, &plane.stepped(1.0), 1.0, true, false).unwrap();
         assert!(Arc::ptr_eq(&first, &app.section_meshes.values().next().unwrap().1), "kept between steps");
 
         app.session.run("solid.from_mesh", cube("b", "coal", 20.0)).unwrap();
-        let groups = section_groups(&mut app, &plane, 1.0, true).unwrap();
+        let groups = section_groups(&mut app, &plane, 1.0, true, false).unwrap();
         assert!(!Arc::ptr_eq(&first, &app.section_meshes.values().next().unwrap().1), "made again when a solid is added");
         assert!((length(&groups[0].segments) - 80.0).abs() < 1e-9);
     }
@@ -567,7 +613,7 @@ mod tests {
         let thickness = made(&mut s, "surface.compare", json!({ "surface": topo, "with": pit, "cell": 1.0, "thickness": true, "layer": "thickness" }));
         let mut app = AppInner::new(s, None);
         let plane = SectionPlane::through([E - 100.0, N + 100.0], [E + 300.0, N + 100.0]).unwrap();
-        let groups = section_groups(&mut app, &plane, 1.0, true).unwrap();
+        let groups = section_groups(&mut app, &plane, 1.0, true, false).unwrap();
         let of = |id: ObjectId| groups.iter().filter(|g| g.object == Some(id)).flat_map(|g| g.segments.iter().copied()).collect::<Vec<Segment>>();
         let lowest = |segments: &[Segment]| segments.iter().flat_map(|[p, q]| [p[2], q[2]]).fold(f64::INFINITY, f64::min);
         let pit_line = 100.0 + 2.0 * 200f64.sqrt();

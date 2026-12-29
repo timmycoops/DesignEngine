@@ -6,7 +6,8 @@
 // Schedule side, the run let go for the colours and back. `--colours-on <project.zdp>` times it on a big project: counts
 // and timings only. With `--pictures <folder>`, stills.
 import type { DockviewApi } from 'dockview-react';
-import { type ColourChoice, colourChoices, nameColours, newProject, openProject, projectSummary, type ProjectSummary, runCommand, setColouring, solidColours, writePicture } from '../bridge';
+import { type ColourChoice, colourChoices, nameColours, newProject, openProject, projectSummary, type ProjectSummary, runCommand, setColouring, setHiddenRows, solidColours, writePicture } from '../bridge';
+import type { SectionView } from '../viewport/section';
 import type { Viewport } from '../viewport/Viewport';
 import { pitInOwnColours } from '../workspace/colourSide';
 import { hexOf } from '../panels/colourSums';
@@ -82,7 +83,7 @@ const paintOf = (el: HTMLElement | null | undefined) => {
 const fillsOf = async (field: string, words: string[]) => (await nameColours([{ field, words }])).each[0].map(hexOf);
 const line = (who: string) => all('[data-slot="colour-line"]').find((l) => l.dataset.who === who)?.querySelector<HTMLButtonElement>('button');
 
-export async function checkColours(viewport: Viewport, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, selection: () => string[], pick: (ids: string[]) => void, pictures: boolean) {
+export async function checkColours(viewport: Viewport, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, selection: () => string[], pick: (ids: string[]) => void, section: () => SectionView | null, pictures: boolean) {
   const results: Record<string, unknown> = {};
   const failed: string[] = [];
   const expect = (what: string, good: boolean, got?: unknown) => {
@@ -300,6 +301,31 @@ export async function checkColours(viewport: Viewport, log: (line: string) => vo
   const named = () => all('tr[data-row="group"]').map((r) => r.querySelector<HTMLElement>('[data-slot="colour-dot"]')?.dataset.colour);
   expect("coloured by strip, each strip's name has its colour in the Gantt", await until(() => JSON.stringify(named()) === JSON.stringify(stripFills)), { named: named(), stripFills });
   await picture('colours-11-strips');
+
+  // A section across the strips, each solid cut in its strip's colour and the legend still beside it; then by coal's seams, and plain.
+  showPanel(api, 'layers');
+  const cut = section();
+  if (cut) {
+    view?.api.setActive();
+    view?.api.maximize();
+    await wait(300);
+    await cut.show([300_050, 7_499_950], [300_050, 7_500_000 + 50 * STRIPS + 50], await projectSummary());
+    const cutIn = () => (cut.lastCut?.groups ?? []).filter((g) => g.kind === 'solid').map((g) => (g.colour ? hexOf(g.colour) : null));
+    const strips = async () => [...new Set((await solidColours()).legends.flatMap((l) => l.rows).flatMap((r) => (r.colour && r.solids > 0 ? [hexOf(r.colour)] : [])))].sort();
+    const want = await strips();
+    expect("a section cuts each strip in its legend's colour", await until(() => JSON.stringify([...new Set(cutIn())].sort()) === JSON.stringify(want)), { cut: cutIn(), want });
+    // A strip is 50 m long and 14 m deep, its waste over its coal.
+    expect('and fills them all', (cut.lastCut?.groups ?? []).every((g) => g.kind !== 'solid' || g.triangles > 0) && cut.unfilled === 0);
+    expect('the legend is beside it', !!q('[data-slot="colour-legend"]') && q('[data-slot="colour-legend"]')!.getBoundingClientRect().height > 0);
+    await picture('colours-12-section');
+    await show(await setHiddenRows([{ field: 'Strip', row: { word: 'S1' } }]));
+    expect('a row hidden isn’t cut', await until(() => new Set(cutIn()).size === want.length - 1), cutIn());
+    await show(await setHiddenRows([]));
+    await show(await setColouring([]));
+    expect('with nothing coloured it cuts them in their layers’ colours', await until(() => cutIn().length > 0 && cutIn().every((c) => c === null)), cutIn());
+    cut.close();
+    view?.api.exitMaximized();
+  }
 
   // Everything put away.
   showPanel(api, 'layers');

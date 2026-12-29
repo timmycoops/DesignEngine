@@ -13,7 +13,7 @@ use serde::Serialize;
 use zd_core::ObjectId;
 
 use crate::builtin::{COAL, PRODUCT, PictureAt, PicturesTaken, ReportAsk, ReportCases, ReportCheck, ReportGantt, ReportRow, ReportSection, ReportSheet, ReportTasks, RowMade, RowsOf, ScheduleReportView, SheetOf, WASTE, schedule_report_tasks};
-use crate::schedule_report_html::{COALS, GREY, PRODUCTS, PageMade, RATIO_MOST, WASTES, capital, case_said, day, dug_by, is_amount, list, months_words, places_of, thousands, unit_words, when};
+use crate::schedule_report_html::{COALS, GREY, PRODUCTS, PageMade, RATIO_MOST, WASTES, capital, case_said, day, dug_by, is_amount, list, months_words, part_colours, places_of, thousands, unit_words, when};
 use crate::report_html::fixed;
 use crate::schedule_report_sheet::{ReportFrom, ReportPreview};
 use crate::{CommandError, Session};
@@ -124,7 +124,7 @@ pub struct BookCell {
     pub holds: Option<String>,
     pub look: &'static str,
     pub right: bool,
-    /// The colour it's filled with where that's a key's: `#rrggbb`.
+    /// The colour it's filled with where that's a legend's: `#rrggbb`.
     pub fill: Option<String>,
 }
 
@@ -145,11 +145,13 @@ struct Look {
     tone: &'static str,
     right: bool,
     shows: Shows,
+    /// Its fill where that's a legend's colour, for the preview: `#rrggbb`.
+    fill: Option<String>,
 }
 
 impl Look {
     fn new(tone: &'static str, format: Format) -> Look {
-        Look { format: Some(format), tone, right: false, shows: Shows::AsItIs }
+        Look { format: Some(format), tone, right: false, shows: Shows::AsItIs, fill: None }
     }
 
     fn with(self, change: impl FnOnce(Format) -> Format) -> Look {
@@ -162,6 +164,13 @@ impl Look {
 
     fn bold(self) -> Look {
         Look { tone: "bold", ..self.with(Format::set_bold) }
+    }
+
+    /// Filled with a colour, paled so the figure on it reads.
+    fn filled(self, colour: [u8; 3]) -> Look {
+        let [r, g, b] = colour.map(|c| 255 - ((255 - u32::from(c)) * 11 + 10) / 20);
+        let rgb = r << 16 | g << 8 | b;
+        Look { fill: Some(format!("#{rgb:06x}")), ..self.with(|f| f.set_background_color(Color::RGB(rgb))) }
     }
 
     fn places(self, places: usize) -> Look {
@@ -207,7 +216,7 @@ impl Page<'_> {
             let (shown, holds) = what();
             let holds = holds.filter(|h| *h != shown);
             if !shown.is_empty() || holds.is_some() || look.tone == "group" {
-                self.kept.cells.push(BookCell { row, column, shown, holds, look: look.tone, right: number || look.right, fill: None });
+                self.kept.cells.push(BookCell { row, column, shown, holds, look: look.tone, right: number || look.right, fill: look.fill.clone() });
             }
         }
     }
@@ -240,7 +249,7 @@ impl Looks {
     fn new() -> Looks {
         let head = Look::new("head", Format::new().set_bold().set_border_bottom(FormatBorder::Thin).set_border_bottom_color(Color::RGB(0xa9adb8)));
         let mut_ = Look::new("quiet", Format::new().set_font_color(Color::RGB(0x5d6570)));
-        let text = Look { format: None, tone: "text", right: false, shows: Shows::AsItIs };
+        let text = Look { format: None, tone: "text", right: false, shows: Shows::AsItIs, fill: None };
         Looks {
             title: Look::new("title", Format::new().set_bold().set_font_size(16)),
             warn: Look::new("warn", Format::new().set_bold().set_font_color(Color::RGB(0x8a5200))),
@@ -547,8 +556,13 @@ fn summary(w: &mut Page<'_>, v: &ScheduleReportView, monthly: &Placed<'_>, check
 struct Drawn<'a> {
     title: String,
     rows: Vec<&'a ReportRow>,
-    colours: &'a [&'a str],
+    colours: Vec<String>,
     most: Option<f64>,
+}
+
+/// Every row its own colour: Excel stacks them all, where the page draws those past the sixth as one.
+fn charted(v: &ScheduleReportView, rows: &[&ReportRow], own: &[&str]) -> Vec<String> {
+    rows.iter().enumerate().filter_map(|(k, r)| part_colours(v, &[r], own.get(k..=k).unwrap_or(&["#b9bec7"])).pop()).collect()
 }
 
 /// Excel's own charts, off the Monthly sheet.
@@ -561,15 +575,15 @@ fn charts(w: &mut Page<'_>, v: &ScheduleReportView, monthly: &Placed<'_>, l: &Lo
     for (what, kind, colours) in [(WASTE, "done ", &WASTES[..]), (COAL, "done ", &COALS), (PRODUCT, "product ", &PRODUCTS)] {
         let rows = of(what, kind);
         if v.headline.iter().any(|h| h.what == what) {
-            drawn.push(Drawn { title: what.into(), rows, colours, most: None });
+            drawn.push(Drawn { title: what.into(), colours: charted(v, &rows, colours), rows, most: None });
         } else {
             // In different units they can't be stacked, so each is its own.
-            drawn.extend(rows.into_iter().enumerate().map(|(k, r)| Drawn { title: r.name.clone(), rows: vec![r], colours: &colours[k % colours.len()..], most: None }));
+            drawn.extend(rows.into_iter().enumerate().map(|(k, r)| Drawn { title: r.name.clone(), rows: vec![r], colours: part_colours(v, &[r], &colours[k % colours.len()..]), most: None }));
         }
     }
     let ratio: Vec<&ReportRow> = s.rows.iter().filter(|r| r.id == "strip ratio").collect();
     let most = ratio.first().and_then(|r| r.total).map(|t| t * RATIO_MOST).filter(|m| *m > 0.0 && ratio[0].values.iter().flatten().any(|v| v > m));
-    drawn.push(Drawn { title: "Strip ratio".into(), rows: ratio, colours: &[GREY], most });
+    drawn.push(Drawn { title: "Strip ratio".into(), rows: ratio, colours: vec![GREY.into()], most });
     for (k, Drawn { title, rows, colours, most }) in drawn.iter().filter(|d| !d.rows.is_empty()).enumerate() {
         let amount = is_amount(&rows[0].unit);
         let unit = if amount { thousands(&rows[0].unit) } else { unit_words(&rows[0].unit) };
@@ -722,6 +736,7 @@ fn gantt(w: &mut Page<'_>, v: &ScheduleReportView, g: &ReportGantt, first_day: f
         say(w, TASK_HEADS, first + k as u16, label, &l.head_right)?;
     }
     let (whole, places) = (l.text.clone().places(0), l.text.clone().places(1));
+    let bars: std::collections::HashMap<&str, Look> = v.colours.places.iter().map(|(p, c)| (p.as_str(), l.bar.clone().filled(*c))).collect();
     let mut row = TASK_HEADS;
     for (u, b) in g.units.iter().flat_map(|u| u.bars.iter().map(move |b| (u, b))) {
         row += 1;
@@ -739,12 +754,13 @@ fn gantt(w: &mut Page<'_>, v: &ScheduleReportView, g: &ReportGantt, first_day: f
         for (k, done) in b.done.iter().enumerate().filter(|(_, d)| **d > 0.0) {
             figure(w, row, days + 3 + k as u16, *done, &whole)?;
         }
+        let bar = bars.get(b.place[0].as_str()).unwrap_or(&l.bar);
         for (k, edge) in edges.windows(2).enumerate() {
             let there = finish.min(edge[1]) - start.max(edge[0]);
             if there > 0.0 {
                 let at = first + k as u16;
                 let (a, b) = (column(at), column(at + 1));
-                put(w, row, at, &format!("=MAX(0,MIN(${f}{row},{b}${LABELS})-MAX(${s}{row},{a}${LABELS}))"), Some(there), &l.bar)?;
+                put(w, row, at, &format!("=MAX(0,MIN(${f}{row},{b}${LABELS})-MAX(${s}{row},{a}${LABELS}))"), Some(there), bar)?;
             }
         }
     }
@@ -769,9 +785,19 @@ const KEYS_A_ROW: usize = 6;
 
 /// The pit as the app drew it, two across, each under its day and how much is dug.
 fn pictures(w: &mut Page<'_>, days: &[PictureAt], taken: &PicturesTaken, l: &Looks) -> Result<(), XlsxError> {
-    // The key: a cell of each colour with what it's of beside it, so many a row.
-    for (k, look) in taken.key.iter().enumerate() {
-        let (row, c) = (LABELS + (k / KEYS_A_ROW) as u32, (k % KEYS_A_ROW) as u16 * 3);
+    // The key: a cell of each colour with what it's of beside it, so many a row, each legend's from a row of its own under its name.
+    let (mut row, mut across, mut of) = (LABELS, 0, "");
+    for look in &taken.key {
+        if look.of != of {
+            of = &look.of;
+            row += u32::from(across > 0);
+            say(w, row, 0, of, &l.bold)?;
+            (row, across) = (row + 1, 0);
+        } else if across == KEYS_A_ROW {
+            (row, across) = (row + 1, 0);
+        }
+        let c = across as u16 * 3;
+        across += 1;
         if let Some(rgb) = look.colour.strip_prefix('#').and_then(|h| u32::from_str_radix(h, 16).ok()) {
             w.ws.write_blank(row - 1, c, &Format::new().set_background_color(Color::RGB(rgb)))?;
             if w.upto.is_some() {
@@ -782,7 +808,7 @@ fn pictures(w: &mut Page<'_>, days: &[PictureAt], taken: &PicturesTaken, l: &Loo
     }
     // Left out where one can't be read, so there's one a day.
     let each = taken.of(days).unwrap_or_default();
-    let mut row = LABELS + taken.key.len().div_ceil(KEYS_A_ROW).max(1) as u32 + 1;
+    row += 2;
     for (pair, (days, files)) in days.chunks(2).zip(each.chunks(2)).enumerate() {
         let mut down = 0;
         for (k, (p, file)) in days.iter().zip(files).enumerate() {

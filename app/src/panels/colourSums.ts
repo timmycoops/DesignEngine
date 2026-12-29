@@ -1,6 +1,6 @@
 // Colouring solids (decision 0140), the parts with no screen: the lines of what's coloured by what, a legend edited, the
 // amounts and words it shows, its chart. Run with `pnpm test` (tests/colourSums.test.mjs).
-import type { ColourBy, ColourChoices, ColourRule, Colours, FieldLegend, HiddenRow, LegendRow, LegendView, Material, Rgb, RowKey } from '../bridge';
+import type { ColourBy, ColourChoices, ColourRule, Colours, FieldLegend, HiddenRow, LegendRow, LegendView, Material, Rgb, RowKey, SolidColours } from '../bridge';
 
 /** Which solids a line is for: a layer (none, all of them) and what they hold (none, whatever it is). */
 export interface Target {
@@ -190,6 +190,26 @@ export function onLegend(now: { legends: readonly LegendView[] } | null, field: 
     }
   }
   return null;
+}
+
+/** The most rows of a legend a picture's key lists. */
+const MOST_KEYED = 24;
+/** What a picture in a look has for its key: each legend's rows with a solid in the picture, under the legend's name. */
+export function keyOfLook(look: Pick<SolidColours, 'ids' | 'row' | 'legends'>, inIt: (id: string) => boolean): { words: string; colour: string; of: string }[] {
+  const there = new Set<number>();
+  look.ids.forEach((id, k) => {
+    if (!there.has(look.row[k]) && inIt(id)) there.add(look.row[k]);
+  });
+  let at = 0;
+  return look.legends.flatMap((l) => {
+    const from = at;
+    at += l.rows.length;
+    // A solid in its layer's own colour is in its legend too, with none to key.
+    const rows = l.rows.filter((r, k) => r.colour && !r.hidden && there.has(from + k));
+    const of = l.unit ? `${l.field}, ${l.unit}` : l.field;
+    const key = rows.slice(0, MOST_KEYED).map((r) => ({ words: r.label, colour: hexOf(r.colour!), of }));
+    return rows.length > MOST_KEYED ? [...key, { words: `and ${rows.length - MOST_KEYED} more`, colour: '', of }] : key;
+  });
 }
 
 /** What a legend's amounts are in: tonnes where its field has them beside it, else BCM, at the size its biggest row reads at. */

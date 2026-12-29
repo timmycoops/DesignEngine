@@ -10,7 +10,7 @@ import { PointMark } from './markers';
 import { valueColours } from './ramp';
 import { type Bands, bandsFor, colourByRl, colourByValue, NO_VALUE, type RlUniforms, setBands } from './rlColour';
 import { valueBands } from './bands';
-import { SolidFlags } from './solidFlags';
+import { lookPicture, SolidFlags } from './solidFlags';
 import { type GroundData, rayOnGround } from './groundMath';
 import { MinedOutGround } from './minedOut';
 import { ACROSS, PICTURE, type PictureView, towards, viewOf, wholeView } from './pictureView';
@@ -631,7 +631,7 @@ export class Viewport {
       // The walls two solids share are inside while both are drawn: shown when one of the tile's solids is hidden, or
       // the layer is seen through.
       const flags = group.userData.flags as SolidFlags | null | undefined;
-      const walls = !flags || flags.hiddenCount > 0 || !!group.userData.seeThrough;
+      const walls = !flags || (lookPicture.look.value === 1 ? flags.leftOut : flags.hiddenCount) > 0 || !!group.userData.seeThrough;
       // Playing, a tile's walls show from its first start on; with one unit's solids only, everywhere.
       // A reach shown draws every solid whole, as a layer not playing.
       const playing = !!group.userData.playing && (play.reach.value as number) === 0;
@@ -782,10 +782,11 @@ export class Viewport {
   /**
    * The pit as the run played has it at `hour`, from `from`, as a JPEG's data URL (0138, RP5): the layers on show in the Mining
    * look on white, whatever the view itself has, the ground plain, with no string, outline, route or mark over them; `ghost` leaves the dug blocks in, pale.
+   * With `look`, in the colours of the look `SceneSync.pictureLook` has ready, what's being dug among them.
    * Drawn on the view's own canvas at the
    * picture's size and read in one go, then all of it put back, so nothing is seen of it.
    */
-  takePicture(from: PictureView, hour: number, ghost = false): string {
+  takePicture(from: PictureView, hour: number, ghost = false, look = false): string {
     const middle = new THREE.Vector3(...from.at.map((v, k) => v - this.origin[k]));
     const half = from.high / 2;
     const reach = this.sceneRadius * 6 + from.high;
@@ -807,7 +808,7 @@ export class Viewport {
     const size = this.renderer.getSize(new THREE.Vector2());
     const ratio = this.renderer.getPixelRatio();
     const background = this.scene.background;
-    const uniforms = [play.now, play.hideDone, play.greyAhead, play.part, play.colourBy, play.onlyUnit, play.minSpan, play.glow, play.reach] as { value: number }[];
+    const uniforms = [play.now, play.hideDone, play.greyAhead, play.part, play.colourBy, play.onlyUnit, play.minSpan, play.glow, play.reach, play.ownWork, lookPicture.look] as { value: number }[];
     const held = uniforms.map((u) => u.value);
     const over = this.overlay.visible;
     try {
@@ -816,6 +817,7 @@ export class Viewport {
       setPlaySpeed(0);
       play.reach.value = 0;
       play.now.value = hour;
+      play.ownWork.value = lookPicture.look.value = look ? 1 : 0;
       this.overlay.visible = false;
       this.ground?.setPlain(true);
       this.scene.background = new THREE.Color(0xffffff);

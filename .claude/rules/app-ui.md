@@ -299,7 +299,8 @@ included; the Tables panel's head is its bar, the table picked first.
   `colourSums.ts`. Colour by is `ColourBy.tsx`, the legends `ColourLegends.tsx`: never a colouring or a legend of a panel's own. Anything else that shows
   a digger, process, level, group or seam (a chart, a key, a plan, a report) takes its colour from that field's legend with `useNameFills`
   (`ColourThis.tsx`; `Session::name_colours` in the engine), and offers Colour solids by this with `useColourThis`. A
-  run on the pit paints over plain solids.
+  run on the pit paints over plain solids. A section cuts solids in the colours the view has, and a report's pit pictures are plain with
+  their diggers' colours or in a saved look (`SceneSync.pictureLook`), the view itself left as it was.
 - Each side that shows the view keeps its own list of what's on show (`Display.sides`, `Display.front`, 0123 SS5):
   `show_side` stores the live layer ticks and hidden objects under the side leaving and puts back the arriving side's,
   a first visit starting from what's on show. The live set is always the side in front's, so every hide and show

@@ -4,7 +4,7 @@
  */
 import type { BookCell, BookSheet, ReportListed } from '../bridge.ts';
 
-export const REPORT_COLUMNS = ['report', 'section', 'periods', 'year starts', 'view'];
+export const REPORT_COLUMNS = ['report', 'section', 'periods', 'year starts', 'view', 'look'];
 
 /** The section a report heads by its table's own level (`ReportsListed.by_pit`). */
 export const BY_PIT = 'By pit';
@@ -89,7 +89,7 @@ export const changed = (reports: readonly ReportListed[], name: string, to: Part
  */
 export function written(t: Rows, reports: readonly ReportListed[], was: { from: string; to: string } | null = null): string[][] {
   const at = (name: string) => t.columns.findIndex((c) => same(c.name, name));
-  const [report, section, periods, year, view] = REPORT_COLUMNS.map(at);
+  const [report, section, periods, year, view, look] = REPORT_COLUMNS.map(at);
   return reports.flatMap((r) => {
     const before = was && same(was.to, r.name) ? was.from : r.name;
     return (r.sections.length ? r.sections : ['']).map((s, k) => {
@@ -99,6 +99,7 @@ export function written(t: Rows, reports: readonly ReportListed[], was: { from: 
       row[periods] = k === 0 ? r.by : '';
       row[year] = k === 0 ? r.year_starts : '';
       if (view >= 0) row[view] = k === 0 ? r.view : '';
+      if (look >= 0) row[look] = k === 0 ? r.look : '';
       return row;
     });
   });

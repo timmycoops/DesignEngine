@@ -53,9 +53,37 @@ pub async fn solid_colours(state: State<'_, AppState>) -> Result<Response, Strin
         if app.idle().is_ok() {
             app.session.settle_colours(&worked);
         }
+        app.painted = Arc::new(painted_by(&worked));
         Ok(Response::new(encode_colours(&worked, &app.session.project().display().colours, started.elapsed().as_millis())))
     })
     .await?
+}
+
+/// Every solid's colour as a saved look has it, sent as [`solid_colours`] sends them, for the report's pictures; nothing on show
+/// changes.
+#[tauri::command]
+pub async fn look_colours(look: String, state: State<'_, AppState>) -> Result<Response, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let (setups, project) = {
+            let app = app.lock();
+            (app.session.shared_setups(), app.session.shared())
+        };
+        let started = Instant::now();
+        let worked = zd_commands::builtin::colours_of_look(&setups, &project, &look)?;
+        drop(project);
+        let mut app = app.lock();
+        if app.idle().is_ok() {
+            app.session.settle_colours(&worked);
+        }
+        Ok(Response::new(encode_colours(&worked, &app.session.project().display().colours, started.elapsed().as_millis())))
+    })
+    .await?
+}
+
+/// Each solid's colour on its legend; one on no legend is its layer's.
+fn painted_by(c: &zd_commands::builtin::SolidColours) -> std::collections::HashMap<ObjectId, zd_core::Rgb> {
+    c.ids.iter().zip(c.legend.iter().zip(&c.row)).filter_map(|(id, (l, r))| Some((*id, c.legends[*l as usize].rows[*r as usize].colour?))).collect()
 }
 
 fn encode_colours(c: &zd_commands::builtin::SolidColours, colours: &zd_core::Colours, ms: u128) -> Vec<u8> {
@@ -560,6 +588,8 @@ struct PictureSent {
 struct PictureKey {
     words: String,
     colour: String,
+    #[serde(default)]
+    of: String,
 }
 
 impl PicturesSent {
@@ -568,7 +598,7 @@ impl PicturesSent {
         let one = |p: PictureSent| Ok(zd_commands::builtin::PictureTaken { hour: p.hour, file: base64::engine::general_purpose::STANDARD.decode(p.file).map_err(|e| format!("a picture didn't come across whole: {e}"))? });
         Ok(zd_commands::builtin::PicturesTaken {
             each: self.each.into_iter().map(one).collect::<Result<_, String>>()?,
-            key: self.key.into_iter().map(|k| zd_commands::builtin::PictureLook { words: k.words, colour: k.colour }).collect(),
+            key: self.key.into_iter().map(|k| zd_commands::builtin::PictureLook { words: k.words, colour: k.colour, of: k.of }).collect(),
             none: self.none,
         })
     }
@@ -590,16 +620,28 @@ async fn of_report<T: Send + 'static>(app: Arc<Locked>, schedule: ObjectId, repo
     .await?
 }
 
+/// Keeps the colours a report gave names met first in it, so the solids have the same (0140).
+fn keep_settled(state: &State<'_, AppState>, settled: &zd_commands::builtin::Settled) {
+    let mut app = state.app.lock();
+    if !settled.is_empty() && app.idle().is_ok() {
+        app.session.settle_words(settled);
+    }
+}
+
 /// A report's page as it would be made now, what's left off it and what has changed since the run; nothing is written (0138, RP4).
 #[tauri::command]
 pub async fn schedule_report_page(schedule: ObjectId, report: String, pictures: Option<PicturesSent>, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<zd_commands::schedule_report_sheet::ReportPreview<String>, String> {
-    of_report(state.app.clone(), schedule, report, pictures, move |from, ask| from.page(ask, utc_offset_minutes)).await
+    let made = of_report(state.app.clone(), schedule, report, pictures, move |from, ask| from.page(ask, utc_offset_minutes)).await?;
+    keep_settled(&state, &made.settled);
+    Ok(made)
 }
 
 /// A report's workbook as it would be made now, the first `rows` of each sheet; nothing is written (0138, RP4).
 #[tauri::command]
 pub async fn schedule_report_sheets(schedule: ObjectId, report: String, pictures: Option<PicturesSent>, rows: u32, utc_offset_minutes: i32, state: State<'_, AppState>) -> Result<zd_commands::schedule_report_sheet::ReportPreview<Vec<zd_commands::schedule_report_xlsx::BookSheet>>, String> {
-    of_report(state.app.clone(), schedule, report, pictures, move |from, ask| from.workbook_sheets(ask, utc_offset_minutes, rows)).await
+    let made = of_report(state.app.clone(), schedule, report, pictures, move |from, ask| from.workbook_sheets(ask, utc_offset_minutes, rows)).await?;
+    keep_settled(&state, &made.settled);
+    Ok(made)
 }
 
 /// Writes a report as a page, a workbook or both in the project's reports folder, and opens each in what the machine opens it
@@ -3164,16 +3206,17 @@ pub async fn objects_in_box(matrix: [f64; 16], min: [f64; 2], max: [f64; 2], now
 }
 
 /// The section through two plan points (mine grid) as binary: where the plane cuts every visible
-/// layer, with strings within `width` drawn flat on it and the `selected` object's lines over the rest.
+/// layer, with strings within `width` drawn flat on it and the `selected` object's lines over the rest. `coloured`, the solids
+/// are in the colours the view was last given.
 /// View state, not a command.
 #[tauri::command]
-pub async fn section_lines(a: [f64; 2], b: [f64; 2], width: f64, fill: bool, selected: Option<ObjectId>, state: State<'_, AppState>) -> Result<Response, String> {
+pub async fn section_lines(a: [f64; 2], b: [f64; 2], width: f64, fill: bool, coloured: bool, selected: Option<ObjectId>, state: State<'_, AppState>) -> Result<Response, String> {
     let app = state.app.clone();
     blocking(move || {
         let start = Instant::now();
         let plane = SectionPlane::through(a, b).map_err(|e| e.to_string())?;
         let mut app = app.lock();
-        let mut groups = section_groups(&mut app, &plane, width, fill)?;
+        let mut groups = section_groups(&mut app, &plane, width, fill, coloured)?;
         if let Some(id) = selected {
             add_selected(&app, &plane, width, &mut groups, id);
         }

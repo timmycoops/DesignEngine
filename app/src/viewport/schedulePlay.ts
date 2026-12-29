@@ -43,6 +43,8 @@ export const play = {
   part: uniform(0),
   /** 0 state, 1 when started, 2 unit. */
   colourBy: uniform(0),
+  /** 1 for a solid being dug to keep its own colour, not its unit's: a picture in a saved look (0140). */
+  ownWork: uniform(0),
   /** A unit's index, or -1 for every unit. */
   onlyUnit: uniform(-1),
   /** The run's last hour, for the when-started colours. */
@@ -448,7 +450,7 @@ export class PlayTable {
     const ahead = mix(own, vec3(0.8, 0.8, 0.8), play.greyAhead);
     const lighter = mix(own, vec3(1, 1, 1), float(0.55));
     let c = mix(ahead, lighter, vState.z);
-    c = mix(c, vWork, vState.x);
+    c = mix(c, mix(vWork, own, play.ownWork), vState.x);
     c = mix(c, ghost, vState.y);
     c = mix(c, vGlowColour, vGlow.x);
     c = mix(c, mix(ahead, vField, vState.w), byField);

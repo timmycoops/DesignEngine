@@ -67,6 +67,16 @@ test("a value's colour is its row's on the legends on show, a number on a cut-of
   assert.equal(c.inView('#010203'), 0x010203);
 });
 
+test("a picture's key is each legend's rows with a solid in it, under the legend's name", () => {
+  const seams = { ...view('words', [row({ word: 'U' }, [9, 9, 9], { label: 'U' }), row({ word: 'L' }, [8, 8, 8], { label: 'L' }), row({ word: 'M' }, [7, 7, 7], { label: 'M', hidden: true })]), field: 'Seam', unit: '' };
+  const bands = view('numbers', [row('under', [1, 0, 0], { label: 'Under 10' }), row({ from: 10 }, null, { label: 'own' })], [10]);
+  const look = { ids: ['a', 'b', 'c', 'd', 'e'], row: Uint32Array.from([0, 1, 2, 3, 4]), legends: [seams, bands] };
+  assert.deepEqual(c.keyOfLook(look, (id) => id !== 'b'), [{ words: 'U', colour: '#090909', of: 'Seam' }, { words: 'Under 10', colour: '#010000', of: 'ash, %' }]);
+  const many = { ...seams, rows: Array.from({ length: 30 }, (_, k) => row({ word: `S${k}` }, [k, 0, 0], { label: `S${k}` })) };
+  const key = c.keyOfLook({ ids: many.rows.map((_, k) => `${k}`), row: Uint32Array.from(many.rows.map((_, k) => k)), legends: [many] }, () => true);
+  assert.deepEqual([key.length, key[24]], [25, { words: 'and 6 more', colour: '', of: 'Seam' }]);
+});
+
 test('a legend says which solids it is for', () => {
   const layer = () => 'Pit\\Blocks';
   assert.equal(c.whoOf([c.EVERYTHING], layer), 'Solids');

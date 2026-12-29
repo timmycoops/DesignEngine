@@ -408,13 +408,19 @@ impl Project {
         self.display.colours.set_looks(looks, &|l| layers.contains(&l))
     }
 
+    /// A saved look by its name, case aside, without its lines for layers since deleted. Refused where no look has the name.
+    pub fn colour_look(&self, name: &str) -> Result<ColourLook, String> {
+        let looks = &self.display.colours.looks;
+        let mut look = looks.iter().find(|l| l.name.eq_ignore_ascii_case(name.trim())).cloned().ok_or_else(|| format!("no look is named {}", name.trim()))?;
+        look.rules.retain(|r| r.on.is_none_or(|l| self.layer(l).is_some()));
+        Ok(look)
+    }
+
     /// Puts a saved look on: what each layer is coloured by and the rows hidden, a layer since deleted passed over.
     /// Refused where no look has the name.
     pub fn show_colour_look(&mut self, name: &str) -> Result<bool, String> {
-        let looks = &self.display.colours.looks;
-        let look = looks.iter().find(|l| l.name.eq_ignore_ascii_case(name.trim())).cloned().ok_or_else(|| format!("no look is named {}", name.trim()))?;
-        let rules: Vec<ColourRule> = look.rules.into_iter().filter(|r| r.on.is_none_or(|l| self.layer(l).is_some())).collect();
-        let changed = self.set_colouring(rules)?;
+        let look = self.colour_look(name)?;
+        let changed = self.set_colouring(look.rules)?;
         Ok(self.set_hidden_rows(look.hidden) || changed)
     }
 

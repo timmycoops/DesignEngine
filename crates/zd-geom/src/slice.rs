@@ -133,10 +133,22 @@ pub fn slice_mesh(mesh: &TriMesh, plane: &SectionPlane) -> Vec<SliceLine> {
 
 /// The lines where `plane` cuts `mesh`, through an index made from that mesh.
 pub fn slice_indexed(mesh: &TriMesh, index: &SliceIndex, plane: &SectionPlane) -> Vec<SliceLine> {
+    lines_across(mesh, index, plane).into_iter().map(|(_, line)| line).collect()
+}
+
+/// The lines where `plane` cuts bodies held as one mesh, each with which body it's of: body `k`'s triangles end before `ends[k]`.
+/// Bodies share no vertices, so no line runs from one into the next.
+pub fn slice_bodies(mesh: &TriMesh, index: &SliceIndex, ends: &[u32], plane: &SectionPlane) -> Vec<(usize, SliceLine)> {
+    lines_across(mesh, index, plane).into_iter().map(|(triangle, line)| (ends.partition_point(|end| *end <= triangle), line)).collect()
+}
+
+/// Each line with a triangle it crosses.
+fn lines_across(mesh: &TriMesh, index: &SliceIndex, plane: &SectionPlane) -> Vec<(u32, SliceLine)> {
     let offset = |v: u32| plane.offset(mesh.vertices[v as usize]);
     let mut nodes: HashMap<(u32, u32), u32> = HashMap::new();
     let mut points: Vec<[f64; 3]> = Vec::new();
     let mut links: Vec<(u32, u32)> = Vec::new();
+    let mut crossed: Vec<u32> = Vec::new();
     let near = index.cells.iter().filter(|c| plane.offset([c.centre[0], c.centre[1], 0.0]).abs() <= c.radius);
     for &triangle in near.flat_map(|c| &index.triangles[c.start as usize..c.end as usize]) {
         let corners = mesh.triangles[triangle as usize];
@@ -167,8 +179,9 @@ pub fn slice_indexed(mesh: &TriMesh, index: &SliceIndex, plane: &SectionPlane) -
             }
         }
         links.push((entering, leaving));
+        crossed.push(triangle);
     }
-    chain(&links, &points)
+    chain(&links, &points).into_iter().map(|(link, line)| (crossed[link as usize], line)).collect()
 }
 
 /// The parts of a string within `width` of the plane, as segments laid flat onto it: a section is a
@@ -201,8 +214,8 @@ pub fn string_near_plane(points: &[[f64; 3]], closed: bool, plane: &SectionPlane
 }
 
 /// Chains directed links between points into lines: open lines from the points they start at, then
-/// the loops that are left.
-fn chain(links: &[(u32, u32)], points: &[[f64; 3]]) -> Vec<SliceLine> {
+/// the loops that are left. Each comes with its first link.
+fn chain(links: &[(u32, u32)], points: &[[f64; 3]]) -> Vec<(u32, SliceLine)> {
     let mut outgoing: Vec<Vec<u32>> = vec![Vec::new(); points.len()];
     let mut incoming = vec![0u32; points.len()];
     for (k, &(from, to)) in links.iter().enumerate() {
@@ -225,7 +238,8 @@ fn chain(links: &[(u32, u32)], points: &[[f64; 3]]) -> Vec<SliceLine> {
 }
 
 /// Follows unused links from `start` until they run out or the line comes back to it.
-fn walk(start: u32, links: &[(u32, u32)], outgoing: &mut [Vec<u32>], points: &[[f64; 3]]) -> Option<SliceLine> {
+fn walk(start: u32, links: &[(u32, u32)], outgoing: &mut [Vec<u32>], points: &[[f64; 3]]) -> Option<(u32, SliceLine)> {
+    let first = *outgoing[start as usize].last()?;
     let mut line = vec![points[start as usize]];
     let mut at = start;
     let mut closed = false;
@@ -244,7 +258,7 @@ fn walk(start: u32, links: &[(u32, u32)], outgoing: &mut [Vec<u32>], points: &[[
     if closed && line.first() == line.last() {
         line.pop();
     }
-    (line.len() >= if closed { 3 } else { 2 }).then_some(SliceLine { points: line, closed })
+    (line.len() >= if closed { 3 } else { 2 }).then_some((first, SliceLine { points: line, closed }))
 }
 
 #[cfg(test)]
@@ -261,6 +275,19 @@ mod tests {
         let v = (0..8).map(|i| [min[0] + (i & 1) as f64 * size[0], min[1] + (i >> 1 & 1) as f64 * size[1], min[2] + (i >> 2) as f64 * size[2]]).collect();
         let t = vec![[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
         TriMesh::new(v, t)
+    }
+
+    /// Two boxes that touch, held as one mesh: a 10 by 4 m section of the first and a 6 by 8 m one of the second.
+    #[test]
+    fn each_line_through_bodies_held_together_says_which_body_it_is_of() {
+        let (a, b) = (block([E, N, 0.0], [10.0, 10.0, 4.0]), block([E + 10.0, N, 0.0], [6.0, 10.0, 8.0]));
+        let at = a.vertices.len() as u32;
+        let whole = TriMesh::new([a.vertices.clone(), b.vertices.clone()].concat(), a.triangles.iter().copied().chain(b.triangles.iter().map(|t| t.map(|v| v + at))).collect());
+        let plane = SectionPlane::through([E, N + 5.0], [E + 20.0, N + 5.0]).unwrap();
+        let lines = slice_bodies(&whole, &SliceIndex::new(&whole), &[a.triangle_count() as u32, whole.triangle_count() as u32], &plane);
+        let mut areas: Vec<(usize, f64)> = lines.iter().map(|(body, line)| (*body, (area(line, &plane).abs() * 1e6).round() / 1e6)).collect();
+        areas.sort_by_key(|(body, _)| *body);
+        assert_eq!(areas, [(0, 40.0), (1, 48.0)]);
     }
 
     /// The loop's signed area on the section, along it and up it.

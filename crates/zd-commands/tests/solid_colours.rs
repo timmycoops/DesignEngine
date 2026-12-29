@@ -353,6 +353,12 @@ fn a_hidden_row_leaves_its_solids_out_and_still_counts_them() {
     s.set_hidden_rows(vec![]);
     s.set_colouring(vec![]).unwrap();
     assert!(!s.project().is_concealed(waste));
+    // The same colours and hidden rows as with it put on, for a report's pictures, and nothing on show changes.
+    let of = zd_commands::builtin::colours_of_look(s.setups(), s.project(), "ash on the COAL").unwrap();
+    let kept = (of.ids.clone(), of.legend.clone(), of.row.clone(), of.legends.iter().map(|l| l.rows.iter().map(|r| (r.colour, r.hidden)).collect::<Vec<_>>()).collect::<Vec<_>>());
+    assert_eq!(kept, (c.ids.clone(), c.legend.clone(), c.row.clone(), c.legends.iter().map(|l| l.rows.iter().map(|r| (r.colour, r.hidden)).collect()).collect()));
+    assert!(!s.project().is_concealed(waste) && s.project().display().colours.rules.is_empty());
+    assert!(zd_commands::builtin::colours_of_look(s.setups(), s.project(), "Nothing").is_err());
     assert!(s.show_colour_look("ash on THE coal").unwrap() && s.project().is_concealed(waste));
     assert!(s.show_colour_look("Nothing").unwrap_err().contains("no look is named Nothing"));
     assert!(s.set_colour_looks(vec![look("A", &s), look("a", &s)]).unwrap_err().contains("two looks are named a"));
