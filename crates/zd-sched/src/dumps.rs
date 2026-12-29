@@ -518,6 +518,12 @@ impl Dumps {
         &self.tips[task]
     }
 
+    /// The lines that fit a task and are on at a clock hour, by their places, each with its swell.
+    pub(crate) fn lines_on(&self, task: usize, at: f64) -> Vec<(usize, f64)> {
+        let day = self.line.at(at).date();
+        self.tips[task].iter().map(|&l| l as usize).filter(|&l| self.rows[l].on(day)).map(|l| (l, self.rows[l].swell)).collect()
+    }
+
     /// How many lines there are, and the dump blocks one may use.
     pub(crate) fn line_blocks(&self) -> &[Vec<u32>] {
         &self.blocks_of

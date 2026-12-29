@@ -645,7 +645,7 @@ impl Haulage {
     }
 
     /// How long a cycle takes for a unit on a task started at clock hour `at`, tipping at a dump block.
-    pub(crate) fn minutes_to(&self, unit: usize, task: &Task, at: f64, to: usize) -> Option<f64> {
+    pub fn minutes_to(&self, unit: usize, task: &Task, at: f64, to: usize) -> Option<f64> {
         self.minutes_from(unit, task, at)(to)
     }
 

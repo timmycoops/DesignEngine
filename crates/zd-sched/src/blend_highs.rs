@@ -46,7 +46,7 @@ fn solved(lp: &Lp, choose: Option<Whole<'_>>) -> Result<Solution, String> {
     for (terms, limit) in &lp.rows {
         p.add_row(..=*limit, terms.iter().map(|(i, a)| (x[*i], *a)).collect::<Vec<_>>());
     }
-    let mut model = p.try_optimise(Sense::Maximise).map_err(|s| format!("the blend couldn't be given to the solver ({s:?})"))?;
+    let mut model = p.try_optimise(Sense::Maximise).map_err(|s| format!("it couldn't be given to the solver ({s:?})"))?;
     model.set_threads(NonZeroU32::MIN);
     let within = if choose.is_some() { CHOOSING } else { WITHIN };
     let mut options = vec![("primal_feasibility_tolerance", within), ("dual_feasibility_tolerance", within)];
@@ -65,7 +65,7 @@ fn solved(lp: &Lp, choose: Option<Whole<'_>>) -> Result<Solution, String> {
             }
         }
     }
-    let solved = model.try_solve().map_err(|s| format!("the solver failed on the blend ({s:?})"))?;
+    let solved = model.try_solve().map_err(|s| format!("the solver failed ({s:?})"))?;
     match solved.status() {
         HighsModelStatus::Optimal => Ok(solved.get_solution()),
         HighsModelStatus::Infeasible => Err("no blend fits".into()),

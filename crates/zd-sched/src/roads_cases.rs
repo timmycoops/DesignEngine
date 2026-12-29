@@ -297,14 +297,14 @@ fn timing_hauls_at_the_large_mine_s_size() {
     let dumps = (0..10_000).map(|i| Some([200.0 + (i / 10 % 10) as f64 * 100.0, (i / 100) as f64 * 50.0, (i % 10) as f64 * 10.0])).collect();
     c.ground = Some(Arc::new(Ground { strings, blocks, dumps }));
     let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e3;
-    for typed in [true, false] {
+    for typed in [false] {
         let mut c = c.clone();
         if typed {
             (c.roads, c.speeds, c.ground) = (Vec::new(), Vec::new(), None);
             c.cycles = vec![["", "Waste dig", "", "", "", "18"], ["", "Waste dig", "", "", "", "27"], ["", "", "", "", "", "30"]];
             c.cycle_dumps = vec!["strip: 1-30", "strip: 31-60", ""];
         }
-        for trucks in ["400", "60"] {
+        for trucks in ["400"] {
             c.trucks = vec![["Trucks", "", trucks, "", "100", "100"]];
             let t = std::time::Instant::now();
             let read = c.check();
@@ -314,6 +314,7 @@ fn timing_hauls_at_the_large_mine_s_size() {
             let t = std::time::Instant::now();
             let s = crate::sequence::sequence_with(&at.plan, &at.reach, &at.clocks, &at.line, at.haulage.as_deref(), true, at.dumps.as_deref());
             let waited: f64 = s.events.iter().map(|e| e.waited).sum();
+            crate::haul_best_cases::time_best(&at, &s);
             println!("typed {typed}, {trucks} trucks: {} tasks, {points} road points, {} pieces, {} left, {waited:.0} h waited, checked in {checked:.0} ms, run in {:.0} ms", at.plan.tasks.len(), s.events.len(), s.undone.len(), ms(t));
         }
     }

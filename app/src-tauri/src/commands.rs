@@ -394,6 +394,12 @@ pub async fn schedule_hauls_page(schedule: ObjectId, state: State<'_, AppState>)
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_hauls_page(setups, project, schedule)).await
 }
 
+/// The last run's hauls against the best its own loads could have done (0139, DH6): seconds on a large mine, the app not held.
+#[tauri::command]
+pub async fn schedule_hauls_best(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::HaulsBestView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_hauls_best(setups, project, schedule)).await
+}
+
 /// What a scenario costs by its Costs table, read from its last run (0139, DH5).
 #[tauri::command]
 pub async fn schedule_costs_page(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::CostsPageView, String> {
