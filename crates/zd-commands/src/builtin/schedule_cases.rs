@@ -215,7 +215,7 @@ impl<'a> Tried<'a> {
 
     fn run_ready(&self, ready: ReadySetup, worked: Option<Table>) -> Result<Ran, String> {
         let haulage = ready.haulage.as_deref();
-        let mut done = zd_sched::sequence_with(&ready.plan, &ready.reach, &ready.clocks, &ready.line, haulage, ready.truck_limit);
+        let mut done = zd_sched::sequence_with(&ready.plan, &ready.reach, &ready.clocks, &ready.line, haulage, ready.truck_limit, ready.dumps.as_deref());
         let trucks = haulage.map(|h| TruckRun::new(h, ready.truck_limit, std::mem::take(&mut done.far)));
         if done.events.is_empty() {
             return Err("no unit could do any task in its hours".into());
@@ -268,7 +268,7 @@ impl<'a> Tried<'a> {
             start: ready.line.start.to_string(),
             finish: when(ready.line.at(end)),
             finish_hour: end,
-            tasks: ran.done.events.len(),
+            tasks: ran.done.events.iter().map(|e| e.task).collect::<std::collections::HashSet<_>>().len(),
             undone: ran.done.undone.len(),
             waited: ran.done.events.iter().map(|e| e.waited).sum(),
             fields: fields.collect(),

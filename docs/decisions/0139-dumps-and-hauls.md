@@ -1,0 +1,76 @@
+# 0139 — Dumps and hauls: where the waste goes, and what it takes to get it there
+
+Date: 2026-12-29 · Status: accepted (Tim, 2026-12-29: "yes bring them I to scope", to the Dumps and hauls plan on the Build Plan and
+its five questions).
+
+Builds on 0100 (the scheduler), 0130 (a scenario owns its parts), 0134 (release logic), 0136 (trucks) and 0137 (cases and levers).
+Changes the scope lines of 0100, 0125 and CLAUDE.md, which left dumps and worked-out hauls to Spry.
+
+## Why
+
+Hauling and dumping are most of what a dragline, truck and shovel system costs, and a schedule that knows only the dig can't say
+whether its waste has anywhere to go, how far it goes, or what a different dump would save.
+
+## Decision
+
+1. **Dumps and hauls are in scope**, for the same medium to long term schedule. Dispatch isn't.
+2. **A dump is made with the design tools there are**: one big solid cut into strips by 37° faces, into blocks and lifts where they're
+   wanted, with ramps as on the dig side. There's no dump builder. A detailed dump is drawn the same way where one is needed, and
+   dragline spoil is a dump like any other.
+3. **Its solids make a table as the pit's do**, and that table is an input any scenario may read. Its `room` column, else its one volume,
+   is what each block holds.
+4. **Where waste goes is the scenario's own table**, read top down: a load goes by the first line that fits it with a dump open and room in
+   it. So the lines say the priority, the fill order, which waste goes where, and from and to what dates.
+5. **A line picks by the shortest truck time** unless it says `order` (the dumps table's) or `low to low`.
+6. **A dump strip opens by a plain release**: what must be dug, or filled, first; a lag; a date. `strip: same` pairs each dump strip with
+   its pit strip by name, never by distance.
+7. **A lift opens once the one below it is full.**
+8. **A digger with nowhere to tip stands**, and the output says for how long. Waste left with no dump says why.
+9. **Swell counts only in the dump**, 1.25 unless a line says. A dig, a rate and a truck stay in BCM.
+10. **With no dumps picked the schedule is what it was**, to the last digit.
+11. **The file version moves from 17 to 18.**
+
+His answers: dumps and hauls come in; a 37° face cuts all the dumps, each strip linked to the dig that must go first by a simple release,
+which covers dragline spoil too; shortest time is the usual pick, with the normal dumping options there as well; and costs after hauls.
+
+**Workstreams:** DH1 dumps in the engine; DH2 the Dumps page; DH3 hauls worked out in the engine; DH4 the Hauls page; DH5 costs; DH6 how
+close to the best a plan is.
+
+**Left out:** rehandle, spoil that settles on its own time (a lag is typed), a dump built for you, and dispatch.
+
+## How it's worked out
+
+**A waste task is dug in pieces, one for each dump block it goes to.** A piece ends when the block is full or the task
+is done, so each row of the output has one place dug and one place tipped. A task is still one task wherever tasks are
+counted.
+
+**A piece's room is kept for it from its start.** Two diggers may tip in one block at once, and neither can overfill it. A line's dates are
+read as each piece starts, so one under way when its line stops is finished.
+
+**Dumps with no lines tip nothing**, and the check says so. One row left empty sends any waste to any dump that's open.
+
+**Shortest is by the cycle times**: a row may now name a `dump`, and the first row that fits the block, the dump and the date gives the
+minutes. With no cycle times it goes by the dumps table's order. DH3 works those minutes out from the hauls.
+
+**The checks before a run** name the table and the row: a filter that fits nothing, two dump places that wait for each other, a dumps
+table with no room, and a swell or a lag that isn't a number. It also says how much there is to tip against the room there is.
+
+## Built
+
+- **DH1, dumps in the engine** (branch `schedule/dumps`). `zd-sched` `dumps.rs`; three new parts of a scenario, `dumps`, `tips` and `releases`,
+  in its Settings, its tree, copies, checks and cases. The output gains `Dump to`, `Dumps row`, `Waste line`, `Tipped` and `Nowhere to tip`,
+  and a second table, `dumps filled`, has each block's room, what was tipped, when it opened, its first and last load, when it was full and why.
+  A case may change a line, a release or the swell, or use other dumps.
+
+  Tests, all worked out by hand, to a millionth of an hour and a thousandth of a cube: a lift that fills part way through a task; two
+  diggers sharing trucks as they go to their dumps; each pick; lines by date; releases by the same strip, by the next, by a dump
+  filled, with a lag and from a date; no room left; and a pit of twelve strips, three diggers and four dump strips that adds up
+  whatever its trucks. Through the commands and Python: a mine of three strips into three dump blocks; a formula for room; a truck time
+  to each dump; a case of each kind of change against the scenario set up that way, to the last digit.
+
+  A dump cut with today's tools: 5 strips by 37° faces, each its 12,960,000 m³ to a thousandth; 30 lifts in 8 ms. A ramp in a dump hasn't
+  been tried.
+
+  Timing, 280,000 tasks short of trucks: 0.73 s with no dumps; with 10,000 dump blocks, 288,792 pieces, 1.33 s.
+
+  Known limits: the tables are typed in until DH2's page; the pit animation doesn't show dumps filling yet.

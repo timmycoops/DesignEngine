@@ -20,7 +20,8 @@ blocks.
 
 1. **One schedule covers the whole horizon.** Its first year or two can be read by shift and by day, the rest by month,
    quarter and year. It is the same schedule, not a separate short-term product. Detailed haul networks, dumps,
-   dispatch and drill and blast design stay out, as 0100 and CLAUDE.md say.
+   dispatch and drill and blast design stay out, as 0100 and CLAUDE.md say. (Dumps and worked-out hauls came in with
+   0139.)
 2. **The run is kept at the task, never split into periods.** Each task keeps its exact start and finish, as calendar
    dates and as its unit's operating hours (the event log's operating start and finish, 0123 SS4). A report cuts tasks
    at its period edges when it runs. Quantities that add up (tonnes, BCM, hours) are shared by the operating hours in

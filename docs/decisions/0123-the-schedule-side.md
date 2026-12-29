@@ -30,7 +30,7 @@ with live views kept out of the layer tree.
 4. **Schedules listed on the left**, each with its table and run; New and Copy. Picking another keeps the date and the
    camera.
 5. **Each schedule picks its tables inside the schedule**: Dig from (any table in the project), the starting surface its
-   mined-out topography starts from, and Dump to (empty until destination scheduling, stage B of 0100). A changed table
+   mined-out topography starts from, and Dump to (picked since 0139). A changed table
    runs nothing until Run again.
 6. **Setup in a dock under the view**, a tab a part (Tables, Processes, Equipment, Rates or Equipment paths, Calendars,
    Downtime, Dependencies, Groups); a row shown on the pit.
@@ -113,7 +113,7 @@ period, unit an attribute; the Equipment paths plan agreed alongside.
 **SS3, the setup dock** (branch `schedule/setup-dock`):
 
 - The dock opens on **Tables**: Dig from (the table scheduled, changed there), Starting surface (any surface of the
-  project, the ground its mined-out topography will start from) and Dump to, greyed until stage B. The starting surface
+  project, the ground its mined-out topography will start from) and Dump to, greyed until 0139. The starting surface
   is a new part of a schedule, `surface`, set by `schedule.set` (a surface, a table refused there), kept by a copy.
 - **Show on the pit**: an eye on each rates row, and Show on the pit on a unit's card, colour the table's solids where
   it reaches, over whatever plays: a row lights the blocks its where keeps; a unit is strong where it's first choice,

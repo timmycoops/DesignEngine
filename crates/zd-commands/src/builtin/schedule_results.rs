@@ -181,6 +181,13 @@ pub struct TasksView {
     pub done: Vec<f64>,
 }
 
+impl TasksView {
+    /// How many tasks some rows are: a waste task has a row for every dump block it went to (0139).
+    pub(super) fn count(&self, rows: impl Iterator<Item = usize>) -> usize {
+        rows.map(|k| (self.process[k], self.leaf[k])).collect::<std::collections::HashSet<_>>().len()
+    }
+}
+
 /// One task of the event log in words, as the Gantt says it on hover.
 #[derive(Debug, Clone, Serialize)]
 pub struct TaskWordsView {
@@ -465,7 +472,7 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         .map(|(u, name)| {
             let mine = || tasks.unit.iter().enumerate().filter(move |(_, x)| **x as usize == u).map(|(r, _)| r);
             let operating = periods.first().map_or(0.0, |p| p.operating[u].iter().sum());
-            UnitDoneView { unit: name.clone(), worked: mine().map(|r| hours[r]).sum(), operating, tasks: mine().count() }
+            UnitDoneView { unit: name.clone(), worked: mine().map(|r| hours[r]).sum(), operating, tasks: tasks.count(mine()) }
         })
         .collect();
 

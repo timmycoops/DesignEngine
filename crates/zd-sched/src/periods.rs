@@ -118,6 +118,8 @@ fn release_words(plan: &Plan, line: &Timeline, task: usize, at: f64, by: Release
 /// Why an event started when it did, in a planner's words, naming the rule that held it.
 pub fn why_words(plan: &Plan, line: &Timeline, e: &Event) -> String {
     match e.why {
+        Why::NextDump if e.stood > 0.0 => format!("the same task, its last dump full; {:.1} h with nowhere to tip", e.stood),
+        Why::NextDump => "the same task, its last dump full".into(),
         Why::Released(by) => release_words(plan, line, e.task, e.start, by),
         Why::Waited { released, by } => {
             let from = match by {
@@ -147,7 +149,7 @@ pub fn event_log(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timeline) 
         columns.push(TableColumn::text(&grouping.name, events.iter().map(|e| Some(plan.group_word(e.task, g)).filter(|w| !w.is_empty())).collect()));
     }
     for p in 0..plan.processes.len() {
-        let values = events.iter().map(|e| (plan.tasks[e.task].process == p).then_some(plan.tasks[e.task].quantity)).collect();
+        let values = events.iter().map(|e| (plan.tasks[e.task].process == p).then_some(e.quantity)).collect();
         columns.push(done_column(plan, p, values));
     }
     columns.push(TableColumn::adding("Hours", "h", FieldRule::AddsUp, events.iter().map(|e| Some(e.hours())).collect()));
@@ -496,7 +498,7 @@ impl RunColumns {
             leaf: of(&|e| plan.tasks[e.task].row),
             start: hours(&|e| e.start),
             finish: hours(&|e| e.finish),
-            done: hours(&|e| plan.tasks[e.task].quantity),
+            done: hours(&|e| e.quantity),
             hours: hours(&|e| e.worked),
             fleet: events.iter().map(|e| e.haul.map(|h| h.fleet)).collect(),
             place: events.iter().map(|e| e.haul.map_or(0, |h| h.place)).collect(),
@@ -674,7 +676,7 @@ mod tests {
                 leaf: events.iter().map(leaf).collect(),
                 start: events.iter().map(|e| e.start).collect(),
                 finish: events.iter().map(|e| e.finish).collect(),
-                done: events.iter().map(|e| plan.tasks[e.task].quantity).collect(),
+                done: events.iter().map(|e| e.quantity).collect(),
                 hours: events.iter().map(|e| e.hours()).collect(),
             }
         }

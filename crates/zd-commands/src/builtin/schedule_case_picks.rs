@@ -15,13 +15,15 @@ use super::schedule_setup::{setup_parts, words_of};
 use super::schedule_tree::names_parameter_table;
 
 /// The numbers, days and switches a change is picked on, and the columns that say which row is which, a part each.
-const PICKED: [(&str, &[&str], &[&str]); 12] = [
+const PICKED: [(&str, &[&str], &[&str]); 14] = [
     ("rates", &["rate"], &["unit", "process", "where"]),
     ("equipment", &["count", "arrives", "leaves", "calendar", "fewest trucks"], &["unit", "class"]),
     ("calendars", &["hours", "availability", "utilisation", "count"], &["calendar", "from"]),
     ("downtime", &["hours", "from", "to"], &["who", "from"]),
     ("trucks", &["trucks", "waste", "coal"], &["fleet", "from"]),
     ("cycles", &["minutes"], &["process", "unit", "where", "from", "to"]),
+    ("tips", &["from", "to", "pick", "swell"], &["process", "where", "dumps"]),
+    ("releases", &["lag", "from"], &["dump", "after", "process", "after dump"]),
     ("dependencies", &["lag", "on"], &["set", "rule", "where", "from", "to", "group", "within"]),
     ("processes", &["on"], &["process"]),
     ("products", &["at least", "at most", "highest cut", "least tonnes", "most tonnes", "efficiency", "rank"], &["product", "quality"]),

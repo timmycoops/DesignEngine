@@ -27,7 +27,7 @@ pub(crate) const LEVER_COLUMNS: [&str; 7] = ["lever", "part", "where", "column",
 pub(crate) const CASE_COLUMNS: [&str; 7] = ["case", "change", "part", "where", "column", "how", "to"];
 
 /// The setup tables a change may be made to; the last five are the blender's, which no change to makes a schedule run again.
-pub(crate) const CHANGED_PARTS: [&str; 18] = ["processes", "rates", "paths", "sorts", "equipment", "calendars", "downtime", "dependencies", "sets", "names", "groups", "trucks", "cycles", "products", "prices", "feed", "plant", "stockpiles"];
+pub(crate) const CHANGED_PARTS: [&str; 20] = ["processes", "rates", "paths", "sorts", "equipment", "calendars", "downtime", "dependencies", "sets", "names", "groups", "trucks", "cycles", "tips", "releases", "products", "prices", "feed", "plant", "stockpiles"];
 /// The part named for what's the scenario's own and in no table: whether its trucks limit it and how they're shared.
 pub(crate) const SETTINGS: &str = "settings";
 
@@ -297,8 +297,8 @@ pub(crate) fn change(trial: &mut Trial, project: &Project, rest: &[Arc<Object>],
     }
     let Some(part) = part_key(&c.part) else { return change_parameter(trial, rest, c, &how) };
     let words = part_words(part);
-    if part == "table" || part == "surface" {
-        return Err(format!("{words} can't be changed in a case: what comes from reserves comes in as another reserves table, with use"));
+    if ["table", "surface", "dumps"].contains(&part) {
+        return Err(format!("{words} can't be changed in a case: what comes from a design comes in as another table, with use"));
     }
     if !CHANGED_PARTS.contains(&part) {
         return Err(format!("a case can't change {words} yet"));

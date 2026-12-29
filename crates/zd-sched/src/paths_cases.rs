@@ -175,7 +175,7 @@ fn the_check_says_the_gap_the_shared_blocks_and_a_line_held_above() {
         ])
     };
     let p = rows("strip: 1-4");
-    let s = SetupTables { table: &t, processes: &processes, rates: &rates, paths: Some(&p), sorts: None, equipment: None, calendars: &calendars, downtime: None, dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default() };
+    let s = SetupTables { table: &t, processes: &processes, rates: &rates, paths: Some(&p), sorts: None, equipment: None, calendars: &calendars, downtime: None, dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None };
     let c = check(s);
     let said = |title: &str| c.lines.iter().find(|l| l.title == title).unwrap_or_else(|| panic!("no line {title}")).clone();
     let tasks = said("Every task has a unit that may do it");

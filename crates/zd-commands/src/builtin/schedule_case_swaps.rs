@@ -2,7 +2,7 @@
 //! unit. Each is a change like any other, `use` in its `how` and the table's or the scenario's name in its `to`, and what it
 //! makes is the setup a scenario set up that way would have.
 //!
-//! Another table (the reserves scheduled, calendars, downtime, washability) goes in before a case's other changes, whatever
+//! Another table (the reserves scheduled, the dumps, calendars, downtime, washability) goes in before a case's other changes, whatever
 //! row it's on, so utilisation up 3 points is up on the calendar the case uses. A path goes in on its own row, in place of
 //! the unit's lines, with the sorts and groupings its lines name where the scenario hasn't them. Where the scenario has
 //! another of that name the case is refused, as the lines would go another way than they do where they came from.
@@ -23,7 +23,7 @@ use super::schedule_setup::{SETUP_PARTS, part_of, setup_parts};
 /// How a change that swaps a whole part says so.
 pub(crate) const USE: &str = "use";
 /// The parts another table may be used for: the inputs scenarios share, but the surface, which nothing scheduled reads.
-pub(crate) const USED_PARTS: [&str; 4] = ["table", "calendars", "downtime", "washability"];
+pub(crate) const USED_PARTS: [&str; 5] = ["table", "dumps", "calendars", "downtime", "washability"];
 
 /// The part a change uses another table for; none for any other change.
 pub(crate) fn whole_part(c: &CaseChange) -> Option<&'static str> {
@@ -319,12 +319,17 @@ pub fn schedule_case_swaps(held: &SetupCache, project: &Project, id: ObjectId) -
     // Another reserves table must have the levels and the quantities this one is scheduled by.
     let by = levels(&parts.table);
     let quantities: Vec<String> = cells(&parts.processes, &["field"]).into_iter().map(|mut r| r.remove(0)).filter(|f| has(&parts.table, f)).collect();
+    let dumps_by = s.dumps.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(levels(t)) } else { None });
     for part in USED_PARTS {
         let now = part_of(s, part);
         let could = |x: &&Arc<Object>| {
             let Body::Table(t) = &x.body else { return false };
             if Some(x.id) == now || owner_of(&x.attributes).is_some() || fits(part, x, t).is_err() {
                 return false;
+            }
+            // Dumps are a table with a room column, or one like the dumps read now; never what the scenario digs.
+            if part == "dumps" {
+                return Some(x.id) != s.table && (has(t, "room") || dumps_by.as_ref().is_some_and(|by| *by == levels(t)));
             }
             part != "table" || (levels(t).len() == by.len() && by.iter().all(|l| levels(t).iter().any(|x| x.eq_ignore_ascii_case(l))) && quantities.iter().all(|q| has(t, q)) && held.not_ready(t).is_empty())
         };

@@ -47,6 +47,9 @@ mod plant_yield_cases;
 #[cfg(test)]
 mod price_cases;
 pub mod deps;
+pub mod dumps;
+#[cfg(test)]
+mod dumps_cases;
 pub mod fields;
 pub mod groups;
 pub mod moved;
@@ -109,6 +112,7 @@ pub fn side_by_side<T: Send>(jobs: usize, job: impl Fn(usize) -> T + Sync) -> Ve
 
 pub use assign::{Assign, Fit};
 pub use before::{Gaps, tasks_without};
+pub use dumps::{DumpTables, Dumps, Fill, Tip};
 pub use deps::{Lag, Order, Rule, RuleKind, default_rules, rules_from_table};
 pub use groups::{GroupRow, Grouping, Groups, How, PlanString, Places, group_rows_from_table};
 pub use calendar::{Calendar, CalendarRow, DayHours, Downtime, Timeline, UnitClock, clocks_from_words, clocks_words};

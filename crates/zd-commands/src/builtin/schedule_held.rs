@@ -45,6 +45,9 @@ pub(crate) struct SetupParts {
     pub groups: Option<Arc<Table>>,
     pub trucks: Option<Arc<Table>>,
     pub cycles: Option<Arc<Table>>,
+    pub dumps: Option<Arc<Table>>,
+    pub tips: Option<Arc<Table>>,
+    pub releases: Option<Arc<Table>>,
     pub truck_limit: bool,
     pub truck_share: TruckShare,
     /// What the blender reads (`BLEND_PARTS`), for a case to change (0137, CL4). A schedule reads none of them.
@@ -69,6 +72,9 @@ impl SetupParts {
             "groups" => self.groups.as_ref(),
             "trucks" => self.trucks.as_ref(),
             "cycles" => self.cycles.as_ref(),
+            "dumps" => self.dumps.as_ref(),
+            "tips" => self.tips.as_ref(),
+            "releases" => self.releases.as_ref(),
             other => self.blend.get(other),
         }
     }
@@ -90,6 +96,8 @@ impl SetupParts {
             "groups" => self.groups = Some(table),
             "trucks" => self.trucks = Some(table),
             "cycles" => self.cycles = Some(table),
+            "tips" => self.tips = Some(table),
+            "releases" => self.releases = Some(table),
             other => {
                 let part = zd_core::BLEND_PARTS.into_iter().find(|p| *p == other).unwrap_or_else(|| unreachable!("no setup table {other}"));
                 self.blend.insert(part, table);
@@ -101,6 +109,7 @@ impl SetupParts {
     pub(crate) fn put_held(&mut self, part: &str, table: Arc<Table>) {
         match part {
             "table" => self.table = table,
+            "dumps" => self.dumps = Some(table),
             "calendars" => self.calendars = table,
             "downtime" => self.downtime = Some(table),
             "washability" => drop(self.blend.insert("washability", table)),
@@ -126,6 +135,9 @@ impl SetupParts {
             params: Some(params),
             trucks: self.trucks.as_deref(),
             cycles: self.cycles.as_deref(),
+            dumps: self.dumps.as_deref(),
+            tips: self.tips.as_deref(),
+            releases: self.releases.as_deref(),
             truck_limit: self.truck_limit,
             truck_share: self.truck_share,
         }
@@ -150,6 +162,9 @@ impl SetupParts {
             && same_table(&self.groups, &o.groups)
             && same_table(&self.trucks, &o.trucks)
             && same_table(&self.cycles, &o.cycles)
+            && same_table(&self.dumps, &o.dumps)
+            && same_table(&self.tips, &o.tips)
+            && same_table(&self.releases, &o.releases)
             && self.truck_limit == o.truck_limit
             && self.truck_share == o.truck_share
     }

@@ -129,7 +129,7 @@ pub fn schedule_no_limit(held: &SetupCache, project: &Project, id: ObjectId) -> 
     let started = std::time::Instant::now();
     let (_, _, _, ready) = checked_setup(held, project, id)?;
     let plan = &*ready.plan;
-    let ran = zd_sched::sequence(plan, &ready.reach, &ready.clocks, &ready.line);
+    let ran = zd_sched::sequence_with(plan, &ready.reach, &ready.clocks, &ready.line, ready.haulage.as_deref(), false, ready.dumps.as_deref());
     let end = ran.end();
     let months = zd_sched::kind_edges(PeriodKind::Month, &ready.line, end);
     let cut = zd_sched::cut_run(&ready, &ran.events, None, &months.edges, end);

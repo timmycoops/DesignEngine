@@ -130,6 +130,9 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
         params: Some(&params),
         trucks: None,
         cycles: None,
+        dumps: None,
+        tips: None,
+        releases: None,
         truck_limit: false,
         truck_share: Default::default(),
     };

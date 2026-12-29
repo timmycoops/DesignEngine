@@ -365,7 +365,8 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         year_starts: report.year.words(),
         start: line.start.to_string(),
         end: run.end.clone(),
-        tasks: run.tasks.start.len(),
+        // A waste task is a row for every dump block it went to (0139).
+        tasks: run.tasks.count(0..run.tasks.start.len()),
         changed: schedule_run_state(held, project, id)?.changed,
         said,
         headline,

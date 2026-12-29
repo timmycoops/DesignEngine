@@ -89,7 +89,7 @@ impl<'a> Held<'a> {
     fn new(ready: &'a Prepared, fleet: usize, share: TruckShare) -> Result<Held<'a>, String> {
         let mut haulage: Haulage = ready.haulage.as_deref().ok_or("its trucks and cycle times don't read yet")?.clone();
         haulage.share = share;
-        let free = sequence_free(&ready.plan, &ready.reach, &ready.clocks, &ready.line, Some(&haulage));
+        let free = sequence_free(&ready.plan, &ready.reach, &ready.clocks, &ready.line, Some(&haulage), ready.dumps.as_deref());
         if !free.events.iter().any(|e| e.haul.is_some_and(|h| h.fleet == fleet)) {
             return Err(format!("nothing in the schedule loads {}", haulage.fleets[fleet].name));
         }
@@ -99,10 +99,10 @@ impl<'a> Held<'a> {
 
     /// The run with that many trucks, what it came to, and the trucks it was held to.
     fn run(&self, trucks: usize) -> (SteadySize, Sequenced, Haulage) {
-        let Prepared { plan, reach, clocks, line, .. } = self.ready;
+        let Prepared { plan, reach, clocks, line, dumps, .. } = self.ready;
         let h = self.haulage.steady(self.fleet, trucks);
         let free_end = self.free.end();
-        let done = sequence_in_line(plan, reach, clocks, line, &h, self.order.as_ref().map(|o| (o, free_end)));
+        let done = sequence_in_line(plan, reach, clocks, line, &h, self.order.as_ref().map(|o| (o, free_end)), dumps.as_deref());
         let end = done.end();
         let (mut waited, mut used) = (0.0, 0.0);
         for (e, haul) in done.events.iter().filter_map(|e| e.haul.filter(|h| h.fleet == self.fleet).map(|h| (e, h))) {

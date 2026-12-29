@@ -11,8 +11,9 @@ use zd_core::{Body, Object, ObjectId, Project, is_owned_part};
 use super::schedule_results::output_of;
 
 /// Each part a scenario names, its key, the app's words and whether it's an input, in the tree's order; then its output.
-pub const PART_WORDS: [(&str, &str); 27] = [
+pub const PART_WORDS: [(&str, &str); 30] = [
     ("table", "Deposit"),
+    ("dumps", "Dumps"),
     ("surface", "Starting surface"),
     ("calendars", "Calendars"),
     ("downtime", "Downtime"),
@@ -35,6 +36,8 @@ pub const PART_WORDS: [(&str, &str); 27] = [
     ("washability", "Washability"),
     ("trucks", "Trucks"),
     ("cycles", "Cycle times"),
+    ("tips", "Where waste goes"),
+    ("releases", "Dump releases"),
     ("levers", "Levers"),
     ("cases", "Cases"),
     ("reports", "Reports"),

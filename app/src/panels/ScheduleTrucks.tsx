@@ -964,6 +964,8 @@ function Cycles({ view, units, page, edit }: { view: ScheduleSetupView; units: T
   const procs = partOf(view, 'processes');
   if (!t) return null;
   if (!t.own_rows) return <p className="text-muted-foreground">{t.name}'s rows come from its run: edit them in its own tab.</p>;
+  // A time to one dump has a column of its own, there once a row names one (0139).
+  const toDump = t.columns.some((c) => c.name.trim().toLowerCase() === 'dump');
   const write = (next: (t: Rows) => string[][]) => void edit.write(t, (now) => next(wide({ ...t, rows: now }, CYCLE_COLUMNS)), CYCLE_COLUMNS);
   const processes = procs ? procs.rows.map((_, k) => cellOf(procs, k, 'process')) : [];
   const who = [...new Set([...units.map((u) => u.name), ...units.map((u) => u.cls).filter(Boolean)])];
@@ -984,7 +986,7 @@ function Cycles({ view, units, page, edit }: { view: ScheduleSetupView; units: T
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-border">
-              {['', 'Unit', 'Process', 'Where', 'From', 'To', 'Minutes', 'What it fits', ''].map((w, k) => (
+              {['', 'Unit', 'Process', 'Where', ...(toDump ? ['Dump'] : []), 'From', 'To', 'Minutes', 'What it fits', ''].map((w, k) => (
                 <th key={k} className={TH}>
                   {w}
                 </th>
@@ -1001,6 +1003,7 @@ function Cycles({ view, units, page, edit }: { view: ScheduleSetupView; units: T
                   <td className="px-1 py-1">{pick(row, 'unit', unit, who, 'Any')}</td>
                   <td className="px-1 py-1">{pick(row, 'process', process, processes, 'Any')}</td>
                   <td className="w-52 px-1 py-1">{box(row, 'where', where, 'Anywhere')}</td>
+                  {toDump && <td className="w-40 px-1 py-1">{box(row, 'dump', cellOf(t, row, 'dump'), 'Any dump')}</td>}
                   <td className="w-28 px-1 py-1">{box(row, 'from', from, 'any')}</td>
                   <td className="w-28 px-1 py-1">{box(row, 'to', to, 'any')}</td>
                   <td className="w-32 px-1 py-1" {...numberCell('cycles', row, 'minutes')}>{box(row, 'minutes', minutes, 'minutes or a field', 'trucks-minutes')}</td>
@@ -1019,6 +1022,7 @@ function Cycles({ view, units, page, edit }: { view: ScheduleSetupView; units: T
                 <td className={TD}>{m.units.join(', ')}</td>
                 <td className={TD}>{m.process}</td>
                 <td className="px-2 py-1">{m.place ?? 'some blocks'}</td>
+                {toDump && <td />}
                 <td className={TD}>{m.from ?? ''}</td>
                 <td />
                 <td className="w-32 px-1 py-1">

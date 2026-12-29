@@ -44,6 +44,13 @@ pub struct TraceTaskView {
     pub why: String,
 }
 
+/// How many tasks some rows are, in words: a waste task has a row for every dump block it went to (0139), which is said.
+fn tasks_said(rows: &[TraceTaskView]) -> String {
+    let tasks = rows.iter().map(|t| (&t.process, &t.words)).collect::<std::collections::BTreeSet<_>>().len();
+    let pieces = if tasks < rows.len() { format!(", in {} pieces by the dump each went to,", rows.len()) } else { String::new() };
+    format!("{tasks} task{}{pieces}", plural(tasks))
+}
+
 /// A leaf's figure for one process: the table's field, what the run's tasks dug of it, and those tasks.
 #[derive(Debug, Clone, Serialize)]
 pub struct LeafProcessView {
@@ -454,7 +461,7 @@ impl TraceCache {
                 step: format!("{}: the tasks dig the leaf's {field}", p.name),
                 ok,
                 said: if ok {
-                    format!("{} task{} dig {} {}, the table's {field}.", tasks.len(), plural(tasks.len()), amount(scheduled), p.unit)
+                    format!("{} dig {} {}, the table's {field}.", tasks_said(&tasks), amount(scheduled), p.unit)
                 } else {
                     format!("the tasks dig {} {} but the table holds {} {}: {} {} apart.", amount(scheduled), p.unit, amount(in_table), p.unit, amount((scheduled - in_table).abs()), p.unit)
                 },
@@ -610,7 +617,7 @@ impl TraceCache {
             step: format!("{} {}: the tasks in it", pv.labels[period], process),
             ok,
             said: if ok {
-                format!("{} task{} dig {} {} in the period, the period table's figure.", tasks.len(), plural(tasks.len()), amount(tasks_sum), unit)
+                format!("{} dig {} {} in the period, the period table's figure.", tasks_said(&tasks), amount(tasks_sum), unit)
             } else {
                 format!("the tasks dig {} {} but the period table says {} {}.", amount(tasks_sum), unit, amount(in_period_table), unit)
             },
