@@ -2,8 +2,9 @@
 // made from its rows and read back into them, the same rows either way. Read top to bottom: a set line (`process Waste
 // dig`, `group strip, stay, claim`) holds for every line below it until it's set again; a path line is a place on the
 // levels below those every leaf shares (`1-3 / B09-B01 / U`), a `where` after it on the fields; `+` and `-` are blocks put
-// on and left off by hand; `&` is another row worked with the line above; `#` is a note, kept with the line under it. Pure,
-// so the tests run it without the app.
+// on and left off by hand; `&` is another row worked with the line above; `deadhead 36h` is a walk from the
+// lines above to those below (0141), a row of its own; `#` is a note, kept with the line under it. Pure, so the tests run it
+// without the app.
 import { partsOf, RANGE_KEY, splitPlace, type UnitLine } from './pathLines.ts';
 
 /** A row of a unit's path, as the Paths table keeps it: its line's number, and each cell. */
@@ -15,6 +16,8 @@ export interface TextRow extends Sets {
   add: string;
   leave: string;
   advance: string;
+  /** On a row that digs nothing, how long the unit walks: from the lines above it to those below (0141). */
+  deadhead: string;
   /** Its note, a line of text a line. */
   note: string;
 }
@@ -43,13 +46,14 @@ export const CELLS: readonly [Exclude<keyof TextRow, 'line'>, string][] = [
   ['claim', 'claim'],
   ['pick', 'pick'],
   ['label', 'label'],
+  ['deadhead', 'deadhead'],
   ['note', 'note'],
 ];
 
 /** What a line of the text is, and what's said after it. */
 export interface TextLine {
-  kind: 'blank' | 'note' | 'set' | 'path' | 'more' | 'part' | 'err';
-  /** The path line's number, on its line and on the lines that add to it. */
+  kind: 'blank' | 'note' | 'set' | 'path' | 'walk' | 'more' | 'part' | 'err';
+  /** The path line's number, on its line and on the lines that add to it; a deadhead's on its own. */
   line?: number;
   /** What a set line does, or what a half-typed one needs next. */
   says?: string;
@@ -118,7 +122,7 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 const items = (list: string) => list.split(',').map((x) => x.trim()).filter(Boolean);
 const isNo = (w: string) => /^(no|n|false|0)$/i.test(w.trim());
 const isYes = (w: string) => /^(yes|y|true|1)$/i.test(w.trim());
-const SET_WORDS = ['process', 'advance', 'order', 'group', 'groups', 'pick', 'label'];
+const SET_WORDS = ['process', 'advance', 'order', 'group', 'groups', 'pick', 'label', 'deadhead'];
 
 /** A direction as the text writes it, `down` or an arrow, and the words before it. */
 function directed(words: string): { name: string; down: boolean } {
@@ -136,6 +140,14 @@ function stayWords(stay: string): string {
   if (/^(yes|y|true)$/i.test(w)) return ', stay';
   const hours = w.match(/^([\d.]+)\s*(h|hrs?|hours?)?$/i);
   return `, stay ${hours ? `${hours[1]}h` : w}`;
+}
+
+/** A deadhead's time as its line writes it: `36h`, `2 days`. */
+function walkWords(time: string): string {
+  const w = time.trim().replace(/\s+/g, ' ');
+  const hours = w.match(/^([\d.]+) ?(h|hrs?|hours?)?$/i);
+  const days = w.match(/^([\d.]+) ?(d|days?)$/i);
+  return hours ? `${+hours[1]}h` : days ? `${+days[1]} day${+days[1] === 1 ? '' : 's'}` : w;
 }
 
 /** The group's set line from its cells: `group Strip, stay 48h, claim`. */
@@ -745,7 +757,7 @@ function placesFrom(t: string, ctx: TextCtx): string[] {
 
 // ---- Rows and text -----------------------------------------------------------------------------------------------------
 
-const EMPTY: Omit<TextRow, 'line'> = { ...NONE, process: '', place: '', order: '', add: '', leave: '', advance: '', note: '' };
+const EMPTY: Omit<TextRow, 'line'> = { ...NONE, process: '', place: '', order: '', add: '', leave: '', advance: '', deadhead: '', note: '' };
 /** A row that is only a note: one after a path's last line. */
 const onlyNote = (r: TextRow) => !!r.note.trim() && CELLS.every(([k]) => k === 'note' || !r[k].trim());
 
@@ -799,6 +811,12 @@ export function rowsToText(rows: readonly TextRow[], ctx: TextCtx): string {
       out.push(...noteLines(r0.note));
       continue;
     }
+    if (r0.deadhead.trim() && group.length === 1) {
+      // A note of one line goes after it, where a walk says where it goes; a longer one above, as any line's.
+      const said = noteLines(r0.note), walk = `deadhead ${walkWords(r0.deadhead)}`;
+      out.push(...(said.length === 1 ? [`${walk}    ${said[0]}`] : [...said, walk]));
+      continue;
+    }
     if (!same(r0.process, process)) out.push(`process ${r0.process.trim()}`);
     process = r0.process;
     out.push(...noteLines(r0.note));
@@ -830,6 +848,7 @@ const SET_NEXT: Record<string, string> = {
   'pick lowest': 'a field',
   'pick highest': 'a field',
   label: 'a name',
+  deadhead: 'how long the walk takes, like 36h or 2 days',
 };
 
 /** The text read top down into the unit's rows, and what each line of it is. */
@@ -878,6 +897,16 @@ export function textToRows(text: string, ctx: TextCtx): TextRead {
         const named = /^as (table|written)$/i.test(v) ? [] : items(v).map((w) => orderItem(w, ctx));
         order = named.join(', ');
         lines.push({ kind: 'set', says: named.length ? orderSays(named, ctx) : "in the table's order" });
+      } else if (word === 'deadhead') {
+        const [, saying, after] = t.slice(8).match(/^([^#]*)(?:#(.*))?$/s)!;
+        const time = saying.trimEnd().match(/^\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|d|days?)?$/i);
+        if (!time || +time[1] <= 0) throw new Mistake('deadhead and how long the walk takes, like deadhead 36h or deadhead 2 days');
+        line += 1;
+        last = [];
+        if (after?.trim()) notes.push(after.trim());
+        const said = walkWords(`${time[1]} ${time[2] ?? 'h'}`);
+        rows.push({ line, ...EMPTY, deadhead: said.replace(/h$/, ' h'), note: noted() });
+        lines.push({ kind: 'walk', line, says: `once everything above is dug, walks ${said} of its operating hours, then starts below` });
       } else if (SET_WORDS.includes(word) || word === 'stay' || word === 'claim') {
         const read = readSet(word, t, sets, ctx)!;
         sets = read.set;
@@ -904,7 +933,7 @@ export function textToRows(text: string, ctx: TextCtx): TextRead {
         if (begun && !(ctx.shown?.get(ctx.slash[0]) ?? []).some((w) => same(w, low))) throw new Unfinished(begun);
         const places = placesFrom(t, ctx);
         line += 1;
-        last = places.map((place) => ({ line, process, place, order, add: '', leave: '', advance: advance ? 'yes' : 'no', ...sets, note: '' }));
+        last = places.map((place) => ({ line, process, place, order, add: '', leave: '', advance: advance ? 'yes' : 'no', ...sets, deadhead: '', note: '' }));
         last[0].note = noted();
         rows.push(...last);
         lines.push({ kind: 'path', line });
@@ -931,7 +960,7 @@ export function textToRows(text: string, ctx: TextCtx): TextRead {
 export function sameRows(a: readonly TextRow[], b: readonly TextRow[], ctx: TextCtx): boolean {
   const nodes = (list: string) => [...new Set(items(list).map((k) => nodeKey(nodeOf(k, ctx))))].sort().join('\u0002');
   const place = (p: string) => partsOf(p).map(({ key, list }) => `${key}:${same(key, RANGE_KEY) ? rangeSaid(list, ctx) : list.replace(/\s*([<>=,-])\s*/g, '$1')}`).sort().join(';');
-  const key = (r: TextRow) => [r.line, r.process, place(r.place), r.order.replace(/\s*,\s*/g, ','), nodes(r.add), nodes(r.leave), isNo(r.advance) ? 'no' : 'yes', groupLine(r), r.by, r.pick.trim() || 'first', r.label, r.note].map((x) => String(x).trim().toLowerCase().replace(/[ \t]+/g, ' ')).join('|');
+  const key = (r: TextRow) => [r.line, r.process, place(r.place), r.order.replace(/\s*,\s*/g, ','), nodes(r.add), nodes(r.leave), isNo(r.advance) ? 'no' : 'yes', groupLine(r), r.by, r.pick.trim() || 'first', r.label, walkWords(r.deadhead), r.note].map((x) => String(x).trim().toLowerCase().replace(/[ \t]+/g, ' ')).join('|');
   // Case is the planner's own in a note and a label.
   const own = (r: TextRow) => `${r.label.trim()}|${r.note.trim()}`;
   return a.length === b.length && a.every((r, i) => key(r) === key(b[i]) && own(r) === own(b[i]));
@@ -994,7 +1023,12 @@ function piecesOf(lines: readonly TextLine[]): [number, number][] {
   const out: [number, number][] = [];
   for (let i = 0; i < lines.length; ) {
     let to = i;
-    while (lines[to].kind === 'note' && to + 1 < lines.length && (lines[to + 1].kind === 'note' || lines[to + 1].kind === 'path')) to++;
+    while (lines[to].kind === 'note' && to + 1 < lines.length && (lines[to + 1].kind === 'note' || lines[to + 1].kind === 'path' || lines[to + 1].kind === 'walk')) to++;
+    if (lines[to].kind === 'walk') {
+      out.push([i, to]);
+      i = to + 1;
+      continue;
+    }
     if (lines[to].kind !== 'path') to = i;
     else while (to + 1 < lines.length && lines[to + 1].kind === 'more') to++;
     out.push([i, to]);
@@ -1046,7 +1080,8 @@ export function higherLine(row: number, read: { rows: readonly TextRow[]; lines:
   const mine = sets(read.lines[row]?.line);
   if (mine === null || read.lines[row + 1]?.kind === 'more') return null;
   let to: number | null = null;
-  for (let i = row - 1; i >= 0; i--) if (read.lines[i].kind === 'path' && sets(read.lines[i].line) === mine) to = i;
+  // Not past a deadhead: above it, it would be dug before the walk.
+  for (let i = row - 1; i >= 0 && read.lines[i].kind !== 'walk'; i--) if (read.lines[i].kind === 'path' && sets(read.lines[i].line) === mine) to = i;
   return to;
 }
 
@@ -1102,6 +1137,7 @@ export function choicesAt(line: string, ctx: TextCtx, asked: boolean): { from: n
   if ((typed = after(/^\s*pick\s+(?:lowest|highest)\s+(.*)$/i)) !== null) return pick(typed, ctx.fields.map((f) => it(f, 'a field')), true);
   if ((typed = after(/^\s*pick\s+(.*)$/i)) !== null) return pick(typed, [it('first', 'the first released, in order'), it('nearest', 'the nearest to the last it dug'), it('lowest ', 'by a field'), it('highest ', 'by a field')]);
   if (/^label\s/.test(low)) return none;
+  if ((typed = after(/^\s*deadhead\s+([^#]*)$/i)) !== null) return pick(typed, ['12h', '24h', '36h', '2 days'].map((v) => it(v, 'of its operating hours')));
   if ((typed = after(/^\s*[&+-]?\s*range\s*:\s*(.*)$/i)) !== null) return pick(typed, (ctx.ranges ?? []).map((r) => it(r.name, 'a named range')), true);
 
   // A place: the words of the level it's got to, then what may follow one.
@@ -1116,7 +1152,7 @@ export function choicesAt(line: string, ctx: TextCtx, asked: boolean): { from: n
   const done = word.trim();
   if (done && (done === '*' || wordsIn(done, shown).length) && (asked || /\s$/.test(word))) return { from: line.length, items: /\s$/.test(word) ? next : next.map((c) => ({ ...c, v: ` ${c.v}` })) };
   const starts = !mark && seg === 0 && piece.trim() === word.trim() && !/^\s*&/.test(line) && !line.includes(';');
-  const sets = [it('process ', 'what the lines below dig'), it('group ', 'finish a strip first, keep others out'), it('groups by ', 'which group first'), it('order ', 'what comes first'), it('pick ', 'which released task it takes'), it('advance ', 'pass over what waits, or wait for it'), it('label ', 'a name in the output'), it('# ', 'a note')];
+  const sets = [it('process ', 'what the lines below dig'), it('group ', 'finish a strip first, keep others out'), it('groups by ', 'which group first'), it('order ', 'what comes first'), it('pick ', 'which released task it takes'), it('advance ', 'pass over what waits, or wait for it'), it('label ', 'a name in the output'), it('deadhead ', 'walk to the lines below, once those above are dug'), it('# ', 'a note')];
   return pick(word, [it('*', `every ${level.toLowerCase()}`), ...shown.map((w) => it(w, level.toLowerCase())), ...(starts ? [...(ctx.ranges?.length ? [it('range: ', 'a named range')] : []), it('where ', 'only the tasks with these values'), ...sets] : [])]);
 }
 
@@ -1249,7 +1285,9 @@ export function tokensOf(line: string): Token[] {
   const word = text.toLowerCase().match(/^\S+/)![0];
   if (SET_WORDS.includes(word)) {
     put(start, start + word.length, 'word');
-    put(start + word.length, line.length, 'option');
+    const note = word === 'deadhead' ? line.indexOf('#', start) : -1;
+    put(start + word.length, note < 0 ? line.length : note, 'option');
+    if (note >= 0) put(note, line.length, 'note');
     return out;
   }
   let at = start;

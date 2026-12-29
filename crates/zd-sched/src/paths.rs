@@ -21,7 +21,7 @@
 //! An added block is dug where it falls in the line's order, as if the place took it in. A node no leaf of the table is
 //! under now is kept and listed, never dropped.
 //!
-//! The path pad (decision 0133) adds seven more, each optional: a table is given one when a line first uses it, and a path
+//! The path pad (decision 0133) adds eight more, each optional: a table is given one when a line first uses it, and a path
 //! using none of them runs as it did without them. They're a whole line's, so rows
 //! sharing a line say them on its first row, and the others alike or not at all:
 //! - `group`: the line's tasks in pieces, by a level (a strip is one with what's above it), a grouping or a field, or by
@@ -37,6 +37,9 @@
 //!   or `highest` of a field.
 //! - `label`: a name for the line, carried into the output.
 //! - `note`: the planner's own words on the line, kept and never read.
+//! - `deadhead`: a time (`36 h`, `2 days`), on a row of its own that digs nothing: the unit walks from the last of its work
+//!   above to the first below (decision 0141, [`Deadhead`]). It goes no further down its path till everything above on it is
+//!   dug, by it or another unit, then walks once, in its own operating hours, whether or not anything below is released.
 //!
 //! `order` may name fields too, and each of its names a direction: `strip, ash up`. It may also name one field over another
 //! (`waste / rom_t up`), a grouping or a column of words (its groups in the order the Groups table writes them, its words
@@ -55,7 +58,7 @@ use crate::tasks::Plan;
 /// The columns a new Paths table is made with.
 pub const COLUMNS: [&str; 8] = ["unit", "line#", "process", "place", "order", "add", "leave out", "advance"];
 /// The columns a Paths table is given when a line first uses them (0133), in the order they're put in.
-pub const LINE_COLUMNS: [&str; 7] = ["group", "groups by", "stay", "claim", "pick", "label", "note"];
+pub const LINE_COLUMNS: [&str; 8] = ["group", "groups by", "stay", "claim", "pick", "label", "note", "deadhead"];
 
 /// A row of the Paths table.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -110,6 +113,28 @@ impl PathRow {
     }
 }
 
+/// A row of the Paths table that's a deadhead: the unit, or every unit of the class, walks there, and digs nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deadhead {
+    /// Its row in the Paths table, from 1.
+    pub row: usize,
+    pub who: String,
+    /// Its line: one of its own, between those it's walked from and to.
+    pub line: f64,
+    /// Its operating hours.
+    pub hours: f64,
+}
+
+/// A deadhead on one unit's path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeadheadOn {
+    /// Its row in the Paths table, from 1.
+    pub row: usize,
+    pub hours: f64,
+    /// How many of the unit's steps are above it.
+    pub before: usize,
+}
+
 /// Which of the released tasks a unit takes from a line.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum Pick {
@@ -148,13 +173,19 @@ fn stay_from(word: &str) -> Option<Option<f64>> {
     if let Some(on) = yes(&w).filter(|_| w.parse::<f64>().is_err()) {
         return Some((on && !w.is_empty()).then_some(f64::INFINITY));
     }
+    hours_from(&w).map(Some)
+}
+
+/// A time as a line writes it, `48`, `48 h` or `2 days`, in hours; none for anything else, or no time at all.
+fn hours_from(word: &str) -> Option<f64> {
+    let w = word.trim().to_ascii_lowercase();
     let at = w.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(w.len());
     let hours = match w[at..].trim() {
         "" | "h" | "hr" | "hrs" | "hour" | "hours" => 1.0,
         "d" | "day" | "days" => 24.0,
         _ => return None,
     };
-    w[..at].parse::<f64>().ok().map(|x| x * hours).filter(|h| *h > 0.0 && h.is_finite()).map(Some)
+    w[..at].parse::<f64>().ok().map(|x| x * hours).filter(|h| *h > 0.0 && h.is_finite())
 }
 
 fn pick_from(word: &str) -> Option<Pick> {
@@ -221,7 +252,31 @@ pub fn fields_named(paths: Option<&Table>, sorts: Option<&Table>) -> Vec<String>
     out
 }
 
-/// The Paths table read: a row a line, blank rows passed over, rows of a process switched off left out. A row naming
+/// The Paths table's deadheads. One on a row that digs something, with no unit, no line or no time is refused, naming the row.
+pub fn deadheads_from_table(table: &Table, fleet: &Fleet) -> Result<Vec<Deadhead>, String> {
+    let Some(times) = optional(table, "deadhead").map(words) else { return Ok(Vec::new()) };
+    let (who, lines) = (words_or_empty(table, "unit"), words_or_empty(table, "line"));
+    let digs: Vec<Vec<String>> = ["process", "place", "order", "add", "leave out", "leave_out", "group", "groups by", "stay", "claim", "pick"].iter().map(|n| words_or_empty(table, n)).collect();
+    let mut out = Vec::new();
+    for (r, time) in times.iter().enumerate().filter(|(_, t)| !t.trim().is_empty()) {
+        let what = format!("paths row {}", r + 1);
+        if digs.iter().any(|c| !c[r].trim().is_empty()) {
+            return Err(format!("{what}: a deadhead digs nothing, so it needs a line of its own"));
+        }
+        if who[r].is_empty() {
+            return Err(format!("{what} has no unit or class"));
+        }
+        if !fleet.units.iter().any(|u| u.is(&who[r])) {
+            return Err(format!("{what}: {} is no unit or class of the equipment", who[r]));
+        }
+        let line = lines[r].trim().parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| format!("{what}: line is {:?}, a number, 1 first", lines[r]))?;
+        let hours = hours_from(time).ok_or_else(|| format!("{what}: deadhead is {time:?}, how long the walk takes, like 36 h or 2 days"))?;
+        out.push(Deadhead { row: r + 1, who: who[r].clone(), line, hours });
+    }
+    Ok(out)
+}
+
+/// The Paths table read: a row a line, blank rows and deadheads ([`deadheads_from_table`]) passed over, rows of a process switched off left out. A row naming
 /// no unit or class of the fleet, a process the schedule hasn't, a line that isn't a number, or an advance that isn't
 /// yes or no is refused, naming the row. An `order` naming one of the `sorts` goes by what that sort does.
 pub fn paths_from_table(table: &Table, sorts: &[Sort], processes: &[Process], off: &[String], fleet: &Fleet) -> Result<Vec<PathRow>, String> {
@@ -230,14 +285,14 @@ pub fn paths_from_table(table: &Table, sorts: &[Sort], processes: &[Process], of
     let (orders, adds) = (col("order"), col("add"));
     let leaves = optional(table, "leave out").or_else(|| optional(table, "leave_out")).map(words).unwrap_or_else(|| vec![String::new(); table.rows()]);
     let (groups, groups_by, stays, claims, picks) = (col("group"), col("groups by"), col("stay"), col("claim"), col("pick"));
-    let (labels, notes) = (col("label"), col("note"));
+    let (labels, notes, walks) = (col("label"), col("note"), col("deadhead"));
     let mut out = Vec::new();
     for r in 0..table.rows() {
         let row = r + 1;
         let what = format!("paths row {row}");
         // A row that says nothing to dig: a blank one, one with only a label, or a unit's note after its path's last line.
         let nothing = [&procs, &places, &orders, &adds, &leaves, &advance, &groups, &groups_by, &stays, &claims, &picks].iter().all(|c| c[r].is_empty());
-        if nothing && (who[r].is_empty() && lines[r].is_empty() || !notes[r].is_empty()) {
+        if nothing && (who[r].is_empty() && lines[r].is_empty() || !notes[r].is_empty()) || !walks[r].trim().is_empty() {
             continue;
         }
         if who[r].is_empty() {
@@ -677,6 +732,8 @@ pub struct Reach {
     pub rows: Vec<PathRow>,
     /// The middle in plan of each of the table's rows' solids, where a line picks the nearest.
     pub centres: Vec<Option<[f64; 2]>>,
+    /// Each unit's deadheads, top down; empty where no path has one.
+    walks: Vec<Vec<DeadheadOn>>,
 }
 
 /// What something came to as 16 hex digits, the same only while it's the same: FNV-1a, a number at a time. It's written
@@ -908,14 +965,35 @@ impl Reach {
             }
             steps.push(own);
         }
-        Ok(Reach { steps, holders, open, keeps, added, left, gone, rows, centres: Vec::new() })
+        Ok(Reach { steps, holders, open, keeps, added, left, gone, rows, centres: Vec::new(), walks: Vec::new() })
+    }
+
+    /// With each unit's deadheads put between its lines. One sharing a line with something to dig is refused.
+    pub fn walking(mut self, fleet: &Fleet, deadheads: &[Deadhead]) -> Result<Reach, String> {
+        if deadheads.is_empty() {
+            return Ok(self);
+        }
+        for (unit, steps) in fleet.units.iter().zip(&self.steps) {
+            let mut mine: Vec<&Deadhead> = deadheads.iter().filter(|d| unit.is(&d.who)).collect();
+            mine.sort_by(|a, b| a.line.total_cmp(&b.line));
+            if let Some(d) = mine.iter().find(|d| steps.iter().any(|s| s.line == d.line && !s.rows.is_empty())) {
+                return Err(format!("paths row {}: a deadhead needs a line of its own, and {} digs on line {} too", d.row, unit.name, words_of(d.line)));
+            }
+            self.walks.push(mine.into_iter().map(|d| DeadheadOn { row: d.row, hours: d.hours, before: steps.iter().filter(|s| s.line < d.line).count() }).collect());
+        }
+        Ok(self)
+    }
+
+    /// A unit's deadheads, top down.
+    pub fn walks_of(&self, unit: usize) -> &[DeadheadOn] {
+        self.walks.get(unit).map_or(&[], Vec::as_slice)
     }
 
     /// Each unit's path as a mark, 16 hex digits, the same only while the unit would go after the same tasks in the same
     /// order under the same rules: a run keeps them, so its dates can be told from another path's. What changes neither
     /// (a line's number, its label, a note) leaves it as it was.
     pub fn path_marks(&self) -> Vec<String> {
-        let mark = |steps: &[Step]| {
+        let mark = |(u, steps): (usize, &Vec<Step>)| {
             let mut h = Mark::default();
             for s in steps.iter().filter(|s| !s.tasks.is_empty()) {
                 let (pick, field) = match &s.pick {
@@ -929,9 +1007,15 @@ impl Reach {
                 s.pieces.iter().for_each(|p| h.add(p.end as u64));
                 s.tasks.iter().for_each(|&t| h.add(t as u64));
             }
+            // A deadhead by its time and how many tasks are above it: a path with none keeps the mark it had before them.
+            for w in self.walks_of(u) {
+                h.word("deadhead");
+                h.add(w.hours.to_bits());
+                h.add(steps[..w.before].iter().map(|s| s.tasks.len() as u64).sum());
+            }
             h.hex()
         };
-        self.steps.iter().map(|s| mark(s)).collect()
+        self.steps.iter().enumerate().map(mark).collect()
     }
 
     /// Whether a line picks the nearest, so it needs the blocks' places in plan.

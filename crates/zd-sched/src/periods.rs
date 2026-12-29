@@ -582,6 +582,21 @@ pub fn cut(tasks: TaskSpans<'_>, processes: usize, units: usize, edges: &[f64], 
     Cut { done, worked, operating, dug }
 }
 
+/// Each unit's operating hours walking deadheads in each period (0141), `[unit][period]`: a walk, its unit and the clock
+/// hours it was from and to, shared across an edge as a task is, so its pieces add back to it.
+pub fn deadhead_hours(walks: &[(usize, f64, f64)], units: usize, edges: &[f64], clocks: &[Option<UnitClock>]) -> Vec<Vec<f64>> {
+    let mut out = vec![vec![0.0; edges.len()]; units];
+    for &(u, start, finish) in walks.iter().filter(|w| w.0 < units) {
+        for (k, &edge) in edges.iter().enumerate() {
+            let (a, b) = (if k == 0 { start } else { start.max(edge) }, edges.get(k + 1).map_or(finish, |to| finish.min(*to)));
+            if b > a {
+                out[u][k] += clocks.get(u).and_then(Option::as_ref).map_or(b - a, |c| c.op_at(b) - c.op_at(a));
+            }
+        }
+    }
+    out
+}
+
 /// The part of each task dug in each period, a task across an edge split by its unit's operating hours: `to` is given the
 /// task, the period and the part, for the tasks `takes` keeps.
 pub fn each_share(tasks: TaskSpans<'_>, edges: &[f64], clocks: &[Option<UnitClock>], takes: impl Fn(usize) -> bool, mut to: impl FnMut(usize, usize, f64)) {

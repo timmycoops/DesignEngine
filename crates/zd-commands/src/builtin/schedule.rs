@@ -90,6 +90,50 @@ pub const SETUP_RAN_ATTRIBUTE: &str = "setup ran";
 /// What the run's trucks did (0136), as `zd_sched::TruckRun::words`: its periods are cut by what each task was dug.
 pub const TRUCKS_RAN_ATTRIBUTE: &str = "trucks ran";
 
+/// The attribute on the output keeping the deadheads its units walked (0141), as [`DeadheadRan`]s: they dig nothing, so none
+/// is a row of the output. Not there for a run with none.
+pub const DEADHEADS_ATTRIBUTE: &str = "deadheads";
+
+/// A deadhead a unit walked in a run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeadheadRan {
+    pub unit: String,
+    /// Its row in the Paths table as the run read it, from 1.
+    pub row: usize,
+    /// When it set off and got there, in clock hours from the schedule's start, and the operating hours it took.
+    pub start: f64,
+    pub finish: f64,
+    pub hours: f64,
+}
+
+/// The deadheads a run's output keeps; none for one from before them.
+pub(crate) fn deadheads_ran(output: &zd_core::Object) -> Vec<DeadheadRan> {
+    match output.attributes.get(DEADHEADS_ATTRIBUTE) {
+        Some(zd_core::AttrValue::Text(w)) => serde_json::from_str(w).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// What a unit's deadheads came to, for the run's record: how many, their hours and the first; and where it was held at
+/// one, what above it was never dug.
+fn deadheads_said(ready: &zd_sched::Prepared, unit: usize, done: &zd_sched::Sequenced) -> Vec<String> {
+    let name = &ready.fleet.units[unit].name;
+    let mine: Vec<&zd_sched::Walked> = done.walks.iter().filter(|w| w.unit == unit).collect();
+    let mut out = Vec::new();
+    if let Some(first) = mine.first() {
+        let hours = amount(mine.iter().map(|w| w.hours).sum());
+        out.push(match mine.len() {
+            1 => format!("{name}: a deadhead of {hours} operating hours from {}", when(ready.line.at(first.start))),
+            n => format!("{name}: {n} deadheads, {hours} operating hours in all, the first from {}", when(ready.line.at(first.start))),
+        });
+    }
+    out.extend(done.held.iter().filter(|h| h.unit == unit).map(|h| match h.task {
+        Some(t) => format!("{name}: never got past the deadhead on paths row {}: {} above it was never dug, so {name} dug nothing below it", h.row, ready.plan.task_words(t)),
+        None => format!("{name}: never got past the deadhead on paths row {}: its hours end before it could walk", h.row),
+    }));
+    out
+}
+
 /// What the stays on a paths row came to in a run: the clock hours its unit waited in its groups, and the groups it left
 /// before they were mined out and those it gave up its stay in, by name.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -156,12 +200,22 @@ fn waits_said(ready: &zd_sched::Prepared, unit: usize, waits: &[zd_sched::StayWa
 
 /// The output (0130, decision 7) of a run: the event log with each task's operating start and finish (SS4), so periods are
 /// cut from it when shown, a task across an edge split as the run counted.
-pub(crate) fn output_table(ready: &zd_sched::Prepared, events: &[zd_sched::Event]) -> Table {
+pub(crate) fn output_table(ready: &zd_sched::Prepared, done: &zd_sched::Sequenced) -> Table {
+    let events = &done.events;
     let mut output = event_log(&ready.plan, &ready.fleet, events, &ready.line);
     // Each task's path line (0130 S5), after its rates row: empty where its process is open to every unit.
     let at = output.columns.iter().position(|c| c.name == "Rates row").map_or(output.columns.len(), |k| k + 1);
     output.columns.insert(at, zd_sched::paths::path_column(&ready.reach, events));
     zd_sched::paths::name_path_lines(&ready.reach, events, &mut output);
+    // The first task after a deadhead says so: until then its unit was walking, not waited for.
+    if let Some(zd_core::ColumnValues::Text(why)) = output.columns.iter_mut().find(|c| c.name == "Why").map(|c| &mut c.values) {
+        for w in &done.walks {
+            let next = events.iter().enumerate().filter(|(_, e)| e.unit == w.unit && e.start >= w.finish).min_by(|a, b| a.1.start.total_cmp(&b.1.start));
+            if let Some(said) = next.and_then(|(k, _)| why[k].as_mut()) {
+                said.push_str(&format!("; after a {} h deadhead", amount(w.hours)));
+            }
+        }
+    }
     output.columns.extend(zd_sched::periods::operating_columns(events, &ready.clocks));
     // The group and label of the line each task was dug on (0133), where a line has either.
     output.columns.extend(zd_sched::paths::piece_columns(&ready.reach, events));
@@ -229,6 +283,10 @@ pub(crate) fn output_attributes(of: &OutputOf<'_>, ready: &zd_sched::Prepared, d
     let stays = stays_of(ready, &done.waits);
     if !stays.is_empty() {
         attributes.insert(PATH_STAYS_ATTRIBUTE.into(), text(serde_json::to_string(&stays).unwrap_or_default()));
+    }
+    if !done.walks.is_empty() {
+        let walked: Vec<DeadheadRan> = done.walks.iter().map(|w| DeadheadRan { unit: unit_names[w.unit].clone(), row: w.row, start: w.start, finish: w.finish, hours: w.hours }).collect();
+        attributes.insert(DEADHEADS_ATTRIBUTE.into(), text(serde_json::to_string(&walked).unwrap_or_default()));
     }
     attributes.insert(UNIT_CLOCKS_ATTRIBUTE.into(), text(zd_sched::clocks_words(&unit_names, &ready.clocks)));
     if let Some(t) = trucks {
@@ -706,7 +764,7 @@ impl Command for RunSchedule {
                 Field::object("table", ObjectKind::Table, "The table scheduled, ready for a schedule"),
                 Field::object("processes", ObjectKind::Table, "Processes: process, order, digs, field (any number field), on"),
                 Field::object("rates", ObjectKind::Table, "Rates: unit (a unit or class), process, where, rate an operating hour (or a field)"),
-                Field::object("paths", ObjectKind::Table, "Paths, if any (0130 S5): unit (or class), line, process, place, advance: where each unit goes and in what order; group, groups by, stay, claim, pick, label and note where a line uses them (0133)"),
+                Field::object("paths", ObjectKind::Table, "Paths, if any (0130 S5): unit (or class), line, process, place, advance: where each unit goes and in what order; group, groups by, stay, claim, pick, label and note where a line uses them (0133); deadhead, a walk between lines and how long it takes, like 36 h (0141)"),
                 Field::object("sorts", ObjectKind::Table, "Sorts, if any (0133): sort, by: a name a path line's order may use and what it goes by"),
                 Field::object("equipment", ObjectKind::Table, "Equipment, if any: unit, class, calendar, arrives, leaves, count (a factor on its hours)"),
                 Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation, count (a factor on its units' hours)"),
@@ -808,12 +866,13 @@ impl Command for RunSchedule {
         let trucks_ran = haulage.map(|h| zd_sched::TruckRun::new(h, ready.truck_limit, std::mem::take(&mut done.far)));
         let events = &done.events;
         if events.is_empty() {
-            return Err(CommandError::Invalid(format!("{name}: no unit could do any task in its hours")));
+            let held: Vec<String> = (0..fleet.units.len()).flat_map(|u| deadheads_said(ready, u, &done)).collect();
+            return Err(CommandError::Invalid(if held.is_empty() { format!("{name}: no unit could do any task in its hours") } else { format!("{name}: no unit could do any task. {}", held.join(". ")) }));
         }
         let end = events.iter().map(|e| e.finish).fold(0.0, f64::max);
         let ms = started.elapsed().as_secs_f64() * 1000.0;
 
-        let output = output_table(ready, events);
+        let output = output_table(ready, &done);
         output.check().map_err(|e| CommandError::Invalid(format!("the output is out of shape: {e}")))?;
 
         let setup = zd_core::Schedule {
@@ -884,6 +943,7 @@ impl Command for RunSchedule {
             let h = clocks[u].hours_to(end);
             if worked <= 0.0 {
                 lines.push(format!("{}: never used ({} operating hours to the end)", unit.name, amount(h.operating)));
+                lines.extend(deadheads_said(ready, u, &done));
                 continue;
             }
             let share = if h.operating > 0.0 { worked / h.operating * 100.0 } else { 0.0 };
@@ -897,6 +957,7 @@ impl Command for RunSchedule {
                 amount(worked)
             ));
             lines.extend(waits_said(ready, u, &done.waits));
+            lines.extend(deadheads_said(ready, u, &done));
         }
         if let (Some(h), Some(ran)) = (haulage, &trucks_ran) {
             lines.extend(trucks_said(h, ran, fleet, events, end));

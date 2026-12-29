@@ -805,6 +805,7 @@ impl Sheets<'_> {
 
     fn equipment(&self, p: &PeriodEdges, cut: &RunCut, dug: &[Vec<Vec<f64>>]) -> ReportSheet {
         let mut rows = Vec::new();
+        let walked = self.run.deadhead_hours(&p.edges);
         for (u, unit) in self.run.units.iter().enumerate() {
             let did: Vec<usize> = (0..self.run.processes.len()).filter(|&q| dug[u][q].iter().any(|x| *x != 0.0)).collect();
             for &q in &did {
@@ -813,6 +814,10 @@ impl Sheets<'_> {
             let id = |what: &str| format!("{unit} {what}");
             rows.push(row(id("operating"), unit, "Operating hours", "h", RowMade::Adds, some(&cut.cut.operating[u])));
             rows.push(row(id("worked"), unit, "Hours worked", "h", RowMade::Adds, some(&cut.cut.worked[u])));
+            // A deadhead is neither worked nor charged for, so it's said on its own.
+            if self.run.deadheads.iter().any(|d| d.unit == *unit) {
+                rows.push(row(id("deadhead"), unit, "Deadhead hours", "h", RowMade::Adds, some(&walked[u])));
+            }
             rows.push(row(id("share"), unit, "Share of its hours worked", "%", RowMade::Over { of: id("worked"), per: id("operating"), times: 100.0 }, Vec::new()));
         }
         self.sheet(p, rows)

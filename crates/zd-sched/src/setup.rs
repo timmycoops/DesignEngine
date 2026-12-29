@@ -324,6 +324,12 @@ fn paths_said(plan: &Plan, fleet: &Fleet, reach: &Reach, table: &Table) -> Strin
         }
         out.push(format!("{said}."));
     }
+    for (u, unit) in fleet.units.iter().enumerate() {
+        let walks = reach.walks_of(u);
+        if !walks.is_empty() {
+            out.push(format!("{}: {} deadhead{}, {} operating hours.", unit.name, walks.len(), if walks.len() == 1 { "" } else { "s" }, amount(walks.iter().map(|w| w.hours).sum())));
+        }
+    }
     for (u, s) in reach.covered() {
         let step = &reach.steps[u][s];
         out.push(format!("{}'s line {} digs nothing the lines above it don't.", fleet.units[u].name, paths::words_of(step.line)));
@@ -584,7 +590,7 @@ impl CheckBase {
                     .sorts
                     .map_or_else(|| Ok(Vec::new()), |s| sorts::sorts_from_table(s).and_then(|all| sorts::named_apart(all, table)))
                     .map_err(|e| (Part::Sorts, e))
-                    .and_then(|sorts| paths::paths_from_table(t, &sorts, worked, off, fleet).and_then(|rows| Reach::new(table, plan, fleet, assign, rows)).map_err(|e| (Part::Paths, e)))
+                    .and_then(|sorts| paths::paths_from_table(t, &sorts, worked, off, fleet).and_then(|rows| Reach::new(table, plan, fleet, assign, rows)?.walking(fleet, &paths::deadheads_from_table(t, fleet)?)).map_err(|e| (Part::Paths, e)))
                     .and_then(|mut reach| {
                         if reach.picks_nearest() {
                             reach.centres = given.centres.map(|of| of(plan)).unwrap_or_default();

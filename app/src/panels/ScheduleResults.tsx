@@ -180,7 +180,7 @@ function GanttCard({ view, look, span, hour }: { view: ScheduleResultsView; look
         <span className="truncate text-muted-foreground">every task a bar, coloured by {by === 'process' ? 'process' : view.levels[by]}; the period at the date shaded, the date a line; hover for why it started then, click to go to its start</span>
       </div>
       <Gantt view={view} colours={colours.of} fills={fills} span={span} hour={hour} />
-      <Legend keys={colours.keys} fills={fills} of={by === 'process' ? 'process' : field} />
+      <Legend keys={colours.keys} fills={fills} of={by === 'process' ? 'process' : field} walks={view.deadheads.length > 0} />
     </div>
   );
 }
@@ -189,7 +189,7 @@ function palette(el: Element | null): string[] {
   return el?.closest('.dark') ? SERIES_DARK : SERIES_LIGHT;
 }
 
-function Legend({ keys, fills, of }: { keys: string[]; fills: readonly string[]; of: string }) {
+function Legend({ keys, fills, of, walks }: { keys: string[]; fills: readonly string[]; of: string; walks: boolean }) {
   const shown = keys.slice(0, 24);
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground" data-slot="schedule-gantt-key" data-colours={of} title={`Right-click to colour the solids by ${of}`}>
@@ -200,6 +200,12 @@ function Legend({ keys, fills, of }: { keys: string[]; fills: readonly string[];
         </span>
       ))}
       {keys.length > shown.length && <span>and {keys.length - shown.length} more</span>}
+      {walks && (
+        <span className="flex items-center gap-1" data-slot="schedule-gantt-deadhead" title="The unit walks from one place to another, and digs nothing">
+          <i className="inline-block size-2.5 rounded-sm border border-dashed border-muted-foreground" />
+          deadhead
+        </span>
+      )}
     </div>
   );
 }
@@ -370,6 +376,9 @@ function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView
             const value = (p as { value?: number[] }).value;
             const row = value?.[4];
             if (row === undefined) return '';
+            const walk = view.deadheads[row];
+            if ((p as { seriesIndex?: number }).seriesIndex === 1)
+              return walk ? `<b>${escape(walk.unit)}: deadhead</b><br/>${escape(hourWhen(view.start, walk.start))} → ${escape(hourWhen(view.start, walk.finish))}<br/>${fmt(walk.hours)} operating h` : '';
             void scheduleTask(id, row)
               .then((t) => callback(ticket, taskHtml(t)))
               .catch((e) => callback(ticket, escape(String(e))));
@@ -395,6 +404,22 @@ function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView
               return shape && { type: 'rect', shape, style: { fill: fills[api.value(3)] } };
             },
           },
+          // The deadheads (0141), dashed: the unit walks and digs nothing.
+          {
+            type: 'custom',
+            encode: { x: [0, 1], y: 2 },
+            data: view.deadheads.map((d, k) => [d.start, d.finish, view.units.indexOf(d.unit), 0, k]),
+            renderItem: (params: unknown, api: { value: (i: number) => number; coord: (v: number[]) => number[]; size: (v: number[]) => number[] }) => {
+              const a = api.coord([api.value(0), api.value(2)]);
+              const b = api.coord([api.value(1), api.value(2)]);
+              const h = api.size([0, 1])[1] * 0.62;
+              const cs = (params as { coordSys: { x: number; y: number; width: number; height: number } }).coordSys;
+              const shape = echarts.graphic.clipRectByRect({ x: a[0] + 0.5, y: a[1] - h / 2 + 0.5, width: Math.max(1, b[0] - a[0] - 1), height: h - 1 }, cs);
+              if (!shape) return shape;
+              const words = shape.width > 58 ? { type: 'text', style: { text: 'deadhead', x: shape.x + shape.width / 2, y: shape.y + shape.height / 2, align: 'center', verticalAlign: 'middle', fill: muted, fontSize: 10 }, silent: true } : null;
+              return { type: 'group', children: [{ type: 'rect', shape, style: { fill: 'rgba(127,127,127,0.08)', stroke: muted, lineDash: [3, 2], lineWidth: 1 } }, ...(words ? [words] : [])] };
+            },
+          },
         ],
       },
       { notMerge: true },
@@ -405,7 +430,7 @@ function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView
   }, [hour, span[0], span[1]]);
   return (
     <div className="relative w-full shrink-0">
-      <div ref={box} className="w-full" style={{ height: view.units.length * rowHeight + 60 }} data-slot="schedule-gantt" data-tasks={data.length} data-colours={new Set(colours).size} />
+      <div ref={box} className="w-full" style={{ height: view.units.length * rowHeight + 60 }} data-slot="schedule-gantt" data-tasks={data.length} data-deadheads={view.deadheads.length} data-colours={new Set(colours).size} />
       <div ref={shade} className="pointer-events-none absolute bottom-11 top-2 bg-primary/15" data-slot="schedule-gantt-period" />
       <div ref={line} className="pointer-events-none absolute bottom-11 top-2 w-0.5 bg-destructive" data-slot="schedule-gantt-now" />
     </div>

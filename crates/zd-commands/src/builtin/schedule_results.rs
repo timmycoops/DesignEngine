@@ -66,6 +66,8 @@ pub struct ScheduleResultsView {
     pub fields_part: Option<ObjectId>,
     /// Its trucks (0136), where the run had any.
     pub trucks: Option<TrucksRanView>,
+    /// The deadheads its units walked (0141), in the order they set off.
+    pub deadheads: Vec<super::schedule::DeadheadRan>,
     pub tasks: TasksView,
     /// Each leaf's words at each level, a task's `leaf` an index into these.
     pub leaves: Vec<Vec<String>>,
@@ -93,6 +95,8 @@ pub struct UnitDoneView {
     pub unit: String,
     pub worked: f64,
     pub operating: f64,
+    /// Those of them it spent walking deadheads (0141).
+    pub deadhead: f64,
     pub tasks: usize,
 }
 
@@ -111,6 +115,8 @@ pub struct PeriodsView {
     /// Each unit's hours worked and operating hours in each period: `[unit][period]`.
     pub worked: Vec<Vec<f64>>,
     pub operating: Vec<Vec<f64>>,
+    /// Each unit's operating hours walking deadheads (0141), the same way: neither worked nor waiting.
+    pub deadhead: Vec<Vec<f64>>,
     /// How many leaves were finished in each period.
     pub dug: Vec<usize>,
     /// Each reporting field's value in each period, by its rule: `fields[field][period]`.
@@ -310,9 +316,9 @@ pub(crate) fn reporting_rows(project: &Project, id: ObjectId) -> (Vec<ReportingR
 }
 
 /// A set of periods and the output cut into them, as the view has them.
-fn periods_view(what: &str, p: PeriodEdges, c: Cut, fields: Vec<Vec<Option<f64>>>, trucks: Option<zd_sched::TruckCut>) -> PeriodsView {
+fn periods_view(what: &str, p: PeriodEdges, c: Cut, deadhead: Vec<Vec<f64>>, fields: Vec<Vec<Option<f64>>>, trucks: Option<zd_sched::TruckCut>) -> PeriodsView {
     let trucks = trucks.map(|t| PeriodTrucksView { trucks: t.trucks, there: t.there, used: t.used, short: t.short, wanted: t.wanted, waited: t.waited });
-    PeriodsView { what: what.into(), labels: p.labels, from: p.from, to: p.to, edges: p.edges, done: c.done, worked: c.worked, operating: c.operating, dug: c.dug, fields, trucks }
+    PeriodsView { what: what.into(), labels: p.labels, from: p.from, to: p.to, edges: p.edges, done: c.done, worked: c.worked, operating: c.operating, deadhead, dug: c.dug, fields, trucks }
 }
 
 /// A schedule's last run read from its output, for its views and its reports (0138) to cut into periods the one way.
@@ -332,6 +338,7 @@ pub(crate) struct RunRead<'a> {
     pub end_hour: f64,
     pub clocks: Vec<Option<UnitClock>>,
     pub trucks: Option<KeptTrucks>,
+    pub deadheads: Vec<super::schedule::DeadheadRan>,
     pub reported: super::schedule_fields::Reported,
     /// Every reporting field's parts in one list, to be cut in one pass.
     parts: Vec<Vec<f64>>,
@@ -348,6 +355,12 @@ impl RunRead<'_> {
     pub fn spans(&self) -> TaskSpans<'_> {
         let t = &self.tasks;
         TaskSpans { unit: &t.unit, process: &t.process, leaf: &t.leaf, start: &t.start, finish: &t.finish, done: &t.done, hours: &self.hours, trucks: self.trucks.as_ref().map(KeptTrucks::tasks) }
+    }
+
+    /// Each unit's hours walking deadheads in each period, `[unit][period]`.
+    pub fn deadhead_hours(&self, edges: &[f64]) -> Vec<Vec<f64>> {
+        let walks: Vec<(usize, f64, f64)> = self.deadheads.iter().filter_map(|d| Some((self.units.iter().position(|u| *u == d.unit)?, d.start, d.finish))).collect();
+        zd_sched::periods::deadhead_hours(&walks, self.units.len(), edges, &self.clocks)
     }
 
     pub fn cut_into(&self, edges: &[f64]) -> RunCut {
@@ -436,7 +449,8 @@ pub(crate) fn run_read<'a>(held: Option<&SetupCache>, project: &'a Project, id: 
     let trucks = KeptTrucks::of(output, log);
     let reported = super::schedule_fields::reported(project, id, output, &levels, &leaves, &tasks, &process_names);
     let parts = reported.carried.iter().flat_map(|c| c.parts.iter().cloned()).collect();
-    Ok(Some(RunRead { output, levels, units, processes, tasks, hours, leaves, first, end, end_hour, clocks, trucks, reported, parts }))
+    let deadheads = super::schedule::deadheads_ran(output);
+    Ok(Some(RunRead { output, deadheads, levels, units, processes, tasks, hours, leaves, first, end, end_hour, clocks, trucks, reported, parts }))
 }
 
 /// The Results tab's view of a schedule; none until it's run.
@@ -454,14 +468,15 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         let cut_into = |what: &str, p: PeriodEdges| {
             let c = run.cut_into(&p.edges);
             let fields = run.reported.carried.iter().zip(&c.parts).map(|(f, parts)| zd_sched::fields::period_values(f.how, parts)).collect();
-            periods_view(what, p, c.cut, fields, c.trucks)
+            let deadhead = run.deadhead_hours(&p.edges);
+            periods_view(what, p, c.cut, deadhead, fields, c.trucks)
         };
         for kind in PeriodKind::ALL {
             periods.push(cut_into(kind.words(), zd_sched::kind_edges(kind, &line, run.end_hour)));
         }
         periods.push(cut_into("reporting", zd_sched::period_edges(&reporting, &line, run.end_hour)));
     }
-    let RunRead { output, levels, units, processes, tasks, hours, leaves, end, end_hour, trucks, reported, .. } = run;
+    let RunRead { output, deadheads, levels, units, processes, tasks, hours, leaves, end, end_hour, trucks, reported, .. } = run;
     let fields_part = match &o.body {
         Body::Schedule(s) => s.fields,
         _ => None,
@@ -472,7 +487,8 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         .map(|(u, name)| {
             let mine = || tasks.unit.iter().enumerate().filter(move |(_, x)| **x as usize == u).map(|(r, _)| r);
             let operating = periods.first().map_or(0.0, |p| p.operating[u].iter().sum());
-            UnitDoneView { unit: name.clone(), worked: mine().map(|r| hours[r]).sum(), operating, tasks: tasks.count(mine()) }
+            let deadhead = deadheads.iter().filter(|d| d.unit == *name).map(|d| d.hours).sum();
+            UnitDoneView { unit: name.clone(), worked: mine().map(|r| hours[r]).sum(), operating, deadhead, tasks: tasks.count(mine()) }
         })
         .collect();
 
@@ -493,6 +509,7 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         fields_said: reported.said,
         fields_part,
         trucks: trucks.map(|t| TrucksRanView { limited: t.run.limited, share: t.run.share.word(), fleets: t.run.fleets.into_iter().map(|f| f.name).collect() }),
+        deadheads,
         tasks,
         leaves,
         output: output.id,

@@ -12,7 +12,7 @@ import { useWorkspace } from '@/workspace/context';
 import { goToHour, setPeriodKind } from '@/workspace/scheduleDate';
 import { fmt } from './format';
 import { PickedProperties } from './PropertiesPanel';
-import { dugBefore, dugShare, stripRatio, unitTasksAt } from './scheduleNow';
+import { deadheadsAt, dugBefore, dugShare, stripRatio, unitTasksAt } from './scheduleNow';
 import { fieldWords, PeriodBars, useScheduleDate } from './ScheduleResults';
 import { agrees, busy, PERIOD_KEYS, PERIOD_WORDS, periodAt } from './schedulePeriods';
 
@@ -135,7 +135,8 @@ function PeriodCard({ view, pick, onTrace }: { view: ScheduleResultsView; pick: 
 function UnitsNow({ view, pick, hour }: { view: ScheduleResultsView; pick: number; hour: number }) {
   const { kind } = useScheduleDate();
   const periods = view.periods.find((p) => p.what === kind) ?? view.periods[0];
-  const now = unitTasksAt(view, hour);
+  const now = unitTasksAt(view, hour), walking = deadheadsAt(view, hour);
+  const walked = view.units.map((_, k) => periods.deadhead[k]?.[pick] ?? 0);
   return (
     <ReportPart title={`Units in ${periods.labels[pick]}`} note="busy is hours worked of operating hours">
       <table className="w-full tabular-nums">
@@ -143,10 +144,11 @@ function UnitsNow({ view, pick, hour }: { view: ScheduleResultsView; pick: numbe
           {view.units.map((u, k) => {
             const task = now[k];
             return (
-              <tr key={u} className="border-t border-border" data-slot="schedule-unit-hours" data-unit={u} data-digging={task === null ? '' : view.leaves[view.tasks.leaf[task]]?.join(' ')}>
+              <tr key={u} className="border-t border-border" data-slot="schedule-unit-hours" data-unit={u} data-deadhead={walked[k]} data-digging={task === null ? '' : view.leaves[view.tasks.leaf[task]]?.join(' ')}>
                 <td className="py-0.5 font-medium">{u}</td>
                 <td className="w-12 text-right">{share(busy(periods.worked[k]?.[pick] ?? 0, periods.operating[k]?.[pick] ?? 0))}</td>
-                <td className={cn('truncate pl-2', task === null && 'text-muted-foreground')}>{task === null ? 'idle' : `${view.processes[view.tasks.process[task]]?.name} ${view.leaves[view.tasks.leaf[task]]?.join(' › ')}`}</td>
+                <td className={cn('truncate pl-2', task === null && 'text-muted-foreground')}>{task === null ? (walking[k] ? 'walking a deadhead' : 'idle') : `${view.processes[view.tasks.process[task]]?.name} ${view.leaves[view.tasks.leaf[task]]?.join(' › ')}`}</td>
+                {walked.some((h) => h > 0) && <td className="w-24 text-right text-muted-foreground">{walked[k] > 0 ? `${fmt(walked[k])} h deadhead` : ''}</td>}
               </tr>
             );
           })}

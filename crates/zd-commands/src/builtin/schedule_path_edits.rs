@@ -429,7 +429,7 @@ impl Command for SetPath {
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The schedule")],
             params: vec![
                 Field::new("unit", FieldType::Text, "The unit or class"),
-                Field::new("lines", FieldType::Text, "Its lines top to bottom, each its cells by name: process, place, order, add, leave out, advance, group, groups by, stay, claim, pick, label, note, and line where two share one"),
+                Field::new("lines", FieldType::Text, "Its lines top to bottom, each its cells by name: process, place, order, add, leave out, advance, group, groups by, stay, claim, pick, label, note, and line where two share one; or only deadhead, a walk from the lines above to those below and how long it takes, like 36 h"),
             ],
             outputs: vec![Field::object("paths", ObjectKind::Table, "The Paths table, the unit's lines written")],
         }

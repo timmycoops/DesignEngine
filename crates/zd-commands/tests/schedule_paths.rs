@@ -566,3 +566,62 @@ fn where_a_sort_and_a_grouping_are_used_is_what_a_delete_is_refused_by() {
     s.undo().unwrap();
     assert_eq!(uses(&s)[0].2, "");
 }
+
+/// EX1 digs S1's two seams by 20 h, walks 36 h and digs S2's from 56 to 76 h; the 36 h are its own and nothing is dug in
+/// them, so S1 and S2 are all the output has. It works 40 of its 76 operating hours and walks 36, all in January. The
+/// path keeps the line, the check says it, and the first task after it says why it started when it did.
+#[test]
+fn a_deadhead_on_a_path_is_walked_and_its_hours_kept() {
+    let mut s = session();
+    let id = pit(&mut s, 2, 1, None, "rule\ndown the stack\n");
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [
+        { "process": "Waste dig", "place": "strip: S1" },
+        { "deadhead": "1.5 days", "note": "Walk to S2" },
+        { "process": "Waste dig", "place": "strip: S2" },
+    ] })).unwrap();
+    assert_eq!(part(&s, id, "paths", "deadhead"), ["", "1.5 days", ""]);
+    assert_eq!(part(&s, id, "paths", "process"), ["Waste dig", "", "Waste dig"]);
+    let r = run(&mut s, id);
+    assert!(r.messages.join("\n").contains("EX1: a deadhead of 36 operating hours from 2027-01-01 20:00"), "{:?}", r.messages);
+    assert_eq!(dug(&s, "EX1"), ["S1 B1 U", "S1 B1 L", "S2 B1 U", "S2 B1 L"]);
+    let out = table(&s, named(&s, "Base output"));
+    let (who, strip, seam, start, why) = (words(&out, "Unit"), words(&out, "Strip"), words(&out, "Seam"), words(&out, "Start hour"), words(&out, "Why"));
+    let first = (0..out.rows()).find(|&r| who[r] == "EX1" && strip[r] == "S2" && seam[r] == "U").unwrap();
+    assert_eq!(start[first], "56");
+    assert!(why[first].ends_with("; after a 36 h deadhead"), "{}", why[first]);
+    assert_eq!(why.iter().filter(|w| w.contains("deadhead")).count(), 1);
+
+    let v = zd_commands::builtin::schedule_results(s.project(), id).unwrap().unwrap();
+    assert_eq!(v.deadheads.iter().map(|d| (d.unit.as_str(), d.row, d.start, d.finish, d.hours)).collect::<Vec<_>>(), [("EX1", 2, 20.0, 56.0, 36.0)]);
+    let ex1 = v.unit_hours.iter().find(|u| u.unit == "EX1").unwrap();
+    assert_eq!((ex1.worked, ex1.deadhead, ex1.tasks), (40.0, 36.0, 4));
+    assert_eq!(v.unit_hours.iter().find(|u| u.unit == "LD1").unwrap().deadhead, 0.0);
+    let months = zd_commands::builtin::named_periods(s.project(), "Base", "month").unwrap();
+    assert_eq!((&months.deadhead["EX1"], &months.deadhead["LD1"]), (&vec![36.0], &vec![0.0]));
+
+    let view = schedule_setup(s.project(), id).unwrap();
+    assert!(format!("{view:?}").contains("EX1: 1 deadhead, 36 operating hours."));
+
+    // Without it the same path has no walk, and the output keeps none.
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "place": "strip: S1" }, { "process": "Waste dig", "place": "strip: S2" }] })).unwrap();
+    run(&mut s, id);
+    let v = zd_commands::builtin::schedule_results(s.project(), id).unwrap().unwrap();
+    assert!(v.deadheads.is_empty());
+    assert!(!s.project().object(named(&s, "Base output")).unwrap().attributes.contains_key("deadheads"));
+}
+
+/// S1's L waits for S2's U, which is below the deadhead: EX1 digs S1's U and is held there, and the run says by what.
+#[test]
+fn a_unit_held_at_a_deadhead_is_said_with_the_block() {
+    let mut s = session();
+    let id = pit(&mut s, 2, 1, None, "rule,from,to\ndown the stack,,\nbefore,strip: S2; seam: U,strip: S1; seam: L\n");
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig", "place": "strip: S1" }, { "deadhead": "36 h" }, { "process": "Waste dig", "place": "strip: S2" }] })).unwrap();
+    let said = run(&mut s, id).messages.join("\n");
+    assert!(said.contains("EX1: never got past the deadhead on paths row 2: ") && said.contains("S1 › B1 › L") && said.contains("above it was never dug"), "{said}");
+    assert_eq!(dug(&s, "EX1"), ["S1 B1 U"]);
+
+    // One that can't be read stops the run, naming its row.
+    s.run("schedule.set_path", json!({ "schedule": id, "unit": "EX1", "lines": [{ "process": "Waste dig" }, { "deadhead": "a while" }] })).unwrap();
+    let e = s.run("schedule.run", json!({ "schedule": id })).unwrap_err().to_string();
+    assert!(e.contains("paths row 2: deadhead is \"a while\", how long the walk takes, like 36 h or 2 days"), "{e}");
+}

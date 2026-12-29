@@ -2,7 +2,7 @@
 // task is dug, the strip ratio and what was dug before a period. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { byStart, dugBefore, dugShare, leafSpans, leafState, startedBy, stripRatio, underWay, unitTasksAt } from '../src/panels/scheduleNow.ts';
+import { byStart, deadheadsAt, dugBefore, dugShare, leafSpans, leafState, startedBy, stripRatio, underWay, unitTasksAt } from '../src/panels/scheduleNow.ts';
 
 /** Two units, three leaves: EX1 digs waste on A (0-10 h) then B (10-20 h); LD1 digs coal on A (10-15 h) then C (30-40 h).
  * The log is in the order placed, not by start. */
@@ -73,4 +73,12 @@ test('the strip ratio: bank volume over tonnes, none without both; what was dug 
   assert.equal(stripRatio([{ unit: 'BCM' }, { unit: 'tonnes' }], [6, 2])?.ratio, 3);
   assert.deepEqual(dugBefore([[35_000, 65_000], [12_500, 37_500]], 1), [35_000, 12_500]);
   assert.deepEqual(dugBefore([[35_000, 65_000]], 0), [0]);
+});
+
+test('a unit is walking a deadhead from when it sets off to just before it gets there', () => {
+  const walk = { unit: 'LD1', row: 2, start: 15, finish: 30, hours: 12 };
+  const v = { ...view(), deadheads: [walk] };
+  assert.deepEqual(deadheadsAt(v, 14), [null, null]);
+  assert.deepEqual(deadheadsAt(v, 15), [null, walk]);
+  assert.deepEqual(deadheadsAt(v, 30), [null, null]);
 });

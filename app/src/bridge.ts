@@ -1170,6 +1170,8 @@ export interface PeriodsView {
   done: number[][];
   worked: number[][];
   operating: number[][];
+  /** Those of a unit's operating hours it spent walking deadheads (0141), `[unit][period]`: neither worked nor waiting. */
+  deadhead: number[][];
   /** Leaves finished in each period. */
   dug: number[];
   /** Each reporting field's value in each period, by its rule: `fields[field][period]` (0130, S4). */
@@ -1215,7 +1217,7 @@ export interface ScheduleResultsView {
   levels: string[];
   units: string[];
   processes: { name: string; unit: string; done: number; in_table: number | null; field: string; digs: boolean | null }[];
-  unit_hours: { unit: string; worked: number; operating: number; tasks: number }[];
+  unit_hours: { unit: string; worked: number; operating: number; deadhead: number; tasks: number }[];
   periods: PeriodsView[];
   /** Why the scenario's reporting periods table doesn't read, its default used meanwhile. */
   reporting_said: string | null;
@@ -1227,6 +1229,8 @@ export interface ScheduleResultsView {
   fields_part: string | null;
   /** Its truck fleets, and whether they limited the run or were only counted; none for a run with no Trucks table. */
   trucks: { limited: boolean; share: 'soonest' | 'evenly'; fleets: string[] } | null;
+  /** The deadheads its units walked (0141), in clock hours, and the operating hours each took. */
+  deadheads: { unit: string; row: number; start: number; finish: number; hours: number }[];
   /** Every task, a column each: indexes into `units`, the processes and `leaves`, and its start and finish hours. */
   tasks: { unit: number[]; process: number[]; leaf: number[]; start: number[]; finish: number[]; done: number[] };
   leaves: string[][];
@@ -2193,6 +2197,8 @@ export interface PathsView {
   lines: PathLineView[];
   units: { unit: string; process: string; tasks: number; quantity: number; hours: number }[];
   processes: PathProcessView[];
+  /** The deadheads walked in the last run (0141): a row of the Paths table, from 1, and when. */
+  deadheads: { row: number; unit: string; from: string; to: string }[];
 }
 /** A schedule's paths worked out against its table, as its check reads its setup now; refused while the check doesn't pass. */
 export const schedulePaths = (schedule: string) => invoke<PathsView>('schedule_paths', { schedule });
@@ -4197,6 +4203,8 @@ export interface BenchConfig {
   costs: boolean;
   /** The Trucks page driven on a made-up pit (0136, TH2). */
   trucks: boolean;
+  /** With `--deadheads`, a deadhead put on a path on a made-up pit (0141). */
+  deadheads: boolean;
   /** With `--cases`, the Cases page driven on a made-up pit (0137, CL2). */
   cases: boolean;
   /** With `--report-pictures <project.zdp>`, a report's pit pictures taken on a project with a run (0138, RP5). Counts and timings only. */

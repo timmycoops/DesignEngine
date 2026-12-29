@@ -19,6 +19,9 @@
 //! the block needed soonest it's worked out twice: with no limit, for when each block is needed, then with it. With no
 //! limit none of that runs.
 //!
+//! A deadhead on a unit's path (0141) shuts what's below it till everything above is dug; the unit then walks, in its own
+//! operating hours, and goes on from there. A walk is kept beside the tasks, never among them.
+//!
 //! Where waste goes to dumps (0139, [`crate::dumps`]) a unit starts a task only once a dump is open for it, and digs it a
 //! piece a dump block: when one is full its next loads go to the next, and with none open it stands, its trucks free, till
 //! one is. Which one is chosen as each piece starts. With no dumps none of that runs.
@@ -109,6 +112,31 @@ pub struct Sequenced {
     pub fills: Vec<Fill>,
     /// The tasks left that were free to dig and had nowhere to tip, those part dug first.
     pub nowhere: Vec<usize>,
+    /// The deadheads walked, in the order they started, and the units held at one when it ended.
+    pub walks: Vec<Walked>,
+    pub held: Vec<HeldAt>,
+}
+
+/// A deadhead a unit walked (0141), from and to a clock hour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Walked {
+    pub unit: usize,
+    /// Its row in the Paths table, from 1.
+    pub row: usize,
+    pub start: f64,
+    pub finish: f64,
+    /// Its operating hours.
+    pub hours: f64,
+}
+
+/// A unit that never got past a deadhead, with work of its own below it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeldAt {
+    pub unit: usize,
+    /// The deadhead's row in the Paths table, from 1.
+    pub row: usize,
+    /// The first task above it on the unit's path never dug; none where all were, and the unit leaves before it could walk.
+    pub task: Option<usize>,
 }
 
 impl Sequenced {
@@ -604,6 +632,12 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
     let mut left: Vec<Vec<Vec<usize>>> = reach.steps.iter().map(|st| st.iter().map(|s| s.pieces.iter().map(|p| p.end - p.start).collect()).collect()).collect();
     let mut last: Vec<Option<usize>> = vec![None; units];
     let mut waits: Vec<StayWait> = Vec::new();
+    // How many deadheads each unit has walked, those walked, and how many tasks of each of its lines aren't dug yet, and
+    // aren't started.
+    let mut behind: Vec<usize> = vec![0; units];
+    let mut walks: Vec<Walked> = Vec::new();
+    let mut undug: Vec<Vec<usize>> = reach.steps.iter().map(|st| st.iter().map(|s| s.tasks.len()).collect()).collect();
+    let mut unstarted = undug.clone();
     let mut hauling = haulage.filter(|_| limit).map(|h| Hauling::new(h, clocks, order));
     let mut tipping = dumps.map(|d| Tipping::new(d, units, haulage));
     // Whether a unit was turned away for want of a dump when it last looked.
@@ -753,8 +787,10 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                 }
                 // Along its path: the earliest line with a released task it can finish, the first there; on a line with
                 // advance off, the line's next task, or wait for it.
+                // None below its next deadhead.
                 let staying = pick.is_some();
-                'lines: for (s, step) in reach.steps[u].iter().enumerate() {
+                let deadhead = reach.walks_of(u).get(behind[u]);
+                'lines: for (s, step) in reach.steps[u].iter().enumerate().take(deadhead.map_or(usize::MAX, |w| w.before)) {
                     if staying {
                         break;
                     }
@@ -797,13 +833,30 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                         }
                     }
                 }
-                let Some(Pick { step: s, at: k, finish }) = pick else { continue };
+                let Some(Pick { step: s, at: k, finish }) = pick else {
+                    // Everything above its deadhead dug, and something below left to dig: it walks.
+                    if let Some(w) = deadhead.filter(|w| undug[u][..w.before].iter().all(|n| *n == 0) && unstarted[u][w.before..].iter().any(|n| *n > 0))
+                        && let Some(finish) = clocks[u].time_after(now, w.hours)
+                    {
+                        walks.push(Walked { unit: u, row: w.row, start: now, finish, hours: w.hours });
+                        behind[u] += 1;
+                        ready[u] = false;
+                        // It's somewhere else now, so there's nothing to pick the nearest to.
+                        last[u] = None;
+                        if let Some(x) = &mut tipping {
+                            x.turned(u, false, now, &clocks[u]);
+                        }
+                        due.push(Reverse(Due(finish, u, Wake::Hours)));
+                    }
+                    continue;
+                };
                 let step = &reach.steps[u][s];
                 let (t, fit) = (step.tasks[k], step.fits[k]);
                 taken[t] = true;
                 last[u] = Some(t);
                 for &(v, s2, k2) in &reach.holders[t] {
                     released[v][s2].remove(&k2);
+                    unstarted[v][s2] -= 1;
                     if let Some(&p) = reach.steps[v][s2].piece_of.get(k2) {
                         left[v][s2][p] -= 1;
                     }
@@ -961,6 +1014,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                         if over {
                             ready[u] = true;
                             done[t] = true;
+                            reach.holders[t].iter().for_each(|&(v, s, _)| undug[v][s] -= 1);
                             if let Some(x) = &mut tipping {
                                 x.fill.dug(t, now);
                             }
@@ -993,6 +1047,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                     if tipping.as_mut().is_none_or(|x| x.poured(u, now)) {
                         ready[u] = true;
                         done[events[e].task] = true;
+                        reach.holders[events[e].task].iter().for_each(|&(v, s, _)| undug[v][s] -= 1);
                         if let Some(x) = &mut tipping {
                             x.fill.dug(events[e].task, now);
                         }
@@ -1014,7 +1069,13 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
     debug_assert!(hauling.as_ref().is_none_or(|h| h.jobs.iter().all(Option::is_none)), "a job on trucks never finished");
     let far = hauling.map_or_else(Vec::new, |h| h.fleets.into_iter().map(|f| f.far).collect());
     let short = (0..units).filter(|&u| !most[u].is_empty()).collect();
-    Ok(Sequenced { events, undone, waits, far, short, free_end: None, fills, nowhere })
+    let held = (0..units)
+        .filter_map(|u| {
+            let w = reach.walks_of(u).get(behind[u]).filter(|w| unstarted[u][w.before..].iter().any(|n| *n > 0))?;
+            Some(HeldAt { unit: u, row: w.row, task: reach.steps[u][..w.before].iter().flat_map(|s| &s.tasks).copied().find(|&t| !done[t]) })
+        })
+        .collect();
+    Ok(Sequenced { events, undone, waits, far, short, free_end: None, fills, nowhere, walks, held })
 }
 
 #[cfg(test)]

@@ -287,6 +287,7 @@ function PathTable({ view, unit, edit, picked, onPick, onHover, naming, onNaming
                 const leave = cellIn(t, r, 'leave out');
                 const changed = changesWords(add, leave);
                 const firstOfLine = line.rows[0] === row;
+                const walk = cellIn(t, r, 'deadhead').trim();
                 return (
                   <tr
                     key={row}
@@ -319,6 +320,16 @@ function PathTable({ view, unit, edit, picked, onPick, onHover, naming, onNaming
                         {Number.isFinite(line.line) ? fmt(line.line, line.line % 1 ? 1 : 0) : '?'}
                       </span>
                     </td>
+                    {walk ? (
+                      <td colSpan={levels.length + 7 + (saysMore ? 1 : 0)} className="px-1" data-slot="unit-path-deadhead" data-time={walk}>
+                        <div className="flex items-center gap-2">
+                          <span>deadhead</span>
+                          <PathCell value={walk} label={`How long the walk on line ${line.line} takes, in operating hours, like 36 h or 2 days: once everything above is dug it walks, then starts on the lines below`} placeholder="36 h" onCommit={(w) => void setCells(row, { deadhead: w })} slot="unit-path-deadhead-time" />
+                          <span className="min-w-0 truncate text-muted-foreground">{cellIn(t, r, 'note').split('\n').filter(Boolean).join(' · ')}</span>
+                        </div>
+                      </td>
+                    ) : (
+                    <>
                     {levels.map((l) => {
                       const own = cells.levels[l] ?? '';
                       const fromRange = !own && range ? rangeList(range, l) : '';
@@ -440,6 +451,8 @@ function PathTable({ view, unit, edit, picked, onPick, onHover, naming, onNaming
                         <span className="text-muted-foreground">—</span>
                       )}
                     </td>
+                    </>
+                    )}
                     <td className="px-0.5 whitespace-nowrap">
                       <IconButton label={`Line ${line.line} up`} disabled={k === 0} onClick={(e) => (e.stopPropagation(), move(row, -1))} data-slot="unit-path-up">
                         <ArrowUp />
@@ -586,7 +599,7 @@ export function NamedRanges({ view, unit, edit }: { view: ScheduleSetupView; uni
   const firstProcess = procs ? (procs.rows.map((r) => cellIn(procs, r, 'process')).find(Boolean) ?? '') : '';
   const add = (r: RangeView) => {
     if (!t) return;
-    const last = lines.at(-1);
+    const last = lines.filter((l) => cellIn(t, t.rows[l.rows[0]], 'process')).at(-1);
     const process = last ? cellIn(t, t.rows[last.rows[0]], 'process') : firstProcess;
     const row = t.columns.map((c) => (same(c.name, 'unit') ? unit.name : same(c.name, 'line') ? String(nextLine(lines)) : same(c.name, 'process') ? process : same(c.name, 'place') ? `range: ${r.id}` : ''));
     void edit.write(t, (rows) => [...rows, row]);

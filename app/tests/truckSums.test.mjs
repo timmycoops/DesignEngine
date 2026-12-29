@@ -79,6 +79,12 @@ test("a digger's hours: digging, waiting and nothing to dig come to its operatin
   assert.equal(hoursRows(run(), month(), [])[1].said, 'loads no trucks');
 });
 
+test("a digger's deadhead hours come out of those with nothing to dig", () => {
+  const [ex, ld] = hoursRows(run(), month({ deadhead: [[36, 24], [0, 0]] }), LOADING);
+  assert.deepEqual([ex.digging, ex.waiting, ex.deadhead, ex.idle], [700, 100, 60, 140]);
+  assert.deepEqual([ld.deadhead, ld.idle], [0, 300]);
+});
+
 test('coal so far against no limit, and the first six months', () => {
   const free = { processes: ['Prestrip', 'Coal'], labels: ['Jan 2027', 'Feb 2027'], edges: [0, 744, 1416], end_hour: 1_300, done: [[0, 0], [70_000, 30_000]] };
   const c = coalAgainst(run(), free, LOADING);
