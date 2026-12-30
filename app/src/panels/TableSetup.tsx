@@ -9,6 +9,7 @@ import { useWorkspace } from '@/workspace/context';
 import { openItem, setTableView, showParam } from '@/workspace/tablesSide';
 import { CalculatedEditor } from './CalculatedEditor';
 import { CsvMappingDialog } from './CsvMappingDialog';
+import { numbered } from './format';
 import { fillsAll, fillWords } from './levelWords';
 import { blocksFitting } from './newCase';
 import { byHandRow } from './buildWords';
@@ -103,7 +104,7 @@ export function Inputs({ table, build, model, onSaid, bare, opening = null }: { 
     if (!input) return null;
     return {
       kind: 'input',
-      title: `${input.kind}${input.label !== input.kind ? `: ${input.label}` : ''} · ${input.rows.toLocaleString('en-AU')} rows`,
+      title: `${input.kind}${input.label !== input.kind ? `: ${input.label}` : ''} · ${numbered(input.rows, 'row')}`,
       lines: [
         { label: input.refresh === 'solids' ? 'Take in again…' : 'Read it again', act: () => input.refresh && void refresh(at, input.refresh), off: !input.refresh && 'Rows typed in are read once', tip: input.refresh === 'solids' ? 'What changed on the design, ticked to take in' : 'The file read again' },
         ...(input.kind === 'a CSV' || input.mappable
@@ -149,7 +150,7 @@ export function Inputs({ table, build, model, onSaid, bare, opening = null }: { 
               {input.label !== input.kind && input.kind !== 'solids' ? `${input.label}: ` : ''}
               {input.detail}
             </span>
-            <span className="tabular-nums text-muted-foreground">{input.rows.toLocaleString('en-AU')} rows</span>
+            <span className="tabular-nums text-muted-foreground">{numbered(input.rows, 'row')}</span>
             {input.refresh && (
               <IconButton label={input.refresh === 'solids' ? 'Take in again: what changed on the design, ticked to take in' : 'Read the file again'} onClick={() => void refresh(at, input.refresh)} data-slot="build-input-refresh">
                 <RefreshCw className="size-3" />
@@ -227,7 +228,7 @@ function FromSolids({ table, onDone }: { table: { id: string; name: string }; on
           {layers.length === 0 && <option value="">No design layer has solids yet</option>}
           {layers.map((l) => (
             <option key={l.id} value={l.id}>
-              {l.name} ({l.count.toLocaleString('en-AU')} solids)
+              {l.name} ({numbered(l.count, 'solid')})
             </option>
           ))}
         </Select>
@@ -242,7 +243,7 @@ function FromSolids({ table, onDone }: { table: { id: string; name: string }; on
       {some && <FilterInput className="w-72" rows={attributes} value={when} onChange={setWhen} label="Which of the blocks: a filter, none for all" />}
       <div className="flex items-center gap-2">
         <PanelButton row variant="default" disabled={picked.length === 0} onClick={() => void take()} data-slot="build-solids-take">
-          Take {picked.length.toLocaleString('en-AU')} solids in
+          Take {numbered(picked.length, 'solid')} in
         </PanelButton>
         <span className="text-muted-foreground">onto {table.name} solids, a layer of its own: cutting the design again changes nothing in it.</span>
       </div>

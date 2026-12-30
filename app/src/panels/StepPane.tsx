@@ -5,6 +5,7 @@ import { StatusBadge, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { stepLabel, unitWords, valueText } from './columnSteps';
 import { writesByFolder } from './dataflowView';
+import { numbered } from './format';
 import { type CellSummary, cellOut, codeLines, type Focus, focusAt, readsFor, readsOnce, readWords, shortValue, summaryWords, whenWords } from './notebook';
 import { unitLabel } from './reservesTable';
 import { blockBalance } from './stepMoves';
@@ -72,7 +73,7 @@ export function StepPane({
         )}
       </div>
       <div className={cn(summary.quiet || at === 0 ? 'text-muted-foreground' : 'text-edited')} data-slot="cell-summary">
-        {at === 0 ? `${cell.units.length} units as the blocks give them` : summaryWords(summary)}
+        {at === 0 ? `${numbered(cell.units.length, 'unit')} as the blocks give them` : summaryWords(summary)}
       </div>
       {at > 0 && <CellIn column={column} at={at} unit={unit} trace={trace} onSetting={onSetting} />}
       {at > 0 && <CellCode column={column} at={at} trace={trace} onEdit={onEdit} />}

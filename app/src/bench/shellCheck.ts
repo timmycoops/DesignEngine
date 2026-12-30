@@ -24,6 +24,7 @@ import type { DockviewApi } from 'dockview-react';
 import { objectDetails, openProject, projectSummary, type ProjectSummary, runCommand, type Vec3, writePicture } from '../bridge';
 import type { SectionView } from '../viewport/section';
 import { BAR_CLEAR } from '../viewport/sectionGrid';
+import { lookNow, setLook } from '../viewport/look';
 import type { Viewport } from '../viewport/Viewport';
 import { getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { windowPicture } from './windowPicture';
@@ -177,15 +178,13 @@ export async function checkShell(
       Workflow: ['', 'workflow'],
     };
     /**
-     * What the Tables side opens (decision 0117, decision 3): from the front screen, a table's row, the Library button,
-     * or the schedule asked for as Find a command asks for it.
+     * What the Tables side opens (decision 0117, decision 3): from the front screen, a table's row or the Library button.
      */
     const clickItem = async (section: string) => {
       document.querySelector<HTMLElement>('[data-slot="tables-home"]')?.click();
       await settle();
       if (section === 'case') document.querySelector<HTMLElement>('[data-slot="tables-row"]')?.click();
-      else if (section === 'dataflows') document.querySelector<HTMLElement>('[data-slot="library-open"]')?.click();
-      else showPanel(api, section as PanelId);
+      else document.querySelector<HTMLElement>('[data-slot="library-open"]')?.click();
       await settle();
     };
     const tool = async (name: string) => {
@@ -261,7 +260,7 @@ export async function checkShell(
       none_said: !!document.querySelector('[data-slot="tables-none"]'),
     };
     const itemsOpened: Record<string, string> = {};
-    for (const section of ['case', 'dataflows', 'schedule']) {
+    for (const section of ['case', 'dataflows']) {
       await clickItem(section);
       const panel = document.querySelector<HTMLElement>('[data-tool-panel="tables-side"]');
       const view = panel?.querySelector<HTMLElement>('[data-slot="tables-item-view"]');
@@ -277,13 +276,13 @@ export async function checkShell(
       { front: frontScreen, opened: itemsOpened, filling_the_window: tablesWhole, run_on_top: runOnTop, tool_row_away: toolRowAway },
     );
     await goSide('design');
-    // No Both (Tim, 28 Nov): the switch is Design or Tables, and the Tables side pops out from beside it.
+    // No Both (Tim, 28 Nov): the switch is one side at a time, Schedule the third (0123), and the Tables side pops out from beside it.
     const viewOnDesign = tables.width;
     const switchSaid = {
       sides: [...document.querySelectorAll<HTMLElement>('[data-slot="side-switch"] [data-side]')].map((e) => e.dataset.side ?? ''),
       pop_beside: shownEl(document.querySelector('[data-slot="ribbon"] [data-slot="ribbon-pop"]')),
     };
-    expect('the switch reads Design and Tables only, the Tables side popped out from the button beside it', switchSaid.sides.join() === 'design,tables' && switchSaid.pop_beside, switchSaid);
+    expect('the switch reads Design, Tables and Schedule, the Tables side popped out from the button beside it', switchSaid.sides.join() === 'design,tables,schedule' && switchSaid.pop_beside, switchSaid);
 
     // The Tables side popped out into a window of its own (decision 0109), from Tables: Design in the main window with
     // the case's Run on its ribbon; a click there works; Ctrl+K pressed there opens Find a command; its button brings it
@@ -306,6 +305,18 @@ export async function checkShell(
       view: size().width,
     };
     expect('Pop out puts the Tables side and its tabs in a window of its own, the main window on Design with the case and Run on its ribbon', outSaid.where === 'popout' && outSaid.own_window && outSaid.side === 'design' && outSaid.run_on_main && outSaid.tabs_out && Math.abs(outSaid.view - viewOnDesign) <= 10, { ...outSaid, was: viewOnDesign });
+    // Its page in the app's look, light and dark, as it's changed.
+    const lookWas = lookNow();
+    const looks: Record<string, string> = {};
+    for (const look of ['dark', 'light'] as const) {
+      setLook(look);
+      await settle();
+      looks[look] = outPage?.defaultView ? outPage.defaultView.getComputedStyle(outPage.body).backgroundColor : '';
+      looks[`${look} here`] = getComputedStyle(document.body).backgroundColor;
+    }
+    setLook(lookWas);
+    await settle();
+    expect("its window is in the app's look, light and dark", looks.dark !== '' && looks.dark === looks['dark here'] && looks.light === looks['light here'] && looks.dark !== looks.light, looks);
     outPage?.querySelector<HTMLElement>('[data-slot="tables-home"]')?.click();
     await settle();
     outPage?.querySelector<HTMLElement>('[data-slot="library-open"]')?.click();
@@ -521,13 +532,13 @@ export async function checkShell(
     const projectWas = ['A project (.zdp)…', 'An older project folder (.zdproj)…'];
     const importWas = ['Surfaces…', 'Vulcan grid…', 'Strings…', 'Solids', 'Deswik drawing (.dcf)…', 'Spry project (.spry)…', 'A table (CSV)…', 'Suggest a stack definition (CSV)…', 'Build and check from a definition…', 'Relink geology…'];
     const exportWas = ['Selected to DXF…', 'Selected strings to CSV…', 'Selected solids to a zip…', 'Everything visible to DXF…', 'Visible strings to CSV…', 'Visible solids to a zip…'];
-    const panelsWas = ['Layers', 'Properties', 'Strings', 'Strings from surfaces', 'Surfaces', 'Move and copy', 'Builder', 'Cut solids', 'Reserves', 'Workflow', 'Licence', 'View controls', 'Run log', 'Tables', 'Tables side', 'Face design', 'Hide every panel, or bring them back`', 'Reset layout'];
+    const panelsWas = ['Layers', 'Properties', 'Strings', 'Strings from surfaces', 'Surfaces', 'Move and copy', 'Builder', 'Cut solids', 'Reserves', 'Workflow', 'Licence', 'View controls', 'Run log', 'Tables', 'Tables side', 'Schedule side', 'Face design', 'Hide every panel, or bring them back`', 'Reset layout'];
     const reads = (menu: { words: string }[], was: string[]) => menu.map((m) => m.words).join('|') === was.join('|');
     expect('the Open, Import, Export and Panels menus read as they should, what needs a selection off without one', reads(projectMenu, projectWas) && reads(importMenu, importWas) && reads(exportMenu, exportWas) && reads(panelsMenu, panelsWas) && exportMenu.map((m) => m.off).join() === 'true,true,true,false,false,false', {
       project: projectMenu.map((m) => m.words),
       import: importMenu.map((m) => m.words),
       export: exportMenu.map((m) => `${m.words}${m.off ? ' (off)' : ''}`),
-      panels: panelsMenu.length,
+      panels: panelsMenu.map((m) => m.words),
     });
     await goStage('solids');
     /** A menu on the row, or within More where the row folded it. */

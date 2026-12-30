@@ -1294,6 +1294,11 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
             check.push(CheckLineView { part: "table".into(), title: "Run on the table as it is".into(), ok: false, refuses: false, said });
         }
     }
+    // A seam list as the first rows happened to bring it: said, never refused, as the list is the planner's to order.
+    if let Some((name, (level, listed, over))) = s.table.and_then(|t| project.object(t)).and_then(|o| if let Body::Table(t) = &o.body { t.seams_as_first_met().map(|w| (&o.name, w)) } else { None }) {
+        let said = format!("The {level} list of {name} has {listed} above {over}, and its blocks have {over} on top, so what's above what is wrong. In Levels… on {name}, pick {level}, then As the data brings them.");
+        check.push(CheckLineView { part: "table".into(), title: "Seams in order down the pit".into(), ok: false, refuses: false, said });
+    }
     let ready = check.iter().all(|l| l.ok || !l.refuses);
     let mut params: Vec<ParamTableView> = rest
         .iter()

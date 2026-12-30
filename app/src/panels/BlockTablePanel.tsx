@@ -9,7 +9,7 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { attributeColumns, csvOf, densityColumns, filterable, shownRows, type SolidRow, totalsOf } from './blockTable';
 import { useColourThis, useColumnColours } from './ColourThis';
-import { fmt, kindLabel } from './format';
+import { fmt, kindLabel, numbered } from './format';
 import { IN_TREE } from './layerTree';
 import { UpdateRecords } from './UpdateRecords';
 import { CalculatedEditor } from './CalculatedEditor';
@@ -386,7 +386,7 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
           {totals.tonnes !== null && (
             <>
               {' '}· <b className="tabular-nums">{fmt(totals.tonnes)}</b> t by {rd}
-              {totals.weighed < totals.count && <span className="text-muted-foreground"> ({fmt(totals.weighed)} rows with one)</span>}
+              {totals.weighed < totals.count && <span className="text-muted-foreground"> ({numbered(totals.weighed, 'row')} with one)</span>}
             </>
           )}
         </span>

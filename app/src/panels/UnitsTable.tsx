@@ -4,6 +4,7 @@ import { Check, Choice, Disclosure, ok, PanelButton, refused, type Said, SaidLin
 import { cn } from 'cn';
 import { unitWords, valueText } from './columnSteps';
 import { fieldMap, fieldsOfSet, GROUP_WORDS, type GroupBy, journeyOf, OWN_SETS, type PieceField, type PieceGroup, type PieceRow, pieceSheet, piecesOf, rowChanged, rowWords, unitGroups } from './caseUnits';
+import { numbered } from './format';
 
 /**
  * The units table (the Build Plan's "Reserves case plan", decision 12, workstream 5): under the step view, the picked
@@ -67,7 +68,7 @@ export function UnitsTable({ column, at, block, fill = false }: { column: Column
       setMine(kept);
       setSet(name);
       setFind('');
-      setSaid(ok(`${name} saved with the project: ${shown.length} fields.`));
+      setSaid(ok(`${name} saved with the project: ${numbered(shown.length, 'field')}.`));
     } catch (e) {
       setSaid(refused(String(e)));
     }
@@ -186,7 +187,7 @@ export function UnitsTable({ column, at, block, fill = false }: { column: Column
                     <tr className="border-t border-border bg-muted/40 font-semibold" data-slot="units-group" data-group={g.name}>
                       <td className="px-1">{g.name}</td>
                       <td className="px-1 font-normal text-muted-foreground">
-                        {g.counts[0]} → {g.counts[1]} units
+                        {g.counts[0]} → {numbered(g.counts[1], 'unit')}
                       </td>
                       {shown.map((f) => (
                         <td key={f} className="px-1 text-right whitespace-nowrap tabular-nums" data-field={f} data-before={g.before[f] ?? ''} data-after={g.after[f] ?? ''}>

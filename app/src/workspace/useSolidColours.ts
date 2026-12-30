@@ -19,6 +19,7 @@ import {
   type SolidColours,
 } from '../bridge';
 import { firstRow, letGo, placesBy, startBy } from '../panels/colourSums';
+import { numbered } from '../panels/format';
 import type { SceneSync, SolidPaint } from '../viewport/sceneSync';
 
 /** What the solids are coloured by (decision 0140): the colouring as it stands, the legends it gives, and every way to change it. */
@@ -99,7 +100,7 @@ export function useSolidColours(
         const legend = by && got.legends.find((l) => placesBy(got.colours.rules ?? [], by).some((k) => l.rules.includes(k)));
         if (legend) {
           const solids = legend.rows.reduce((n, r) => n + (r.key === 'no_value' ? 0 : r.solids), 0);
-          say(solids > 0 ? { text: `${solids.toLocaleString()} solids coloured by ${legend.field}${got.said.length ? `. ${got.said[0]}` : ''}` } : { text: got.said[0] ?? `No solid on show has a ${legend.field}`, error: true });
+          say(solids > 0 ? { text: `${numbered(solids, 'solid')} coloured by ${legend.field}${got.said.length ? `. ${got.said[0]}` : ''}` } : { text: got.said[0] ?? `No solid on show has a ${legend.field}`, error: true });
         }
       }
     } catch (e) {

@@ -18,7 +18,7 @@ import { focusPart, publishTrucks } from '@/workspace/scheduleSide';
 import { onTrucksSheet, showTrucksSheet, type TrucksSheet, trucksSheet } from '@/workspace/trucksSheet';
 import { cssColour } from './AnalyseView';
 import { alike, BlendCard, Box, escaped, partOf, Seconds, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
-import { fmt } from './format';
+import { fmt, numbered } from './format';
 import { Kept, type Worked } from './kept';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
@@ -659,7 +659,7 @@ function SteadyCard({ view, fleet, edit, colours, onUse, pick }: { view: Schedul
             >
               {WITHINS.map((w) => (
                 <option key={w} value={w}>
-                  {w} days of no limit
+                  {numbered(Number(w), 'day')} of no limit
                 </option>
               ))}
             </Select>
@@ -690,7 +690,7 @@ function SteadyCard({ view, fleet, edit, colours, onUse, pick }: { view: Schedul
                   <span className="text-muted-foreground">That's the fleet you have set.</span>
                 ) : (
                   <PanelButton variant="default" disabled={old} onClick={() => onUse(n)} title={fleet.dates.length > 1 ? `Holds ${n} from start to finish, in place of its ${fleet.dates.length} dates` : `Sets ${n} from start to finish`} data-slot="trucks-use">
-                    Use {n} trucks
+                    Use {numbered(n, 'truck')}
                   </PanelButton>
                 ))}
             </div>
@@ -739,7 +739,7 @@ function SteadyChart({ soonest, evenly, set, share, colours }: { soonest: Steady
               const t = said(s);
               return t ? [`${s === 'soonest' ? 'Needed soonest first' : 'Shared evenly'}: ${triedWords(t)}`] : [];
             });
-            return [`<b>${n} trucks</b>`, ...rows].join('<br/>');
+            return [`<b>${numbered(n, 'truck')}</b>`, ...rows].join('<br/>');
           },
         },
         xAxis: { type: 'value', name: 'trucks, held steady', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: muted, fontSize: 11 }, min: every.length ? Math.min(...every) : 0, max: every.length ? Math.max(...every) : 1, minInterval: 1, axisLabel: { color: muted, fontSize: 11, hideOverlap: true }, axisLine: { lineStyle: { color: line } }, splitLine: { show: false } },

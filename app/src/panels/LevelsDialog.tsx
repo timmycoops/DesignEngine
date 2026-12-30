@@ -4,6 +4,7 @@ import { tableModel, type TableLevel, type TableModelView } from '@/bridge';
 import { Choice, IconButton, KitDialog, KitSheet, type Menu, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, saidOf, Select, TextButton, TextInput, warning } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 import { cn } from 'cn';
+import { numbered } from './format';
 import {
   addFromData,
   addLevel,
@@ -78,7 +79,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
     setPicked([]);
     setDraft(null);
   };
-  // A position as the table holds it now: its rows and the first row holding it; undefined for one typed since.
+  // A position as the table holds it now: its rows and the first row holding it (a seam's place down the blocks); undefined for one typed since.
   const known = (level: string, word: string, of: 'rows_at' | 'first_at') => {
     const i = view?.levels.findIndex((l) => l.name === level) ?? -1;
     const k = i < 0 ? -1 : (view?.levels[i].positions ?? []).indexOf(word);
@@ -189,7 +190,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
   const free = (view?.words ?? []).filter((w) => !levels.some((l) => l.name === w));
   const copySide = async () => {
     await navigator.clipboard.writeText(sideBySideTsv(levels));
-    setSaid(ok(`${levels.length} levels copied side by side: paste them into Excel.`));
+    setSaid(ok(`${numbered(levels.length, 'level')} copied side by side: paste them into Excel.`));
   };
   const set = async () => {
     try {

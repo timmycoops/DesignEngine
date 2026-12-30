@@ -4,6 +4,7 @@ import { type ColumnAs, type CsvColumnSeen, type CsvMapping, type CsvPreview, ty
 import { IconButton, KitDialog, ok, PanelButton, type Said, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
+import { numbered } from './format';
 
 /**
  * The mapping step (CSV mapping plan, decision 0124, decisions 1 to 7): before a CSV is read into a table, every column
@@ -73,7 +74,7 @@ export function CsvMappingDialog({ table, source, onClose }: { table: { id: stri
           </>
         )
       }
-      line={preview ? `${preview.rows.toLocaleString('en-AU')} rows · ${preview.columns.length} columns. Each column, what it becomes: the levels group the rows, top down; the fields are what each row carries.` : 'Reading the file…'}
+      line={preview ? `${numbered(preview.rows, 'row')} · ${numbered(preview.columns.length, 'column')}. Each column, what it becomes: the levels group the rows, top down; the fields are what each row carries.` : 'Reading the file…'}
       aside={'at' in source ? 'Read again through this mapping, and kept for Read it again.' : 'Kept with the input: Read it again maps the same way. Its mapping…, on the input’s right-click, opens this again.'}
       foot={
         <>
@@ -169,7 +170,7 @@ function Chain({ preview, mapping, change }: { preview: CsvPreview; mapping: Csv
           .filter((l) => l.filled_by)
           .map((l) => `${l.nodes.toLocaleString('en-AU')} ${l.level}`)
           .join(' · ')}
-        {preview.levels.length > 0 && ` → ${preview.leaves.toLocaleString('en-AU')} leaves`}
+        {preview.levels.length > 0 && ` → ${numbered(preview.leaves, 'leaf', 'leaves')}`}
       </div>
       <ul className="mt-1 space-y-0.5" data-slot="csv-map-checks">
         {preview.checks.map((c) => (
@@ -270,7 +271,7 @@ function Detail({ seen, preview, onAs }: { seen: CsvColumnSeen; preview: CsvPrev
         </datalist>
         <span className="text-muted-foreground">
           {nodes !== undefined ? `${nodes.toLocaleString('en-AU')} node${nodes === 1 ? '' : 's'}` : ''}
-          {seen.filled < preview.rows ? `, ${(preview.rows - seen.filled).toLocaleString('en-AU')} rows blank` : ''}
+          {seen.filled < preview.rows ? `, ${numbered(preview.rows - seen.filled, 'row')} blank` : ''}
         </span>
       </div>
     );
@@ -350,7 +351,7 @@ function Tree({ preview }: { preview: CsvPreview }) {
         {preview.tree.map((n, i) => (
           <div key={i} className={cn('flex justify-between gap-2 whitespace-nowrap px-2', n.depth === 0 && 'bg-primary/10')} style={{ paddingLeft: 8 + n.depth * 12 }} data-slot="csv-map-node" data-depth={n.depth}>
             <span className={cn('truncate', !n.word && 'text-warning')}>{n.word || '(none)'}</span>
-            <span className="tabular-nums text-muted-foreground">{n.total !== null ? n.total.toLocaleString('en-AU', { maximumFractionDigits: 0 }) : `${n.rows} rows`}</span>
+            <span className="tabular-nums text-muted-foreground">{n.total !== null ? n.total.toLocaleString('en-AU', { maximumFractionDigits: 0 }) : numbered(n.rows, 'row')}</span>
           </div>
         ))}
         {preview.more_nodes > 0 && <div className="px-2 text-muted-foreground">… {preview.more_nodes.toLocaleString('en-AU')} more</div>}

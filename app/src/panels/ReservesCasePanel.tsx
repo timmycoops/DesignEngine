@@ -2,6 +2,7 @@ import { Box, Braces, RotateCw, Save, Settings2, Undo2 } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type CaseState, caseState, type CaseStepView, type ColumnSteps, type ColumnUnit, type DataflowState, objectDetails, type ParameterTable, reservesCaseStep, reservesColumn, reservesColumnTrace, reservesRerunParams, reservesSolids } from '@/bridge';
 import { openItem, openSettings, setTableView, viewBeside } from '@/workspace/tablesSide';
+import { numbered } from './format';
 import { runTableSteps } from './tableRun';
 import { Disclosure, ok, PanelHead, refused, type Said, SaidLine, StatusBadge, TextButton } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
@@ -357,7 +358,7 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
   const writes = cell ? writesByFolder(cell.writes ?? []) : [];
   const balance = shown?.balance;
   // The open case's own tip on its pill (decision 4 and 7): its blocks, seam model and steps, said once.
-  const caseMore = column && shown ? `${shown.columns} block columns · ${column.model ?? "the run's own seam stack"}, ${column.horizons} horizons · ${shown.steps.length} steps` : '';
+  const caseMore = column && shown ? `${numbered(shown.columns, 'block column')} · ${column.model ?? "the run's own seam stack"}, ${numbered(column.horizons, 'horizon')} · ${numbered(shown.steps.length, 'step')}` : '';
 
   // The step (decisions 8, 9 and 11).
   const stepPane = view && (

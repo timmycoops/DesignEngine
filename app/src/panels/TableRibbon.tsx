@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, type RefObject, useLayoutEffect, useRef } from 'react';
 import { cn } from 'cn';
 
 /**
@@ -26,6 +26,7 @@ export interface RibbonTabOf<T extends string> {
  * `after` the tabs (what a run said).
  */
 export function TableRibbon<T extends string = RibbonTab>({ tab, onTab, children, tabs, label = "The table's ribbon", after }: { tab: T; onTab: (tab: T) => void; children: ReactNode; tabs?: readonly RibbonTabOf<T>[]; label?: string; after?: ReactNode }) {
+  const row = useRibbonFit();
   const shown = tabs ?? (TABS as unknown as readonly RibbonTabOf<T>[]);
   return (
     <div className="shrink-0 border-b border-border bg-card" data-slot="table-ribbon" data-tab={tab}>
@@ -51,17 +52,50 @@ export function TableRibbon<T extends string = RibbonTab>({ tab, onTab, children
         </div>
         {after && <div className="ml-3 flex min-w-0 items-center">{after}</div>}
       </div>
-      <div role="tabpanel" className="flex min-h-[4.75rem] items-stretch overflow-x-auto border-t border-border bg-background px-1" data-slot="table-ribbon-row">
+      <div ref={row} role="tabpanel" className="ribbon-fit flex min-h-[4.75rem] items-stretch overflow-x-auto border-t border-border bg-background px-1" data-slot="table-ribbon-row">
         {children}
       </div>
     </div>
   );
 }
 
-/** A group of the ribbon: its controls in a row or two, its name under them. */
-export function RibbonGroup({ name, children, slot, className }: { name: string; children: ReactNode; slot?: string; className?: string }) {
+/**
+ * A ribbon's row kept inside the window: with no room for it all, first its spaces close up and the groups that fold
+ * (the scenarios' New, Copy, Rename, Delete) drop their words, then every button does, its name on hover; past that the
+ * words come back and it goes on to a second row. How tight is on the row's `data-tight` (none, 1, 2, 3), its styles in
+ * app.css.
+ */
+export function useRibbonFit(): RefObject<HTMLDivElement | null> {
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const fit = () => {
+      delete el.dataset.tight;
+      for (const tight of ['1', '2', '3']) {
+        if (el.scrollWidth <= el.clientWidth + 1) return;
+        el.dataset.tight = tight;
+      }
+    };
+    fit();
+    // The window's width, and a page's own groups put in or taken out. The row's own box is no guide to the first: it
+    // shrinks as the row tightens, so what holds it is watched.
+    const size = new ResizeObserver(fit);
+    if (el.parentElement) size.observe(el.parentElement);
+    const inside = new MutationObserver(fit);
+    inside.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => {
+      size.disconnect();
+      inside.disconnect();
+    };
+  }, []);
+  return row;
+}
+
+/** A group of the ribbon: its controls in a row or two, its name under them; `folds` for buttons known by their icons, which lose their words first. */
+export function RibbonGroup({ name, children, slot, className, folds = false }: { name: string; children: ReactNode; slot?: string; className?: string; folds?: boolean }) {
   return (
-    <div role="group" aria-label={name} className="flex shrink-0 flex-col border-r border-border px-2 pt-1.5 last:border-r-0" data-slot={slot ?? 'ribbon-group'} data-group={name}>
+    <div role="group" aria-label={name} className="flex shrink-0 flex-col border-r border-border px-2 pt-1.5 last:border-r-0" data-slot={slot ?? 'ribbon-group'} data-group={name} data-folds={folds ? '' : undefined}>
       <div className={cn('flex flex-1 flex-col justify-center gap-1', className)}>{children}</div>
       <div className="pb-0.5 text-center text-[10px] text-muted-foreground">{name}</div>
     </div>
@@ -115,7 +149,7 @@ export function RibbonButton({
     >
       {icon}
       {/* Long words wrap to a second line under the icon, as the prototype's "Show its solids" does. */}
-      <span className="flex max-w-[4.25rem] items-center justify-center gap-0.5 text-center leading-[1.15] whitespace-normal">{children}</span>
+      <span data-ribbon-words="" className="flex max-w-[4.25rem] items-center justify-center gap-0.5 text-center leading-[1.15] whitespace-normal">{children}</span>
       {badge && <span className="absolute top-0.5 right-0.5">{badge}</span>}
     </button>
   );

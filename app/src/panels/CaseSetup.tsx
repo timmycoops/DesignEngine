@@ -6,6 +6,7 @@ import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import type { Attributes } from '../filters';
+import { numbered } from './format';
 import { useGoneNames } from './goneNames';
 import { coalOf } from './newCase';
 import { countWords, foldsNames } from './reservesCase';
@@ -429,7 +430,7 @@ function RunOn({ view, save }: { view: SetupView; save: Save }) {
         </>
       ) : (
         <div>
-          The {b.named} blocks named.{' '}
+          The {numbered(b.named, 'block')} named.{' '}
           <TextButton tone="primary"
             title="Take every solid on these blocks' layers, so a block added to one is taken up"
             onClick={() =>
@@ -469,7 +470,7 @@ function RunOn({ view, save }: { view: SetupView; save: Save }) {
           ))}
         </Select>
       </div>
-      {view.own_rows > 0 && <div className="text-muted-foreground">{view.own_rows} rows of its own, read before every table.</div>}
+      {view.own_rows > 0 && <div className="text-muted-foreground">{numbered(view.own_rows, 'row')} of its own, read before every table.</div>}
     </SetupPart>
   );
 }
@@ -519,7 +520,7 @@ function InputMapping({ view, tables, save }: { view: SetupView; tables: { id: s
         </Select>,
       )}
       <div className="text-warning">
-        {shown.rows} rows, a row a piece: volumes imported from {shown.table.name}, not measured from solids.
+        {numbered(shown.rows, 'row')}, a row a piece: volumes imported from {shown.table.name}, not measured from solids.
       </div>
       {row('volume', pick('The volume column', input.map.volume, numbers, (v) => setMap((m) => (m.volume = v), 'Volume column'), 'pick a column'))}
       {row('thickness', pick('The thickness column', input.map.thickness, numbers, (v) => setMap((m) => (v ? (m.thickness = v) : delete m.thickness), 'Thickness column'), 'volume over area'))}
@@ -723,7 +724,7 @@ function Fields({ view, save }: { view: SetupView; save: Save }) {
       <div className="flex items-center gap-2">
         <CellInput className="w-48 border-input" value={find} label="Find a field" placeholder="Find a field…" onChange={setFind} />
         <span className="text-muted-foreground">
-          {view.fields.length} fields, {own} the table's own.
+          {numbered(view.fields.length, 'field')}, {own} the table's own.
         </span>
         {!find && foldsNames(view.fields.length) && (
           <Disclosure open={all} onToggle={() => setAll((a) => !a)} slot="setup-fields-all">

@@ -44,16 +44,19 @@
 
 /* Light by default (Two sides plan, decision E): white panels on a faint grey, grey hairlines, the gold kept for
    what is active or picked, deeper than in the dark look so it reads on white. The same meanings in both looks:
-   gold picked, orange warning, blue edited, red refused, green valid. The view's own colours are in
+   gold picked, orange warning, blue edited, red refused, green valid. Each reads as small text at 4.5 to 1 or more on
+   the page and on a 15 % tint of itself, white words on it too (tests/look.test.mjs). The view's own colours are in
    viewport/look.ts. */
 :root {
+    /* The browser's own parts (scroll bars, date boxes) go with the look, whoever changes the class. */
+    color-scheme: light;
     --background: oklch(0.99 0.002 250);
     --foreground: oklch(0.25 0.015 250);
     --card: oklch(1 0 0);
     --card-foreground: oklch(0.25 0.015 250);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.25 0.015 250);
-    --primary: oklch(0.6 0.13 75);
+    --primary: oklch(0.51 0.113 72);
     --primary-foreground: oklch(1 0 0);
     --secondary: oklch(0.955 0.005 250);
     --secondary-foreground: oklch(0.25 0.015 250);
@@ -61,19 +64,19 @@
     --muted-foreground: oklch(0.47 0.014 250);
     --accent: oklch(0.93 0.008 250);
     --accent-foreground: oklch(0.2 0.015 250);
-    --destructive: oklch(0.55 0.19 25);
+    --destructive: oklch(0.52 0.19 25);
     --border: oklch(0.9 0.006 250);
     --input: oklch(0.86 0.008 250);
-    --ring: oklch(0.6 0.13 75 / 55%);
+    --ring: oklch(0.51 0.113 72 / 55%);
     --selection: oklch(0.8 0.12 85 / 24%);
-    --ok: oklch(0.52 0.13 150);
-    --warning: oklch(0.6 0.16 50);
+    --ok: oklch(0.49 0.12 150);
+    --warning: oklch(0.52 0.145 47);
     --edited: oklch(0.5 0.14 250);
     --coal: oklch(0.25 0.005 250);
     --waste: oklch(0.62 0.05 60);
     /* The tab strips and the faintest words; the view's ground, behind the canvas while it starts. */
     --strip: oklch(0.955 0.005 250);
-    --faint-foreground: oklch(0.6 0.01 250);
+    --faint-foreground: oklch(0.53 0.012 250);
     --view-background: #e8ecf1;
     /* A path as text (0133): its set words, what follows them, and a place's levels down from the strip. */
     --path-word: oklch(0.48 0.18 305);
@@ -86,6 +89,7 @@
 /* Dark, as a setting saved on this machine: panels beside a dark viewport. Slate greys, with the gold accent for
    what is active or selected (the viewport draws the selected string in the same gold). */
 .dark {
+    color-scheme: dark;
     --background: oklch(0.2 0.015 250);
     --foreground: oklch(0.93 0.005 250);
     --card: oklch(0.23 0.015 250);
@@ -117,7 +121,7 @@
     --path-option: oklch(0.8 0.1 180);
     --path-top: oklch(0.79 0.11 250);
     --path-block: oklch(0.81 0.12 75);
-    --faint-foreground: oklch(0.55 0.012 250);
+    --faint-foreground: oklch(0.62 0.012 250);
     --view-background: #161e29;
     --radius: 0.5rem;
 }
@@ -181,6 +185,32 @@
 .dockview-theme-dark .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab,
 .dockview-theme-light .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
   box-shadow: inset 0 2px 0 var(--primary);
+}
+
+/* A ribbon's row with no room for it all (`useRibbonFit`): 1, its spaces closed up and the groups that fold down to
+   their icons; 2, every button down to its icon, its words still there to a screen reader and on hover; 3, on to a
+   second row, the words back. */
+.ribbon-fit[data-tight='3'] {
+  flex-wrap: wrap;
+}
+/* What only holds a page's groups steps aside, so they wrap one by one. */
+.ribbon-fit[data-tight='3'] :has([data-group]) {
+  display: contents;
+}
+.ribbon-fit[data-tight] [role='group'] {
+  padding-inline: 4px;
+}
+.ribbon-fit[data-tight] [data-ribbon-button] {
+  min-width: 2.25rem;
+  padding-inline: 2px;
+}
+.ribbon-fit[data-tight] [data-folds] [data-ribbon-words],
+.ribbon-fit[data-tight='2'] [data-ribbon-words] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* What the cursor will snap to, beside it over the viewport. */

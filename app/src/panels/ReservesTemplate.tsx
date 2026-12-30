@@ -6,6 +6,7 @@ import { cn } from 'cn';
 import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
 import { setTableView } from '@/workspace/tablesSide';
+import { numbered } from './format';
 import { openSheet } from './tableLook';
 import { blocksFitting } from './newCase';
 import { STARTER_CHECK } from './checks';
@@ -197,7 +198,7 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
                   {layers.length === 0 && <option value="">No design layer has solids yet</option>}
                   {layers.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {l.name} ({l.count.toLocaleString('en-AU')} solids)
+                      {l.name} ({numbered(l.count, 'solid')})
                     </option>
                   ))}
                 </Select>
