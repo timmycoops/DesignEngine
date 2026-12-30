@@ -79,7 +79,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
     setPicked([]);
     setDraft(null);
   };
-  // A position as the table holds it now: its rows and the first row holding it; undefined for one typed since.
+  // A position as the table holds it now: its rows and the first row holding it (a seam's place down the blocks); undefined for one typed since.
   const known = (level: string, word: string, of: 'rows_at' | 'first_at') => {
     const i = view?.levels.findIndex((l) => l.name === level) ?? -1;
     const k = i < 0 ? -1 : (view?.levels[i].positions ?? []).indexOf(word);

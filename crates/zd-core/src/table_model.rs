@@ -551,8 +551,8 @@ pub fn bench_place(n: &str) -> (u8, f64) {
     }
 }
 
-/// Values of a level in the order a table first lists them: a seam as the run wrote it (the stack's order, top down), a
-/// bench top down by its RL, any other level in natural order (B2 before B10). Empty values left out.
+/// Values of a level in the order a table first lists them: a seam as given (its order comes from the blocks,
+/// [`seams_down_the_blocks`]), a bench top down by its RL, any other level in natural order (B2 before B10). Empty values left out.
 pub fn in_level_order(level: &str, mut values: Vec<String>) -> Vec<String> {
     values.retain(|v| !v.is_empty());
     if is_seam_level(level) {
@@ -567,6 +567,66 @@ pub fn in_level_order(level: &str, mut values: Vec<String>) -> Vec<String> {
         values.sort_by(|a, b| natural(a, b));
     }
     values
+}
+
+/// The seams of a table in one order, top down (0111 decision 1): the order each block lists its own in, put together, so
+/// a first strip at the subcrop, with only the deep seams, doesn't set it. Those in `kept` stay in their order, and a new
+/// one goes where the blocks have it among them. Two seams no block orders go by the first met, a kept one before a new;
+/// where blocks disagree, the one the fewest have something above.
+pub fn seams_down_the_blocks(kept: &[String], blocks: &[Vec<&str>]) -> Vec<String> {
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    let mut seams: Vec<&str> = Vec::new();
+    for w in kept.iter().map(String::as_str).chain(blocks.iter().flatten().copied()) {
+        at.entry(w).or_insert_with(|| {
+            seams.push(w);
+            seams.len() - 1
+        });
+    }
+    // How many blocks have one seam straight above another.
+    let mut above: Vec<BTreeMap<usize, usize>> = vec![BTreeMap::new(); seams.len()];
+    for block in blocks {
+        for pair in block.windows(2) {
+            let (a, b) = (at[pair[0]], at[pair[1]]);
+            if a != b && (a >= kept.len() || b >= kept.len()) {
+                *above[b].entry(a).or_default() += 1;
+            }
+        }
+    }
+    let mut left: Vec<usize> = (0..seams.len()).collect();
+    let mut out = Vec::with_capacity(seams.len());
+    while !left.is_empty() {
+        let next_kept = left[0];
+        let (place, &seam) = left
+            .iter()
+            .enumerate()
+            .filter(|&(_, &s)| s >= kept.len() || s == next_kept)
+            .min_by_key(|&(_, &s)| (above[s].values().sum::<usize>(), s))
+            .expect("one left");
+        left.remove(place);
+        for a in &mut above {
+            a.remove(&seam);
+        }
+        out.push(seams[seam].to_string());
+    }
+    out
+}
+
+/// Each block's own seams in the order its rows list them, each once: a block is the levels above the seam level `seam`,
+/// or those below it where it's the top one.
+fn seams_by_block(words: &[Vec<String>], seam: usize) -> Vec<Vec<&str>> {
+    let of = if seam == 0 { &words[1..] } else { &words[..seam] };
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    let mut at: HashMap<Vec<&str>, usize> = HashMap::new();
+    for (row, w) in words[seam].iter().enumerate().filter(|(_, w)| !w.is_empty()) {
+        let b = *at.entry(of.iter().map(|l| l[row].as_str()).collect()).or_insert_with(|| {
+            blocks.push(Vec::new());
+            blocks.len() - 1
+        });
+        if !blocks[b].contains(&w.as_str()) {
+            blocks[b].push(w);
+        }
+    }
+    blocks
 }
 
 /// Whether a level is the seam one: what columns stack under. The one test of it, for a table's levels and a
@@ -698,27 +758,67 @@ impl Table {
     }
 
     /// Keeps the positions of the table's levels up to date with its rows (decision 1); a table with no levels stays
-    /// with none. A word a row holds that an Open level's positions haven't is added at the end, in that level's order,
-    /// and returned (level, word), so a run or an import can say so; none is dropped. A Fixed level's list is never
+    /// with none. A word a row holds that an Open level's positions haven't is added at the end, in that level's order, a
+    /// seam where the blocks have it ([`seams_down_the_blocks`]), and returned (level, word), so a run or an import can
+    /// say so; none is dropped and none already listed moves. A Fixed level's list is never
     /// added to (decision 0119): its words off the list are [`Table::off_lists`].
     pub fn sync_levels(&mut self) -> Vec<(String, String)> {
         let mut added = Vec::new();
         let words = self.level_words();
-        for (level, words) in self.levels.iter_mut().zip(words) {
+        for (i, level) in self.levels.iter_mut().enumerate() {
             if level.fixed {
                 continue;
             }
             let mut seen: Vec<String> = Vec::new();
-            for w in words {
-                if !w.is_empty() && !level.positions.contains(&w) && !seen.contains(&w) {
-                    seen.push(w);
+            for w in &words[i] {
+                if !w.is_empty() && !level.positions.contains(w) && !seen.contains(w) {
+                    seen.push(w.clone());
                 }
+            }
+            if is_seam_level(&level.name) && !seen.is_empty() {
+                let order = seams_down_the_blocks(&level.positions, &seams_by_block(&words, i));
+                added.extend(order.iter().filter(|w| seen.contains(w)).map(|w| (level.name.clone(), w.clone())));
+                level.positions = order;
+                continue;
             }
             let new = in_level_order(&level.name, seen);
             added.extend(new.iter().map(|w| (level.name.clone(), w.clone())));
             level.positions.extend(new);
         }
         added
+    }
+
+    /// Each seam level's words as the blocks list them, top down, whatever its list says: what Levels… puts it in as the
+    /// data brings them. Empty for any other level.
+    pub fn seams_as_the_blocks_list_them(&self) -> Vec<Vec<String>> {
+        if !self.levels.iter().any(|l| is_seam_level(&l.name)) {
+            return vec![Vec::new(); self.levels.len()];
+        }
+        let words = self.level_words();
+        self.levels.iter().enumerate().map(|(i, l)| if is_seam_level(&l.name) { seams_down_the_blocks(&[], &seams_by_block(&words, i)) } else { Vec::new() }).collect()
+    }
+
+    /// A seam level whose list is only the order its words were first met in, which the blocks don't agree with, and two
+    /// of its seams the wrong way round (the level, the one listed above, the one the blocks have above it): how every
+    /// list was made before 30 December 2026. One a planner has put in any other order is theirs, and never said.
+    pub fn seams_as_first_met(&self) -> Option<(String, String, String)> {
+        let i = self.levels.iter().position(|l| is_seam_level(&l.name) && l.positions.len() > 1)?;
+        let (words, list) = (self.level_words(), &self.levels[i].positions);
+        let mut met: Vec<&String> = Vec::new();
+        for w in words[i].iter().filter(|w| !w.is_empty()) {
+            if !met.contains(&w) {
+                met.push(w);
+            }
+        }
+        if !met.iter().copied().eq(list.iter()) {
+            return None;
+        }
+        let blocks = seams_by_block(&words, i);
+        let order = seams_down_the_blocks(&[], &blocks);
+        let place: HashMap<&str, usize> = list.iter().enumerate().map(|(k, w)| (w.as_str(), k)).collect();
+        // Only a pair the blocks really have the other way round: where they say nothing either order will do.
+        let own: BTreeSet<(&str, &str)> = blocks.iter().flat_map(|b| b.windows(2).map(|p| (p[0], p[1]))).collect();
+        order.windows(2).map(|p| (p[0].as_str(), p[1].as_str())).chain(own.iter().copied()).find(|(a, b)| place[a] > place[b] && own.contains(&(*a, *b)) && !own.contains(&(*b, *a))).map(|(a, b)| (self.levels[i].name.clone(), b.to_string(), a.to_string()))
     }
 
     /// The words rows hold for each Fixed level that aren't on its list (decision 0119), a row with none for it among
@@ -1472,6 +1572,51 @@ mod tests {
         let unordered = kept.neighbours(&[]);
         assert_eq!(name(unordered[at("3_B2_U")].below), Some("3_B2_L"));
         assert_eq!(name(unordered[at("3_B2_L")].below), Some("3_B2_OB"));
+    }
+
+    /// Rows of strip, block and seam, in the order given.
+    fn stacked(rows: &[(&str, &str, &str)]) -> Table {
+        let col = |k: usize| rows.iter().map(|r| Some([r.0, r.1, r.2][k].to_string())).collect();
+        let mut t = Table { columns: vec![TableColumn::text("strip", col(0)), TableColumn::text("block", col(1)), TableColumn::text("seam", col(2))], ..Default::default() };
+        t.levels_from_words();
+        t
+    }
+
+    #[test]
+    fn seams_go_by_every_blocks_own_order_not_the_first_strips() {
+        // Strip 1 is at the subcrop: only the overburden and the lowest seam. By hand the stack is OB, U, M, L.
+        let rows = [("1", "B1", "OB"), ("1", "B1", "L"), ("2", "B1", "OB"), ("2", "B1", "M"), ("2", "B1", "L"), ("3", "B1", "OB"), ("3", "B1", "U"), ("3", "B1", "M"), ("3", "B1", "L")];
+        let mut t = stacked(&rows);
+        assert_eq!(t.positions("seam").unwrap(), ["OB", "U", "M", "L"]);
+        assert_eq!(t.seams_as_first_met(), None);
+        // The same rows with strip 3 brought by a later run: its new seam goes in where its block has it.
+        let mut later = stacked(&rows[..5]);
+        assert_eq!(later.positions("seam").unwrap(), ["OB", "M", "L"]);
+        later.columns = t.columns.clone();
+        assert_eq!(later.sync_levels(), vec![("strip".to_string(), "3".to_string()), ("seam".to_string(), "U".to_string())]);
+        assert_eq!(later.positions("seam").unwrap(), ["OB", "U", "M", "L"]);
+        // A list as it used to be made is told, with a pair to look at, and put right as the blocks list it.
+        t.levels[2].positions = ["OB", "L", "M", "U"].map(String::from).to_vec();
+        assert!(t.sync_levels().is_empty(), "a list already kept never moves by itself");
+        assert_eq!(t.seams_as_first_met(), Some(("seam".into(), "M".into(), "U".into())));
+        assert_eq!(t.seams_as_the_blocks_list_them()[2], ["OB", "U", "M", "L"]);
+        // One in any other order is the planner's, and nothing is said of it.
+        t.levels[2].positions = ["L", "OB", "M", "U"].map(String::from).to_vec();
+        assert_eq!(t.seams_as_first_met(), None);
+    }
+
+    #[test]
+    fn seams_no_block_orders_and_blocks_that_disagree_still_give_every_seam_once() {
+        // No block has both U and L, so either could be on top: they stay as met, and nothing's said.
+        let t = stacked(&[("1", "B1", "OB"), ("1", "B1", "L"), ("2", "B1", "OB"), ("2", "B1", "U")]);
+        assert_eq!(t.positions("seam").unwrap(), ["OB", "L", "U"]);
+        assert_eq!(t.seams_as_first_met(), None);
+        // Two blocks have U over L and one has it under: the two win.
+        let t = stacked(&[("1", "B1", "L"), ("1", "B1", "U"), ("2", "B1", "U"), ("2", "B1", "L"), ("3", "B1", "U"), ("3", "B1", "L")]);
+        assert_eq!(t.positions("seam").unwrap(), ["U", "L"]);
+        // Kept seams stay as they are though every block has them the other way; the new one goes in under U.
+        let blocks = [vec!["U", "M", "L"], vec!["U", "L"]];
+        assert_eq!(seams_down_the_blocks(&["L".into(), "U".into()], &blocks), ["L", "U", "M"]);
     }
 
     #[test]
