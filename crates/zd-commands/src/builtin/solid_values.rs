@@ -20,7 +20,7 @@ use zd_sched::trucks::{CYCLE_BY, FLEET, HOURS, WAITED, WANTED};
 use super::schedule::{NOWHERE_ROWS_ATTRIBUTE, rows_from_words};
 use super::schedule_cases::coal_and_waste;
 use super::schedule_costs::Costing;
-use super::schedule_dumps::{block_rows, filled_of};
+use super::schedule_dumps::{block_rows, fill_numbers, filled_of};
 use super::schedule_fields::leaf_rows;
 use super::schedule_groups::schedule_groups;
 use super::schedule_held::{Measured, SetupCache};
@@ -734,7 +734,7 @@ impl<'a> Moved<'a> {
         for r in 0..run.tasks.leaf.len() {
             *done.entry((row_of[run.tasks.leaf[r] as usize], run.tasks.process[r])).or_default() += run.tasks.done[r];
         }
-        let (tipped, room) = self.filled.map(|(_, f)| (numbers(f, "Tipped"), numbers(f, "Room"))).unwrap_or_default();
+        let (tipped, room) = self.filled.map(|(_, f)| (fill_numbers(f, "Tipped"), fill_numbers(f, "Room"))).unwrap_or_default();
 
         let of = |k: usize| -> u32 {
             if self.on_a_dump(k) {

@@ -325,3 +325,7 @@ scenario, so on a project with its solids each table script run pays a walk of t
   it is cheap on the large mine.
 - A scenario's table name in a script has the `›` sign between the scenario and the part, as the tree shows it; a
   table the planner named so themselves is read first.
+- A level or grouping may be called anything (2026-12-30). One named as a column of the output's own (Unit, Process, Start,
+  Finish, Hours, Rate, Why, and those for paths, trucks and dumps) is written `Unit (level)` in the output table and read
+  back as Unit everywhere else (`periods::level_column`). In the dumps' fill table it's the fill's own column that gives
+  way, `Full (dump)`. Before, the run was refused once it had finished working.

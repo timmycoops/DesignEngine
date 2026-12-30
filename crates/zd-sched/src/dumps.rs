@@ -584,22 +584,29 @@ impl Dumps {
         })
     }
 
-    /// How each dump block filled, a row each: its levels, its room and what went in, and when it opened, was first
+    /// How each dump block filled, a row each (a column a level already has the name of as [`fill_column`] says): its levels, its room and what went in, and when it opened, was first
     /// tipped into and was full, or why it wasn't used.
     pub fn table(&self, plan: &Plan, fills: &[Fill]) -> Table {
         let hour = |f: &dyn Fn(&Fill) -> Option<f64>| fills.iter().map(|x| f(x).map(|h| when(self.line.at(h)))).collect::<Vec<_>>();
+        let own = |name: &str| fill_column(&self.levels, name);
         let mut columns: Vec<TableColumn> = self.levels.iter().enumerate().map(|(k, l)| TableColumn::text(l, self.words.iter().map(|w| Some(w[k].clone()).filter(|w| !w.is_empty())).collect())).collect();
-        columns.push(TableColumn::adding("Room", "m³", FieldRule::AddsUp, self.room.iter().map(|x| Some(*x)).collect()));
-        columns.push(TableColumn::adding("Tipped", "m³", FieldRule::AddsUp, fills.iter().map(|f| Some(f.loose)).collect()));
-        columns.push(TableColumn::text("Opened", hour(&|f| f.opened)));
-        columns.push(TableColumn::text("First load", hour(&|f| f.first)));
-        columns.push(TableColumn::text("Last load", hour(&|f| f.last)));
-        columns.push(TableColumn::text("Full", hour(&|f| f.full)));
-        columns.push(TableColumn::text("Why", fills.iter().map(|f| self.why(plan, f)).collect()));
+        columns.push(TableColumn::adding(&own("Room"), "m³", FieldRule::AddsUp, self.room.iter().map(|x| Some(*x)).collect()));
+        columns.push(TableColumn::adding(&own("Tipped"), "m³", FieldRule::AddsUp, fills.iter().map(|f| Some(f.loose)).collect()));
+        columns.push(TableColumn::text(&own("Opened"), hour(&|f| f.opened)));
+        columns.push(TableColumn::text(&own("First load"), hour(&|f| f.first)));
+        columns.push(TableColumn::text(&own("Last load"), hour(&|f| f.last)));
+        columns.push(TableColumn::text(&own("Full"), hour(&|f| f.full)));
+        columns.push(TableColumn::text(&own("Why"), fills.iter().map(|f| self.why(plan, f)).collect()));
         let mut table = Table { columns, ..Table::default() };
         table.start_levels(self.levels.iter().map(|l| zd_core::TableLevel::new(l)).collect());
         table
     }
+}
+
+/// A column of [`DumpTables::table`], as it's named beside the dumps' own levels: `Full`, or `Full (dump)` where a level is
+/// called that.
+pub fn fill_column(levels: &[String], name: &str) -> String {
+    if levels.iter().any(|l| l.trim().eq_ignore_ascii_case(name)) { format!("{name} (dump)") } else { name.to_string() }
 }
 
 /// The rows a place counted from a dump block's own words is; none where it's before the first. Past the last it's the

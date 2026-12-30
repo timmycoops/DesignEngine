@@ -194,6 +194,19 @@ pub(super) fn filled_of<'a>(project: &'a Project, schedule: &str) -> Option<(&'a
     if let Body::Table(t) = &o.body { Some((&**o, &**t)) } else { None }
 }
 
+/// A column of the filled table that says how a block filled, whatever the dumps' levels are called.
+fn fill_column(filled: &Table, name: &str) -> String {
+    zd_sched::dumps::fill_column(&filled.level_names(), name)
+}
+
+pub(super) fn fill_numbers(filled: &Table, name: &str) -> Vec<f64> {
+    numbers(filled, &fill_column(filled, name))
+}
+
+pub(super) fn fill_words(filled: &Table, name: &str) -> Vec<String> {
+    words(filled, &fill_column(filled, name))
+}
+
 /// Each dump block's words, a row of the filled table each.
 pub(super) fn block_rows(filled: &Table) -> Vec<Vec<String>> {
     let by_level = filled.level_words();
@@ -247,13 +260,13 @@ fn ran(project: &Project, run: &RunRead<'_>, name: &str) -> Option<DumpsRunView>
     let rows = block_rows(filled);
     let blocks = DumpBlocksView {
         name: rows.iter().map(|w| joined(w)).collect(),
-        room: numbers(filled, "Room"),
-        loose: numbers(filled, "Tipped"),
-        opened: words(filled, "Opened"),
-        first: words(filled, "First load"),
-        last: words(filled, "Last load"),
-        full: words(filled, "Full"),
-        why: words(filled, "Why"),
+        room: fill_numbers(filled, "Room"),
+        loose: fill_numbers(filled, "Tipped"),
+        opened: fill_words(filled, "Opened"),
+        first: fill_words(filled, "First load"),
+        last: fill_words(filled, "Last load"),
+        full: fill_words(filled, "Full"),
+        why: fill_words(filled, "Why"),
         ..DumpBlocksView::default()
     };
     let (groups, group) = grouped(&rows, &blocks.loose);
@@ -492,7 +505,7 @@ fn rise(project: &Project, object: &Object, t: &Table, filled: &Table, log: &Tab
             out.layers.push(layer);
         }
     }
-    let room = numbers(filled, "Room");
+    let room = fill_numbers(filled, "Room");
     let (to, loose) = (numbers(log, DUMP_ROW), numbers(log, LOOSE));
     let (start, finish) = (numbers(log, "Start hour"), numbers(log, "Finish hour"));
     let by = words(log, "Unit");
