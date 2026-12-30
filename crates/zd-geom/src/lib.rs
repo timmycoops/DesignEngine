@@ -27,6 +27,7 @@ mod tin;
 mod plan;
 mod project;
 mod ramp;
+mod covered;
 mod display_levels;
 mod ray;
 mod repair;
@@ -72,7 +73,8 @@ pub use orient::{OrientLog, SITES, Separation, boundary_loops, orient_patches, o
 pub use repair::{RepairLog, closed_as_written, repair_mesh};
 pub use rule::{EdgeRule, SolidRegion};
 pub use self_union::{UnionLog, self_union};
-pub use display_levels::{DisplayLevel, DisplayLevels, FEWEST_TRIANGLES, display_levels};
+pub use covered::{COVER_GAP, Cover};
+pub use display_levels::{DisplayLevel, DisplayLevels, FEWEST_TRIANGLES, display_levels, on_border};
 pub use ray::{PIECE_TRIANGLES, SurfaceRayCaster};
 pub use seam::{SeamLog, SeamSolid, build_seam_solid};
 pub use section_fill::{SectionFill, fill_between_lines, fill_section_loops};

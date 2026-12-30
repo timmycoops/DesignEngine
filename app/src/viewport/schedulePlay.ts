@@ -8,6 +8,7 @@
 import * as THREE from 'three/webgpu';
 import { abs, attribute, clamp, dot, float, fract, int, ivec2, length, max, min, mix, positionLocal, positionWorld, step, textureLoad, uniform, varying, vec2, vec3 } from 'three/tsl';
 import { GLOW_SECONDS, MIN_SECONDS, pairAt, type PlayTask, shownFinish, shownTasks, UnitTasks } from './playMotion';
+import { type Box, openFrom, type PieceSpan, pieceSpan } from './playPieces';
 import type { SolidFlags } from './solidFlags';
 
 /** Texels a row, as the solid flags have it. */
@@ -169,6 +170,7 @@ interface Extent {
   ay: number;
   alo: number;
   ahi: number;
+  box: Box;
 }
 
 /** Each solid's extent from a layer's full-detail chunks, walked once. */
@@ -196,7 +198,7 @@ export function solidExtents(group: THREE.Group, count: number): Extent[] {
   }
   return box.map(([x0, x1, y0, y1, z0, z1]) => {
     const alongX = x1 - x0 >= y1 - y0;
-    return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: (z0 + z1) / 2, zlo: z0, zhi: z1, ax: alongX ? 1 : 0, ay: alongX ? 0 : 1, alo: alongX ? x0 : y0, ahi: alongX ? x1 : y1 };
+    return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cz: (z0 + z1) / 2, zlo: z0, zhi: z1, ax: alongX ? 1 : 0, ay: alongX ? 0 : 1, alo: alongX ? x0 : y0, ahi: alongX ? x1 : y1, box: [x0, x1, y0, y1, z0, z1] };
   });
 }
 
@@ -219,6 +221,12 @@ export class PlayTable {
   reached = 0;
   /** Each solid's first start (hours), or -1 for one the run didn't reach. */
   readonly startOf: Float32Array;
+  /** The start and finish of each solid's last digging, Infinity for one never dug: when a piece of them is gone. */
+  private readonly lastStart: Float32Array;
+  private readonly lastFinish: Float32Array;
+  private readonly boxes: readonly Box[];
+  /** `openFrom` for the tasks as they are, worked out on the first ask. */
+  private opens: Float32Array | null = null;
   /** The solids with more than two tasks, played in steps: each one, where its tasks start in `starts` (and end, one on),
    * and the first of the two shown. None where they fold. */
   private many: { solid: Int32Array; from: Int32Array; starts: Float32Array; finishes: Float32Array; units: Float32Array; at: Int32Array } | null = null;
@@ -253,6 +261,9 @@ export class PlayTable {
     this.reachData = r.data;
     this.ids = flags.ids;
     this.startOf = new Float32Array(flags.ids.length);
+    this.lastStart = new Float32Array(flags.ids.length);
+    this.lastFinish = new Float32Array(flags.ids.length);
+    this.boxes = extents.map((e) => e.box);
     this.spans = t.data;
     this.unitData = u.data;
     this.middles = middles;
@@ -264,10 +275,14 @@ export class PlayTable {
   setTasks(tasksOf: (id: string) => SolidTasks | undefined, stepped = false): void {
     this.reached = 0;
     this.startOf.fill(-1);
+    this.opens = null;
     const all: { unit: number; start: number; finish: number; solid: number }[] = [];
     const many: { solid: number[]; from: number[]; tasks: SolidTasks['tasks'] } = { solid: [], from: [], tasks: [] };
     this.ids.forEach((id, k) => {
       const tasks = tasksOf(id)?.tasks ?? [];
+      const digs = tasks.filter((x) => x.digs !== false);
+      this.lastStart[k] = digs.length ? Math.max(...digs.map((x) => x.start)) : Infinity;
+      this.lastFinish[k] = digs.length ? Math.max(...digs.map((x) => x.finish)) : Infinity;
       // Steps have no units to pin over a block, so none are listed.
       if (!stepped) for (const task of tasks) all.push({ ...task, solid: k });
       if (stepped && tasks.length > 2) {
@@ -405,6 +420,12 @@ export class PlayTable {
       out.at.push(m.x, m.y);
       out.reach = Math.max(out.reach, axes[4 * k + 3] - axes[4 * k + 2]);
     });
+  }
+
+  /** When a mesh's solids can show: a face against another from the first start of either, and until the last is dug. */
+  spanOf(mesh: THREE.Mesh): PieceSpan {
+    this.opens ??= openFrom(this.boxes, this.startOf);
+    return pieceSpan(this.solidsIn(mesh), this.opens, this.lastStart, this.lastFinish);
   }
 
   /** The first start of any solid in a mesh (Infinity for none): a tile's shared walls are needed from then on. */

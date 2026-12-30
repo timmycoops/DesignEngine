@@ -417,7 +417,8 @@ export async function checkSelect(viewport: Viewport, log: (line: string) => voi
     );
     viewport.fitView();
     await settle();
-    const centre: [number, number] = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+    // The middle of the surface, not of the view: with the strings about it, the view's own middle can be off it.
+    const centre = screen([gx + side / 2, gy + side / 2, 95]);
     const coarsePick = await viewport.pickPoint?.(centre[0], centre[1]);
     viewport.setDetail(0, false);
     await settle();

@@ -18,9 +18,12 @@ import { RisingTable } from './risingDumps';
 import { WayOutLayer } from './wayOut';
 import type { WayOut } from './wayOutShape';
 import type { Rise } from './playMotion';
+import { pitLights, PitLook, tagSolids } from './pitLook';
+import { type PieceSpan, pieceGone } from './playPieces';
 import { begunBy, goneBy, paintPalette, play, PLAY_LOOKS, PlayTable, type RampGround, setPlayLook, setPlaySpeed, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
+import { ViewMarks } from './viewMarks';
 import { view } from './look';
-import type { DecodedLevels } from './levels';
+import type { ChunkLevel, DecodedLevels } from './levels';
 
 interface GpuAdapterLike {
   limits: Record<string, number>;
@@ -138,6 +141,8 @@ interface ChunkDetail {
   errors: number[];
   /** Triangles in the full chunk, then in each version. */
   triangles: number[];
+  /** Its faces against another solid, versions of their own, the first whole: then the first of `levels` is the rest whole. */
+  covered?: { levels: THREE.Mesh[]; errors: number[]; triangles: number[] };
 }
 
 const ORTHOGRAPHIC_KEY = 'zd.view.orthographic';
@@ -301,6 +306,11 @@ export class Viewport {
   /** The view went into plan or out of it, by a button, a key or a turn. */
   onPlanChange?: (plan: boolean) => void;
 
+  private readonly pitLook: PitLook;
+  private readonly marks: ViewMarks;
+  /** Off, faces nobody can see are drawn as well: for a check to hold the picture against (`coloursCheck.ts`). */
+  leaveOutBuried = true;
+
   private constructor(
     readonly renderer: THREE.WebGPURenderer,
     readonly perspective: THREE.PerspectiveCamera,
@@ -314,10 +324,9 @@ export class Viewport {
     this.sectionCamera.up.set(0, 0, 1);
     this.orthographic3d.up.set(0, 0, 1);
     this.scene.background = new THREE.Color(view.background);
-    this.scene.add(new THREE.HemisphereLight(0xdfe8f2, 0x3a3a30, 1.4));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.8);
-    sun.position.set(0.5, -0.8, 1.0);
-    this.scene.add(sun, this.content, this.overlay);
+    this.scene.add(pitLights(), this.content, this.overlay);
+    this.pitLook = new PitLook(renderer);
+    this.marks = new ViewMarks(host);
     this.pivotMark = new PointMark(this, PIVOT_MARK_PX);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(host);
@@ -592,7 +601,7 @@ export class Viewport {
     }
     let count = 0;
     const details: ChunkDetail[] = chunks.map((full, k) => {
-      const levels = decoded.chunks[k].map((level) => {
+      const meshOf = (level: ChunkLevel) => {
         const geometry = new THREE.BufferGeometry();
         for (const [name, attribute] of Object.entries(full.geometry.attributes)) geometry.setAttribute(name, attribute);
         const index = new THREE.BufferAttribute(level.indices, 1);
@@ -607,9 +616,12 @@ export class Viewport {
         group.add(mesh);
         count++;
         return mesh;
-      });
+      };
+      const levels = decoded.chunks[k].map(meshOf);
+      const under = decoded.covered[k];
+      const covered = under ? { levels: under.map(meshOf), errors: under.map((l) => l.error), triangles: under.map((l) => l.indices.length / 3) } : undefined;
       const triangles = [(full.geometry.index?.count ?? 0) / 3, ...decoded.chunks[k].map((l) => l.indices.length / 3)];
-      return { full, levels, errors: decoded.chunks[k].map((l) => l.error), triangles };
+      return { full, levels, errors: decoded.chunks[k].map((l) => l.error), triangles, covered };
     });
     group.userData.detail = details;
     group.userData.releaseLevels = release;
@@ -643,12 +655,19 @@ export class Viewport {
       const rising = playing && !!group.userData.rising;
       const laid = !!group.userData.playing && !playing && (play.flat.value as number) === 1;
       const playAll = playing && (play.onlyUnit.value as number) >= 0;
-      const byState = playing && (play.colourBy.value as number) === 0;
-      const wallsOf = (mesh: THREE.Object3D) => walls || playAll || (laid && !!mesh.userData.reachWalls) || ((byState || rising) && (play.now.value as number) >= ((mesh.userData.playFrom as number | undefined) ?? Infinity));
+      // Whether what's dug opens a face at all: cut down or along as it's dug, or gone after, not only coloured.
+      const ground = (play.ground.value as number) === 1;
+      const opening = playing && (ground || ((play.colourBy.value as number) === 0 && ((play.part.value as number) < 2 || (play.hideDone.value as number) === 1)));
+      const now = play.now.value as number;
+      const going = playing && !rising && goneBy() !== null;
+      const gone = (mesh: THREE.Object3D) => this.leaveOutBuried && going && !!mesh.userData.playSpan && pieceGone(mesh.userData.playSpan as PieceSpan, now, play.minSpan.value as number, play.glow.value as number);
+      const wallsOf = (mesh: THREE.Object3D) => walls || playAll || (laid && !!mesh.userData.reachWalls) || ((opening || rising) && now >= ((mesh.userData.playFrom as number | undefined) ?? Infinity));
+      // A dump not begun isn't there, so what stands against it shows from the start.
+      const coverWanted = (mesh: THREE.Object3D) => !this.leaveOutBuried || walls || playAll || laid || rising || (opening && now >= ((mesh.userData.playSpan as PieceSpan | undefined)?.opens ?? -Infinity));
       const details = group.userData.detail as ChunkDetail[] | undefined;
       if (!details) {
         for (const child of group.children) {
-          if (child.userData.shared) child.visible = wallsOf(child);
+          child.visible = !gone(child) && (!child.userData.shared || wallsOf(child));
           const geometry = (child as THREE.Mesh).geometry;
           if (child.visible && geometry?.boundingBox && this.frustum.intersectsBox(geometry.boundingBox)) drawn += (geometry.index?.count ?? 0) / 3;
         }
@@ -656,23 +675,31 @@ export class Viewport {
       }
       for (const chunk of details) {
         const box = chunk.full.geometry.boundingBox!;
+        if (gone(chunk.full)) {
+          for (const mesh of [chunk.full, ...chunk.levels, ...(chunk.covered?.levels ?? [])]) mesh.visible = false;
+          continue;
+        }
         if (chunk.full.userData.shared) {
           chunk.full.visible = wallsOf(chunk.full);
           if (chunk.full.visible && this.frustum.intersectsBox(box)) drawn += chunk.triangles[0];
           continue;
         }
-        let pick = 0;
-        if (this.detailPixels > 0) {
-          const scale = perMetre(box);
-          for (let k = chunk.errors.length - 1; k >= 0; k--) {
-            if (chunk.errors[k] * scale <= this.detailPixels) {
-              pick = k + 1;
-              break;
-            }
-          }
+        const scale = this.detailPixels > 0 ? perMetre(box) : 0;
+        const coarsest = (errors: number[]) => {
+          if (this.detailPixels > 0) for (let k = errors.length - 1; k >= 0; k--) if (errors[k] * scale <= this.detailPixels) return k + 1;
+          return 0;
+        };
+        let pick = coarsest(chunk.errors);
+        if (chunk.covered) {
+          // Faces against another solid are drawn only when the shared walls are; the rest is then drawn without them.
+          const { levels, errors, triangles } = chunk.covered;
+          pick = Math.max(pick, 1);
+          const under = coverWanted(chunk.full) ? Math.max(coarsest(errors), 1) : 0;
+          levels.forEach((mesh, k) => (mesh.visible = under === k + 1));
+          if (under > 0 && this.frustum.intersectsBox(box)) drawn += triangles[under - 1];
         }
         chunk.full.visible = pick === 0;
-        chunk.levels.forEach((mesh, k) => (mesh.visible = pick === k + 1));
+        chunk.levels.forEach((mesh, k) => (mesh.visible = pick === k + 1 && chunk.triangles[k + 1] > 0));
         if (this.frustum.intersectsBox(box)) drawn += chunk.triangles[pick];
       }
     }
@@ -967,6 +994,7 @@ export class Viewport {
       group.userData.rl = rl;
       // A solid coloured by a field takes the colour its table gives it (decision 0140).
       if (flags) flags.colourBySolid(material);
+      if (flags) tagSolids(material);
     }
     if (byValue && value && material instanceof THREE.MeshStandardNodeMaterial) {
       const bands = valueBands(value.min, value.max);
@@ -1083,6 +1111,8 @@ export class Viewport {
       if (!through) for (const child of group.children) child.renderOrder = 0;
     }
     material.opacity = look.opacity;
+    // A solid seen through has no edges drawn: its pixels are a mix of it and what's behind.
+    if (material.userData.seenThrough) material.userData.seenThrough.value = through ? 1 : 0;
     group.userData.seeThrough = through;
   }
 
@@ -1269,6 +1299,8 @@ export class Viewport {
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
     this.controls.dispose();
+    this.pitLook.dispose();
+    this.marks.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
@@ -1309,8 +1341,7 @@ export class Viewport {
       table.apply(first.material, flags, this.playPalette);
       group.userData.playing = true;
       group.userData.rising = rising;
-      // Each tile's shared walls: needed only once one of its solids has started.
-      for (const child of group.children) if (child.userData.shared) child.userData.playFrom = table.firstStartIn(child as THREE.Mesh);
+      this.timePieces(group, table);
       this.playing.push({ group, table, material: first.material });
       // Hidden layers play too (shown later, they're at the same time), but only those on show are counted.
       if (group.visible) {
@@ -1323,6 +1354,16 @@ export class Viewport {
     }
     if (this.reachShown) this.showReach(this.reachShown);
     return { solids, layers, dumps, ms: performance.now() - t0 };
+  }
+
+  /** When each piece of a tile can show as it plays: its shared walls from the first of its solids to start, its faces against
+   * another from the first of either, and nothing of it once all its solids are dug. */
+  private timePieces(group: THREE.Group, table: PlayTable): void {
+    for (const child of group.children) {
+      if (child.userData.level) continue;
+      if (child.userData.shared) child.userData.playFrom = table.firstStartIn(child as THREE.Mesh);
+      child.userData.playSpan = table.spanOf(child as THREE.Mesh);
+    }
   }
 
   /** A colour a unit of what plays, as their legend has them (decision 0140), now and for the next play. */
@@ -1338,7 +1379,7 @@ export class Viewport {
     for (const { group, table, reachOnly } of this.playing) {
       if (reachOnly) continue;
       table.setTasks(tasksOf, true);
-      for (const child of group.children) if (child.userData.shared) child.userData.playFrom = table.firstStartIn(child as THREE.Mesh);
+      this.timePieces(group, table);
     }
     return performance.now() - t0;
   }
@@ -1682,6 +1723,9 @@ export class Viewport {
     this.updateClipPlanes();
     this.chooseDetail();
     this.draw();
+    const flat = this.camera as THREE.OrthographicCamera;
+    const high = this.noPerspective ? (flat.top - flat.bottom) / flat.zoom : 2 * this.camera.position.distanceTo(this.controls.target) * this.halfTan;
+    this.marks.show(high / (this.host.clientHeight || 1), this.camera.getWorldDirection(new THREE.Vector3()), new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion), this.sectioned);
     const submitted = performance.now();
     this.tickStats(now);
     const waiters = this.frameWaiters;
@@ -1702,6 +1746,10 @@ export class Viewport {
    * drawn again on top, in a pass of their own; hidden, as in a picture, they stay so.
    */
   draw(): void {
+    this.pitLook.draw(() => this.drawScene());
+  }
+
+  private drawScene(): void {
     if (this.orderSeeThrough() === 0 || !this.content.visible || !this.overlay.visible || this.overlay.children.length === 0) {
       this.renderer.render(this.scene, this.camera);
       return;
