@@ -4,7 +4,7 @@
 // step on the slider; and a unit shown on the pit (SS3). With `--pictures <folder>`, the window at a quarter, half and three quarters in each look. Counts
 // and timings only: no names or values from the project are printed.
 import type { DockviewApi } from 'dockview-react';
-import { openProject, type ProjectSummary, scheduleGround, schedulePeriodTrace, schedulePick, scheduleReach, scheduleResults, setLayerVisible, writePicture } from '../bridge';
+import { openProject, type ProjectSummary, scheduleDumpRise, scheduleGround, schedulePeriodTrace, schedulePick, scheduleReach, scheduleResults, setLayerVisible, writePicture } from '../bridge';
 import { play } from '../viewport/schedulePlay';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
@@ -70,7 +70,13 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   // The table's own solids only: the layer the table took them onto.
   const own = project.layers.find((l) => / solids$/i.test(l.name));
   if (!own) throw new Error("no table's solids layer");
-  for (const l of project.layers) if (l.visible !== (l.id === own.id)) project = await setLayerVisible(l.id, !l.visible);
+  // And the dumps it tips in, where it has any (0139): asked for once the project's own table and run are there.
+  const riseFrom = performance.now();
+  const rise = await scheduleDumpRise(schedule.id);
+  const riseMs = performance.now() - riseFrom;
+  const dumpLayers = new Set(rise.ids.length > 0 ? rise.layers : []);
+  const shown = (id: string) => id === own.id || dumpLayers.has(id);
+  for (const l of project.layers) if (l.visible !== shown(l.id)) project = await setLayerVisible(l.id, !l.visible);
   await show(project);
   results.solids_on_layer = project.objects.filter((o) => o.layer === own.id).length;
 
@@ -86,6 +92,7 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   results.ready_ms = Math.round(performance.now() - asked);
   results.solids_playing = Number(side()?.dataset.solids ?? 0);
   log(`play: ${results.solids_playing} solids ready in ${results.ready_ms} ms`);
+  if (rise.ids.length > 0) results.dumps = { solids: rise.ids.length, loads: rise.to.length, read_ms: Math.round(riseMs) };
   // The mined-out topography (SS6), on from the start where there's a starting surface.
   for (let k = 0; k < 600 && !['shown', 'none'].includes(timeline()?.dataset.ground ?? ''); k++) await wait(100);
   results.ground = timeline()?.dataset.ground;
@@ -133,6 +140,45 @@ export async function checkSidePlay(viewport: Viewport, path: string, log: (line
   await settle();
   results.playing_whole = await run(8);
   log(`play: whole schedule in a minute ${JSON.stringify(results.playing_whole)}`);
+
+  // The dumps (0139): those there and how full, drawn against their loads added up here, on through the run and back; then
+  // the play without them on show, all else the same.
+  if (rise.ids.length > 0) {
+    const solidsOf = new Map<number, number>();
+    for (const b of rise.block) solidsOf.set(b, (solidsOf.get(b) ?? 0) + 1);
+    const at = (t: number) => {
+      const level = new Map<number, number>();
+      rise.to.forEach((b, k) => level.set(b, (level.get(b) ?? 0) + rise.share[k] * Math.min(1, Math.max(0, (t - rise.start[k]) / Math.max(rise.finish[k] - rise.start[k], 1e-6)))));
+      let [there, filled] = [0, 0];
+      for (const [b, l] of level) if (l > 1e-6) [there, filled] = [there + (solidsOf.get(b) ?? 0), filled + l * (solidsOf.get(b) ?? 0)];
+      return { there, filled };
+    };
+    const each: unknown[] = [];
+    let right = true;
+    for (const share of [0, 0.25, 0.5, 0.75, 1, 0.4]) {
+      goTo(end * share);
+      await settle();
+      const t = Number(slider()?.value);
+      const [drawn, hand] = [viewport.dumpsNow(), at(t)];
+      right &&= Math.abs(drawn.there - hand.there) <= 1 && Math.abs(drawn.filled - hand.filled) <= 1e-3 * Math.max(1, hand.filled);
+      each.push([share, drawn.there, hand.there, Number(drawn.filled.toFixed(2)), Number(hand.filled.toFixed(2))]);
+      if (pictures) await writePicture(`play-dumps-${Math.round(share * 100)}`, await windowPicture(viewport));
+    }
+    const turn = async (on: boolean) => {
+      for (const l of dumpLayers) project = await setLayerVisible(l, on);
+      await show(project);
+      goTo(end / 2);
+      await settle();
+    };
+    goTo(end / 2);
+    await settle();
+    const withThem = await run(6);
+    await turn(false);
+    const without = await run(6);
+    await turn(true);
+    results.dumps = { ...(results.dumps as object), right, each, playing_half_way: withThem, playing_without: without };
+    log(`play: dumps ${JSON.stringify(results.dumps)}`);
+  }
 
   // The same without the ground, and with it and every year's outline on show.
   if (results.ground === 'shown') {

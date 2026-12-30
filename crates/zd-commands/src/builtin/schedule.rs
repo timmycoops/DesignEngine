@@ -935,7 +935,12 @@ impl Command for RunSchedule {
             lines.push(format!("{}: {} {unit} from {}, {agrees}", process.name, amount(did), process.field));
         }
         if let Some(&first) = done.undone.first() {
-            lines.push(format!("{} tasks not done: no unit could finish them in its hours, first {}", amount(done.undone.len() as f64), plan.task_words(first)));
+            let n = amount(done.undone.len() as f64);
+            // With nowhere to tip, that's what stopped it, not the units' hours.
+            lines.push(match done.nowhere.first() {
+                Some(&stuck) => format!("{n} tasks not done, {} of them with nowhere to tip and what waits for those behind them: first {}", amount(done.nowhere.len() as f64), plan.task_words(stuck)),
+                None => format!("{n} tasks not done: no unit could finish them in its hours, first {}", plan.task_words(first)),
+            });
         }
         // Each unit's hours to the schedule's end, from rostered to worked.
         for (u, unit) in fleet.units.iter().enumerate() {

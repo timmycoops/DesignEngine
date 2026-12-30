@@ -536,7 +536,7 @@ impl CheckBase {
         let tips = s.tips.filter(|t| t.rows() > 0);
         let dumps = match (s.dumps, tips, &processes, &plan, &fleet, &calendars) {
             (Some(dumps), Some(tips), Ok((_, off, _)), Ok(plan), Ok(fleet), Ok(cals)) => {
-                let tables = DumpTables { dumps, tips, releases: s.releases };
+                let tables = DumpTables { dumps, tips, releases: s.releases, processes: s.processes };
                 Some(Dumps::read(tables, table, plan, off, first_day(fleet, cals)).map(Arc::new))
             }
             _ => None,

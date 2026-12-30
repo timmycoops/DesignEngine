@@ -406,6 +406,13 @@ pub fn fleet_names(table: &Table) -> Vec<String> {
     words_or_empty(table, "fleet").into_iter().filter(|w| !w.is_empty()).collect()
 }
 
+/// Which of the processes worked say they load coal.
+pub(crate) fn coal_loaders(table: &Table, plan: &Plan) -> Vec<bool> {
+    let names = words_or_empty(table, "process");
+    let loads = words_or_empty(table, LOAD_COLUMN);
+    plan.processes.iter().map(|p| names.iter().position(|n| n.eq_ignore_ascii_case(&p.name)).is_some_and(|r| loads[r].trim().eq_ignore_ascii_case("coal"))).collect()
+}
+
 /// What each of the processes worked loads, by the processes table's `truck load`.
 fn loads_from_table(table: &Table, plan: &Plan) -> Result<Vec<Option<Load>>, String> {
     let names = words_or_empty(table, "process");

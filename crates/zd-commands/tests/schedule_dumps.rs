@@ -522,3 +522,33 @@ fn time_the_page_on_a_large_mine() {
     schedule_dump_rise(s.project(), id).unwrap();
     println!("rise {} ms", at.elapsed().as_millis());
 }
+
+/// Coal held in m³ isn't waste once its process says it loads coal: a line left empty passes it over, one naming it doesn't.
+/// Too little room, and the run says there was nowhere to tip rather than that its units ran out of hours.
+#[test]
+fn coal_in_cubes_stays_out_of_the_dumps_and_no_room_is_said_as_that() {
+    let mut s = Session::new(zd_commands::Registry::with_builtins());
+    let t = import(&mut s, "Reserves", "Strip,Block,waste (m3),coal (m3)\nS1,B1,8000,1000\nS2,B1,8000,1000\n");
+    levels(&mut s, t, &["Strip", "Block"]);
+    let d = import(&mut s, "Spoil", "Strip,Lift,room (m3)\nS1,L1,15000\n");
+    levels(&mut s, d, &["Strip", "Lift"]);
+    let processes = import(&mut s, "Processes", "process,field,order,digs,truck load\nWaste dig,waste,1,yes,waste\nCoal dig,coal,2,yes,coal\n");
+    let rates = import(&mut s, "Rates", "unit,process,rate\nEX1,Waste dig,1000\nEX1,Coal dig,1000\n");
+    let equipment = import(&mut s, "Equipment", "unit,calendar\nEX1,Site\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours\nSite,2027-01-01,24\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Base");
+    s.run("schedule.make_part", json!({ "schedule": id, "part": "tips" })).unwrap();
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "dumps": d } })).unwrap();
+    let tips = named(&s, "Base where waste goes");
+    rows(&mut s, tips, &TIPS, &[&[""]]);
+    // 16,000 BCM of waste makes 20,000 m³ for 15,000 of room; the first strip's 8,000 makes 10,000 and none of its coal does.
+    let said = run(&mut s, id);
+    near(&[numbers(&table(&s, "Base dumps filled"), "Tipped").iter().sum()], &[15_000.0], 1e-3);
+    assert!(said.contains("with nowhere to tip and what waits") && !said.contains("in its hours"), "{said}");
+    near(&[numbers(&table(&s, "Base output"), "Done\\Coal dig").iter().filter(|x| x.is_finite()).sum()], &[1_000.0], 1e-6);
+
+    rows(&mut s, tips, &TIPS, &[&["Coal dig"]]);
+    run(&mut s, id);
+    near(&[numbers(&table(&s, "Base dumps filled"), "Tipped").iter().sum()], &[2_500.0], 1e-3);
+}
