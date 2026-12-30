@@ -95,7 +95,15 @@ table with no room, and a swell or a lag that isn't a number. It also says how m
   on a made-up strip mine of eight strips and eighteen dump blocks at 37°, and holds the dumps drawn against their loads by hand.
 
   Timing, 100,000 tasks into 10,001 dump blocks, a run of 2.8 s: the page 145 ms, where a digger could tip 48 ms, the dumps' rise
-  12 ms. The made-up mine of `--dumps` plays at 57 frames a second; dumps haven't been played on a large mine.
+  12 ms. The made-up mine of `--dumps` plays at 57 frames a second.
+
+  Played on a large mine (30 December): the 140,220 blocks of `large_mine.py` with 10,100 dump blocks of 192 triangles, two lifts at 37° in each
+  strip's void and one dump out of the pit; 111,214 tasks over 93 years, 65,295 loads. The dumps there and how full each is are the loads' own at six
+  dates, forward and back. 55 frames a second half way with 32.9 M triangles drawn, 57 orbiting while it plays; ready 7 s after Play is asked for.
+  Two faults it found are put right:
+  - A process whose `truck load` says coal isn't waste, whatever its unit: a line left empty sent coal held in m³ to the dumps. A line naming it still sends it.
+    Where nothing says coal, coal held in m³ still goes with the waste, and the check lists it by name.
+  - A run that stops with nowhere to tip says that, where it said no unit could finish the tasks in its hours.
 
   Known limits: the part of its room filled is shown as the same part of its height, so a dump that narrows as it rises looks lower than
   it is; a click on a part-filled dump finds its whole solid, as one on a part-dug block does; a layer holding both pit blocks and

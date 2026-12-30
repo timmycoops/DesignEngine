@@ -91,6 +91,8 @@ pub struct DumpTables<'a> {
     pub dumps: &'a Table,
     pub tips: &'a Table,
     pub releases: Option<&'a Table>,
+    /// The processes table: one that loads coal isn't tipped, whatever its unit, but by a line that names it.
+    pub processes: &'a Table,
 }
 
 /// A scenario's dumps worked out against its table and its tasks.
@@ -296,7 +298,8 @@ impl Dumps {
             opens: Vec::new(),
             line: Timeline { start },
         };
-        d.read_tips(t.tips, t.dumps, scheduled, plan, off).map_err(|e| (Part::Tips, e))?;
+        let coal = crate::trucks::coal_loaders(t.processes, plan);
+        d.read_tips(&t, &coal, scheduled, plan, off).map_err(|e| (Part::Tips, e))?;
         d.lifts(t.dumps);
         if let Some(r) = t.releases {
             d.read_releases(r, t.dumps, scheduled, plan, off).map_err(|e| (Part::Releases, e))?;
@@ -309,12 +312,14 @@ impl Dumps {
         Ok(d)
     }
 
-    fn read_tips(&mut self, table: &Table, dumps: &Table, scheduled: &Table, plan: &Plan, off: &[String]) -> Result<(), String> {
+    fn read_tips(&mut self, t: &DumpTables<'_>, coal: &[bool], scheduled: &Table, plan: &Plan, off: &[String]) -> Result<(), String> {
+        let (table, dumps) = (t.tips, t.dumps);
         let swell_column = crate::inputs::optional(table, "swell");
         let swells = swell_column.map(|c| (numbers(c), words(c)));
         let [procs, wheres, to_dumps, from, to, picks] = ["process", "where", "dumps", "from", "to", "pick"].map(|n| words_or_empty(table, n));
         let volume: Vec<bool> = plan.units.iter().map(|u| is_volume(u)).collect();
-        let digs = |p: usize| plan.processes[p].digs && volume[p];
+        let mucks = |p: usize| volume[p] && !coal[p];
+        let digs = |p: usize| plan.processes[p].digs && mucks(p);
         let some_dig = (0..plan.processes.len()).any(digs);
         for r in 0..table.rows() {
             let what = format!("where waste goes, row {}", r + 1);
@@ -350,7 +355,7 @@ impl Dumps {
             let pick = read_pick(&picks[r], scheduled, dumps).map_err(|e| format!("{what}: {e}"))?;
             let line = self.rows.len() as u32;
             for (t, task) in plan.tasks.iter().enumerate() {
-                let fits = process.map_or(digs(task.process) || !some_dig && volume[task.process], |p| p == task.process);
+                let fits = process.map_or(digs(task.process) || !some_dig && mucks(task.process), |p| p == task.process);
                 if fits && keeps[task.row] {
                     self.tips[t].push(line);
                 }
