@@ -933,11 +933,7 @@ impl Command for RunSchedule {
         lines.extend(calc_said);
         if plan.ramps.any() {
             lines.push(plan.ramps.said(plan));
-            let mut times: Vec<Option<[f64; 2]>> = vec![None; plan.tasks.len()];
-            for e in events {
-                times[e.task] = Some(times[e.task].map_or([e.start, e.finish], |t| [t[0].min(e.start), t[1].max(e.finish)]));
-            }
-            let dug = plan.dug(|t| times[t]);
+            let dug = super::schedule_case_ramps::dug_by(plan, events);
             let trapped = zd_sched::no_way_out(&plan.ramps, &dug);
             let first = trapped.first().and_then(|&r| dug[r]).map_or_else(String::new, |d| format!(" The first is on {}.", when(line.at(d[0]))));
             lines.push(format!("A way out for trucks: {}{first}", zd_sched::no_way_out_said(plan, &trapped)));

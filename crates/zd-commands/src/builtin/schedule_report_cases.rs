@@ -18,6 +18,8 @@ pub struct ReportCases {
     pub months: usize,
     pub blended: bool,
     pub priced: bool,
+    /// Whether any has a rolling ramp.
+    pub ramped: bool,
     /// What the scenario has had changed since they were run.
     pub changed: Option<String>,
 }
@@ -66,5 +68,5 @@ pub(super) fn cases_of(held: &SetupCache, project: &Project, id: ObjectId) -> Re
         }
     };
     let rows = std::iter::once(row(&v.name, v.base.as_ref())).chain(v.cases.iter().map(|c| row(&c.name, c.run.as_ref()))).collect();
-    Ok(ReportCases { rows, coal: unit(&v.coal), waste: unit(&v.waste), months: base.months.len().min(EARLY_MONTHS), blended: v.blended, priced: v.priced, changed: v.changed.clone() })
+    Ok(ReportCases { rows, coal: unit(&v.coal), waste: unit(&v.waste), months: base.months.len().min(EARLY_MONTHS), blended: v.blended, priced: v.priced, ramped: v.ramped, changed: v.changed.clone() })
 }

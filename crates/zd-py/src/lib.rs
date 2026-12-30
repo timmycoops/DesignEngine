@@ -504,11 +504,24 @@ impl PySession {
     /// months `coal`, `waste` and `ratio`. Where the scenario is blended its figures have `product` (`made`, each product by
     /// month, and `worth`) or why it's `not_blended`, and its measures `product` (tonnes) and `worth` ($), over those months too.
     /// Where it has costs its figures have `costs`, each by month in $, or why it's `not_costed`, and its measures `cost` ($) and
-    /// `a_bcm` ($ a BCM of waste).
+    /// `a_bcm` ($ a BCM of waste). Where it has a rolling ramp (decision 0142) its figures have `ramps`: `strips` (when each strip's
+    /// stands `from` and `until`, in clock hours, and what it `holds` and has `left` for good, by `processes`), `waiting` at each
+    /// month's end and `no_way_out`; and its measures `in_ramps`, `left` (coal, the whole run's) and `no_way_out` (blocks).
     fn cases(&self, py: Python<'_>, scenario: &str) -> PyResult<Py<PyAny>> {
         let project = self.inner.project();
         let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
         to_py(py, &json!(zd_commands::builtin::schedule_cases(self.inner.setups(), project, id).map_err(CommandError::new_err)?))
+    }
+
+    /// A scenario's rolling ramps (decision 0142), and every first block one of them could have, going either way: `ramps`, which was
+    /// asked about by its row of the dependencies from 0 (`row`; the first that's on where none is given), and `starts`, each with
+    /// its `block`, `other_way`, `down`, how many `pieces` it leaves standing, its steepest `grade` (%) and tallest `step` (m), or why
+    /// it's `refused`. A case that starts it there changes `dependencies`, `where` as given here, its `down` to the start's `to`.
+    #[pyo3(signature = (scenario, row=None))]
+    fn ramp_options(&self, py: Python<'_>, scenario: &str, row: Option<usize>) -> PyResult<Py<PyAny>> {
+        let project = self.inner.project();
+        let id = zd_commands::builtin::scenario_named(project, scenario).map_err(CommandError::new_err)?.id;
+        to_py(py, &json!(zd_commands::builtin::schedule_ramp_options(self.inner.setups(), project, id, row).map_err(CommandError::new_err)?))
     }
 
     /// Every solid's colour and the legends that say why (decision 0140). First, where given, `rules` sets what they're coloured by:

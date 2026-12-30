@@ -2,7 +2,7 @@
 // they're judged by, and the case Play plays. Kept
 // here so a number right-clicked on another page can open its case, and remembered from page to page.
 export type CasesSheet = 'levers' | 'cases' | 'compare';
-export type MeasureKey = 'finish' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth' | 'cost' | 'a_bcm';
+export type MeasureKey = 'finish' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth' | 'cost' | 'a_bcm' | 'in_ramps' | 'left' | 'no_way_out';
 export interface CasesLook {
   sheet: CasesSheet;
   /** The case picked, by name; empty is the scenario as it is. */
@@ -13,8 +13,10 @@ export interface CasesLook {
   to: string;
   /** The case Play plays in place of its scenario's own run (CL3): by its scenario and its name. */
   played: { schedule: string; name: string } | null;
+  /** Whether a case for each first block of a ramp is being made (0142): of the ramp at a row of the dependencies, from 0, or the first. */
+  ramps: { row: number | null } | null;
 }
-let look: CasesLook = { sheet: 'levers', pick: '', measure: 'finish', from: '', to: '', played: null };
+let look: CasesLook = { sheet: 'levers', pick: '', measure: 'finish', from: '', to: '', played: null, ramps: null };
 const listeners = new Set<() => void>();
 export const casesLook = () => look;
 export const onCasesLook = (f: () => void) => {

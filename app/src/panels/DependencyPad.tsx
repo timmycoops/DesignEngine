@@ -11,7 +11,9 @@ import { createPortal } from 'react-dom';
 import { type RuleLinksView, scheduleLoop, schedulePlaces, type ScheduleSetupView, type SetupTableView } from '@/bridge';
 import { Check, PanelButton, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
+import { setCasesLook } from '@/workspace/casesSheet';
 import { useWorkspace } from '@/workspace/context';
+import { focusPart } from '@/workspace/scheduleSide';
 import { type DepCtx, depChoicesAt, depExamples, type DepRow, depsOut, depsToText, depTokens, DEP_CELLS, cantSayDeps, groupAt, pickedLine, pickedPlace, pickedRamp, pitsNamed, readDepRows, sameDeps, textToDeps } from './dependencyText';
 import { type PadsLeft, padSays, usePadText } from './padText';
 import { type LineMark, type LineSaid, makePathEditor, markLines, type PathEditorHooks, putLines, showChoices } from './pathEditor';
@@ -682,6 +684,8 @@ function Pad({
       if (!r.lag && !/\bat\s+[\d.]+\s*%/i.test(lineText)) acts.push({ says: 'Give it a grade…', tip: 'Each bench is dug from the block the ramp is far enough down by', run: () => put(at.row, at.row, [`${lineText.trimEnd()}, at `], at.row, true) });
       if (!r.lag && /\bblocks\b/i.test(lineText) && !/then back/i.test(lineText)) acts.push({ says: 'Turn it back…', tip: 'A switchback: down to a block, then back the other way', run: () => put(at.row, at.row, [`${lineText.trimEnd()}, then back `], at.row, true) });
       if (made?.on && made.ramp) {
+        const of = made.row;
+        acts.push({ says: 'Try other first blocks…', tip: 'A case for each block it could start from, to run together and rank', run: () => (setCasesLook({ sheet: 'cases', ramps: { row: of === null ? null : of - 1 } }), focusPart(view.id, 'cases')) });
         const { pieces, strips, stays, grade, on, step } = made.ramp;
         const count = (k: number, one: string) => `${n(k)} ${one}${k === 1 ? '' : 's'}`;
         const says = [

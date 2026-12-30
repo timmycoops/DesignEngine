@@ -239,7 +239,7 @@ pub(crate) fn and(names: &[String]) -> String {
 }
 
 /// The processes worked (switched on) with their links checked against the table, and the names of those switched off.
-fn linked(table: &Table, all: &[Process]) -> Result<(Vec<Process>, Vec<String>, String), String> {
+pub(crate) fn linked(table: &Table, all: &[Process]) -> Result<(Vec<Process>, Vec<String>, String), String> {
     let mut problems = Vec::new();
     for p in all.iter().filter(|p| p.on) {
         if p.field.is_empty() {

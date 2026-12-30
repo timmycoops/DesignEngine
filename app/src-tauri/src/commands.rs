@@ -687,6 +687,12 @@ pub async fn schedule_case_places(schedule: ObjectId, part: String, row: usize, 
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_case_places(setups, project, schedule, &part, row)).await
 }
 
+/// A scenario's rolling ramps and every first block one of them could have, by its row (from 0) of the dependencies (0142).
+#[tauri::command]
+pub async fn schedule_ramp_options(schedule: ObjectId, row: Option<usize>, state: State<'_, AppState>) -> Result<zd_commands::builtin::RampOptionsView, String> {
+    aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_ramp_options(setups, project, schedule, row)).await
+}
+
 /// Two of a scenario's cases side by side, the bridge between them and when each block is dug in either; an empty name is
 /// the scenario as it is, and nothing is written (0137, CL3).
 #[tauri::command]

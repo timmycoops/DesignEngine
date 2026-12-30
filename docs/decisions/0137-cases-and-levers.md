@@ -188,3 +188,7 @@ Days sooner or later are given only where the same number of tasks are left undo
   the scenario's own run; one on another calendar 0.8 s, the rest kept.
 
   Not covered: the page offers a swap in a case only, not as a lever's low or high.
+
+- **A rolling ramp moved** (0142, RR3). A change to the `down` of a ramp's dependencies line moves the ramp by whole blocks, to another first
+  block, or down a whole new way; it can be a lever. The measures gain the most coal in ramps, the coal left under the last ones and the
+  pieces dug with no way out.

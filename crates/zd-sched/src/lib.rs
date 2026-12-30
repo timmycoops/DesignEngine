@@ -92,6 +92,7 @@ mod roads_cases;
 pub mod plant_run;
 #[cfg(test)]
 mod plant_run_cases;
+pub mod ramp_starts;
 pub mod ramps;
 #[cfg(test)]
 mod ramps_cases;
@@ -129,7 +130,8 @@ pub fn side_by_side<T: Send>(jobs: usize, job: impl Fn(usize) -> T + Sync) -> Ve
 
 pub use assign::{Assign, Fit};
 pub use before::{Gaps, tasks_without};
-pub use ramps::{LeafGround, RampLine, Ramps, Standing, StripGround, no_way_out_said};
+pub use ramp_starts::{RampBlocks, RampStart, ramp_blocks, ramp_starts};
+pub use ramps::{Down, LeafGround, RampLine, Ramps, Standing, StripGround, StripRamp, no_way_out_said};
 pub use way_out::{Dug, Stop, WaysOut, no_way_out, ways_out};
 pub use dumps::{DumpTables, Dumps, Fill, Tip};
 pub use deps::{Lag, Order, Rule, RuleKind, default_rules, rules_from_table};

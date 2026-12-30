@@ -182,8 +182,8 @@ fn a_page_s_preview_is_the_file_and_what_was_made_is_listed() {
     let mut s = session();
     let id = mine(&mut s);
     let listed = schedule_reports_listed(s.project(), id).unwrap();
-    assert!(!listed.own && listed.reports.len() == 1 && listed.sections.len() == 11);
-    assert_eq!((listed.reports[0].name.as_str(), listed.reports[0].sections.len(), listed.reports[0].by), ("Mine plan", 9, "months then quarters"));
+    assert!(!listed.own && listed.reports.len() == 1 && listed.sections.len() == 12);
+    assert_eq!((listed.reports[0].name.as_str(), listed.reports[0].sections.len(), listed.reports[0].by), ("Mine plan", 10, "months then quarters"));
 
     let ask = ReportAsk::default();
     let from = s.schedule_report_from(id);
@@ -202,7 +202,7 @@ fn a_page_s_preview_is_the_file_and_what_was_made_is_listed() {
     };
     assert_eq!(but_when(&preview.made), but_when(&std::fs::read_to_string(&page).unwrap()));
     assert_eq!(preview.changed, Vec::<String>::new());
-    assert_eq!(preview.left_out.iter().map(|l| (l.section, l.why.as_str())).collect::<Vec<_>>(), [("Trucks", "the run had no trucks"), ("Costs", "the scenario has none")]);
+    assert_eq!(preview.left_out.iter().map(|l| (l.section, l.why.as_str())).collect::<Vec<_>>(), [("Trucks", "the run had no trucks"), ("Ramps", "the scenario has none"), ("Costs", "the scenario has none")]);
 
     let book = from.write_workbook(&ask, 600, None).unwrap();
     std::fs::copy(&page, page.with_file_name("Base Mine plan B 2027-01-01 0900.html")).unwrap();

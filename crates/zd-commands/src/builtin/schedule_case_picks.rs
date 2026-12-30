@@ -27,7 +27,7 @@ const PICKED: [(&str, &[&str], &[&str]); 17] = [
     ("roads", &["limit", "resistance", "from", "to"], &["road", "from"]),
     ("speeds", &["loaded", "empty"], &["fleet", "grade"]),
     ("costs", &["rate"], &["cost", "who", "process", "where"]),
-    ("dependencies", &["lag", "on"], &["set", "rule", "where", "from", "to", "group", "within"]),
+    ("dependencies", &["lag", "on", "down"], &["ramp", "set", "rule", "where", "from", "to", "group", "within"]),
     ("processes", &["on"], &["process"]),
     ("products", &["at least", "at most", "highest cut", "least tonnes", "most tonnes", "efficiency", "rank"], &["product", "quality"]),
     ("prices", &["price", "base", "off per 1"], &["product", "from", "quality"]),
@@ -241,7 +241,7 @@ impl<'a> Saying<'a> {
         let mut trial = self.asis.clone();
         let mut out = vec![ChangeSaid::default(); changes.len()];
         for k in made_in_order(changes) {
-            out[k] = match change(&mut trial, self.project, &self.rest, &changes[k]).and_then(|said| ready_to_use(self.held, &trial, &changes[k]).map(|()| said)) {
+            out[k] = match change(self.held, &mut trial, self.project, &self.rest, &changes[k]).and_then(|said| ready_to_use(self.held, &trial, &changes[k]).map(|()| said)) {
                 Ok(said) => ChangeSaid { said: Some(said), refused: None },
                 Err(e) => ChangeSaid { said: None, refused: Some(e) },
             };

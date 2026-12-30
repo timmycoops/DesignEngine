@@ -17,6 +17,7 @@ export const SECTION_WORDS: Record<string, string> = {
   [BY_PIT]: 'Waste, coal and strip ratio',
   Equipment: 'What each unit dug, and its hours',
   Trucks: 'Wanted, used and waited for',
+  Ramps: 'When each stands, and what is in it',
   Gantt: 'Each unit, strip by strip',
   'Pit pictures': 'The pit at a few dates, and at the finish',
   Cases: 'Each against the scenario',

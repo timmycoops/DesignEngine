@@ -21,11 +21,13 @@ use super::schedule_costs::{CostCut, Costing};
 use super::schedule_held::SetupCache;
 use super::schedule_named::part_words;
 use super::schedule_path_tasks::{RunChange, changes_since};
+use super::schedule_case_ramps::{RampFigures, ramp_figures};
+use super::schedule_ramps::{RunTasks, dug_in_run};
 use super::schedule_report_cases::{ReportCases, cases_of};
 use super::schedule_report_gantt::{PictureAt, ReportGantt, gantt_of, pictures_of};
 use super::schedule_report_rows::{ReportRows, ReportSection, reports_from_table};
 use super::schedule_results::{RunCut, RunRead, output_of, reporting_rows, run_read};
-use super::schedule_setup::{checked_as_is, part_of};
+use super::schedule_setup::{checked_as_is, checked_plan, part_of};
 use super::solid_colours::{NamesAsked, Settled, name_colours};
 
 /// The most pits a report has rows for: a table whose top level has more names than this isn't laid out by pit.
@@ -202,6 +204,8 @@ pub struct ScheduleReportView {
     pub pits_by: String,
     pub equipment: ReportSheet,
     pub trucks: ReportSheet,
+    /// Its rolling ramps strip by strip (0142); what's standing in them is at each month's end. None where the report hasn't them.
+    pub ramps: Option<RampFigures>,
     /// The colours its charts and its Gantt have: the solids', from their legends.
     pub colours: ReportColours,
     /// What it cost by its Costs table (0139), and that over its waste and its coal; no rows where no cost has a rate.
@@ -385,6 +389,7 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
     }
 
     let asks = |section: ReportSection| report.sections.contains(&section);
+    let ramps = asks(ReportSection::Ramps).then(|| ramps_of(held, project, id, &run, &by(ReportBy::Months)));
     let gantt = asks(ReportSection::Gantt).then(|| gantt_of(&run, &line));
     let cases = asks(ReportSection::Cases).then(|| cases_of(held, project, id));
     let pictures = if asks(ReportSection::Pictures) { pictures_of(&run, &line, report.year) } else { Vec::new() };
@@ -392,6 +397,7 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         match section {
             ReportSection::ByPit => places.as_ref().err().cloned(),
             ReportSection::Trucks => trucks.rows.is_empty().then(|| "the run had no trucks".to_string()),
+            ReportSection::Ramps => ramps.as_ref().and_then(|r| r.as_ref().err().cloned()),
             ReportSection::Costs => match &costing {
                 Err(e) => Some(e.clone()),
                 Ok(None) => Some("the scenario has none".into()),
@@ -434,6 +440,7 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         pits_by,
         equipment,
         trucks,
+        ramps: ramps.and_then(Result::ok),
         costs,
         gantt,
         pictures,
@@ -441,6 +448,14 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
         checks,
         read,
     })
+}
+
+/// What a run's rolling ramps came to, by the dates it was dug on. The ramps are the setup's as it is now: the report says where
+/// that has changed since the run.
+fn ramps_of(held: &SetupCache, project: &Project, id: ObjectId, run: &RunRead<'_>, months: &PeriodEdges) -> Result<RampFigures, String> {
+    let (_, _, plan) = checked_plan(held, project, id)?;
+    let dug = dug_in_run(&plan, RunTasks { levels: &run.levels, leaves: &run.leaves, processes: &run.processes, tasks: &run.tasks });
+    ramp_figures(&plan, &dug, &months.ends).ok_or_else(|| "the scenario has none".into())
 }
 
 /// A run's tasks as a workbook lists them: each a row, what it's of an index into its names.
