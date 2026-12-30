@@ -475,6 +475,8 @@ export function cantSayDeps(rows: readonly DepRow[], ctx: DepCtx): { row: number
   for (const [i, r] of rows.entries()) {
     if (onlyNote(r)) continue;
     if (byGroup(r)) group = r.group.trim();
+    // Its name and its way down are columns the text has no words for yet (0142): shown wrong, it could be written away.
+    if (/^rolling ramp$/i.test(r.rule.trim())) return { row: i, why: "a rolling ramp has no words here yet" };
     const back = textToDeps(`${group ? `group ${group}\n` : ''}${lineOf(r, group, ctx)}`, ctx);
     if (!back.errors && !back.parts && sameDeps(back.rows, [{ ...r, note: '' }])) continue;
     if (back.errors) continue;

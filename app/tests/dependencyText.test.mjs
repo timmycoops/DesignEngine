@@ -219,12 +219,19 @@ test("every dependencies table in the engine's tests reads to text and back to t
   // Each table's own words are not to hand, so none is refused for a word it hasn't.
   const { nodes, shown, ...rest } = CTX;
   const ctx = { ...rest, groupings: [...CTX.groupings, 'Area'], processes: ['Waste dig', 'Coal dig', ...CTX.processes] };
-  let rows = 0;
+  let rows = 0, ramps = 0;
   for (const [file, text] of tables) {
     const [columns, ...cellsOf] = csv(text);
     const { rows: all } = readDepRows({ columns: [...columns, 'none'].map((name) => ({ name })), rows: cellsOf }, '');
     const sets = columns.includes('set') ? [...new Set(cellsOf.map((r) => r[columns.indexOf('set')]))].filter(Boolean) : [];
     for (const page of [all, ...sets.map((s) => readDepRows({ columns: columns.map((name) => ({ name })), rows: cellsOf }, s).rows)]) {
+      // A rolling ramp has no words yet (0142, RR2): the pad says so and is read only, so the line is never lost.
+      const ramp = page.findIndex((r) => r.rule === 'rolling ramp');
+      if (ramp >= 0) {
+        assert.deepEqual(cantSayDeps(page, ctx), { row: ramp, why: 'a rolling ramp has no words here yet' });
+        ramps += 1;
+        continue;
+      }
       const said = depsToText(page, ctx), back = textToDeps(said, ctx);
       assert.equal(back.errors + back.parts, 0, `${file}\n${said}\n${JSON.stringify(back.lines)}`);
       assert.ok(sameDeps(back.rows, page), `${file}\n${said}`);
@@ -233,6 +240,7 @@ test("every dependencies table in the engine's tests reads to text and back to t
     }
   }
   assert.ok(rows >= 30, `${rows} rows`);
+  assert.ok(ramps > 0, 'a set with a ramp in it was read');
 });
 
 test('the pits a row names', () => {

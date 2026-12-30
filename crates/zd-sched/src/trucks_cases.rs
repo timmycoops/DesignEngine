@@ -163,7 +163,7 @@ impl Case {
         };
         let downtime = words(["who", "from", "to"], &[], &self.downtime);
         let rules = words(["rule", "lag", "where"], &[], &self.rules);
-        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: Some(&paths).filter(|_| !self.paths.is_empty()), sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: Some(&rules).filter(|_| !self.rules.is_empty()), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles).filter(|_| self.roads.is_empty() || !self.cycles.is_empty()), truck_limit: self.limit, truck_share: self.share, dumps: self.dumps.as_ref(), tips: Some(&tips), releases: Some(&releases), roads: Some(&roads).filter(|_| !self.roads.is_empty()), speeds: Some(&speeds).filter(|_| !self.speeds.is_empty()), ground: self.ground.as_ref() })
+        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: Some(&paths).filter(|_| !self.paths.is_empty()), sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: Some(&rules).filter(|_| !self.rules.is_empty()), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles).filter(|_| self.roads.is_empty() || !self.cycles.is_empty()), truck_limit: self.limit, truck_share: self.share, dumps: self.dumps.as_ref(), tips: Some(&tips), releases: Some(&releases), roads: Some(&roads).filter(|_| !self.roads.is_empty()), speeds: Some(&speeds).filter(|_| !self.speeds.is_empty()), ground: self.ground.as_ref(), strips: None })
     }
 
     pub fn run(&self) -> Ran {

@@ -74,7 +74,7 @@ const NAMES: [(&str, &str); 7] = [
 
 fn naming(names: &[(&str, &str)], sets: &[(&str, &str)]) -> Naming {
     let two = |a: &str, b: &str, rows: &[(&str, &str)]| table(vec![text(a, &rows.iter().map(|r| r.0).collect::<Vec<_>>()), text(b, &rows.iter().map(|r| r.1).collect::<Vec<_>>())]);
-    Naming { names: name_rows_from_table(&two("name", "where", names)).unwrap(), sets: set_rows_from_table(&two("set", "pits", sets)).unwrap() }
+    Naming { names: name_rows_from_table(&two("name", "where", names)).unwrap(), sets: set_rows_from_table(&two("set", "pits", sets)).unwrap(), ground: None }
 }
 
 fn rules(columns: &[(&str, &[&str])]) -> Vec<Rule> {

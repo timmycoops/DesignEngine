@@ -25,11 +25,12 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use zd_core::{Basis, ColumnValues, Table, TableLevel, table_model::is_seam_level};
 
-use crate::before::{Gaps, Ground, Seats, Tie, matched, sorted, tied};
+use crate::before::{Gaps, Ground, Seats, Tie, Word, matched, sorted, tied, word_of};
 use crate::deps::{Lag, Order, Rule, RuleKind, default_rules};
 use crate::groups::Groups;
 use crate::names::{Levels, NameRow, Names, Stand};
 use crate::params::Params;
+use crate::ramps::{Asked, Ramps, Rolls, StripGround};
 use crate::sets::{RuleSet, SetRow, Sets};
 use crate::inputs::Process;
 use crate::release::{ReleaseLogic, release_logic};
@@ -89,6 +90,8 @@ pub struct Plan {
     pub nowhere: Vec<usize>,
     /// What each `before` ties to what: the links are made from these, and again where a rule is left out to try.
     pub ties: Vec<Tie>,
+    /// The rolling ramps (0142): what they leave standing, and what stays there. A piece that stays has no task.
+    pub ramps: Ramps,
     /// The shared names, and what of their order the table goes against, in words.
     pub names: Names,
     pub names_against: Vec<String>,
@@ -217,6 +220,8 @@ pub fn refused_by_dependencies(said: &str) -> bool {
 pub struct Naming {
     pub names: Vec<NameRow>,
     pub sets: Vec<SetRow>,
+    /// Where the leaves' solids are, for a rolling ramp at a grade (0142): none where no line has asked or none has one.
+    pub ground: Option<Arc<StripGround>>,
 }
 
 /// The strip and block levels as Ready for a schedule reads them.
@@ -311,7 +316,8 @@ type StripsInOrder = BTreeMap<usize, BTreeMap<usize, Vec<usize>>>;
 /// leaf outside the rule's `where` is a unit of its own.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum UnitKey {
-    Unit(Vec<usize>, String, String),
+    /// The last says it's on a ramp's ground: a unit half on one is split there (0142).
+    Unit(Vec<usize>, String, String, bool),
     Leaf(usize),
 }
 
@@ -408,6 +414,47 @@ impl Placed {
     }
 }
 
+/// What the rolling ramps switched on leave standing, and what waits for what (0142), worked out before any task is made.
+#[allow(clippy::too_many_arguments)]
+fn roll_ramps(lv: &Levels<'_>, rules: &[Rule], sets: &Sets, within: &dyn Fn(&Rule) -> Result<Vec<String>, String>, processes: &[Process], quantities: &[Vec<Option<f64>>], order_rows: &[usize], ground: Option<&StripGround>) -> Result<(Ramps, Vec<Rolls>), String> {
+    let mut asked: Vec<Asked<'_>> = Vec::new();
+    for (i, rule) in rules.iter().enumerate().filter(|(_, r)| r.on && r.kind == RuleKind::RollingRamp) {
+        // With no seam level the last one is the block (0111), so benches named Bench would be read as the ramp's blocks.
+        if lv.levels[lv.block].eq_ignore_ascii_case("bench") {
+            return Err(format!("{}: {}: the table's {} is read as its blocks and its {} as its strips. Rename the level {} to Horizon, so it's read down the stack", rule_said(rule), rule.name, lv.levels[lv.block], lv.levels[lv.strip], lv.levels[lv.block]));
+        }
+        let set = set_of(rule, sets)?;
+        let in_set = |mut keep: Vec<bool>| {
+            if let Some(s) = set {
+                keep.iter_mut().zip(&s.leaves).for_each(|(k, l)| *k &= l);
+            }
+            keep
+        };
+        let keep = in_set(fitting(lv, &rule.when, rule, "where")?);
+        // The strips after the last one kept are the pit's own, so its pits are by all its words but the strips'.
+        let pits: BTreeMap<String, String> = rule.when.iter().filter(|(k, _)| lv.level(k) != Some(lv.strip) && !k.eq_ignore_ascii_case("range")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        if let Some(k) = pits.keys().find(|k| lv.level(k).is_some_and(|k| k > lv.strip)) {
+            return Err(format!("{}: {}: a rolling ramp is for whole strips, so where names pits and strips, not a {k}", rule_said(rule), rule.name));
+        }
+        let pits = in_set(lv.keeps(&pits));
+        // The strips go in its own order, else the one the strips of its pits are dug in.
+        let order = std::iter::once(rule)
+            .chain(rules.iter().filter(|r| r.on && r.kind == RuleKind::AcrossStrips && (r.set.is_empty() || r.set.eq_ignore_ascii_case(&rule.set))))
+            .map(|r| &r.order)
+            .find(|o| **o != Order::Forward)
+            .unwrap_or(&Order::Forward);
+        asked.push(Asked { rule: i, of: rule, pits, keep, within: within(rule)?, order });
+    }
+    if asked.is_empty() {
+        return Ok((Ramps::default(), Vec::new()));
+    }
+    let has = |r: usize, digs: bool| processes.iter().zip(quantities).any(|(p, q)| (p.digs || !digs) && q[r].is_some_and(|q| q > 0.0));
+    let digs: Vec<bool> = (0..lv.at.len()).map(|r| has(r, true)).collect();
+    let (mut ramps, rolls) = crate::ramps::work_out(lv, &asked, &digs, order_rows, ground).map_err(|(i, e)| format!("{}: {}: {e}", rule_said(&rules[i]), rules[i].name))?;
+    ramps.left = (0..processes.len()).map(|p| (p, (0..digs.len()).filter(|&r| ramps.stays[r]).filter_map(|r| quantities[p][r]).sum())).filter(|x: &(usize, f64)| x.1 > 0.0).collect();
+    Ok((ramps, rolls))
+}
+
 fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &Groups, params: &Params, naming: &Naming) -> Result<(Plan, Option<Cycle>), String> {
     let grouped;
     let table = if groups.list.is_empty() {
@@ -453,6 +500,10 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
         quantities.push(v.clone());
     }
 
+    let mut order_rows: Vec<usize> = (0..rows).collect();
+    order_rows.sort_by(|&a, &b| at[a].cmp(&at[b]).then(a.cmp(&b)));
+    let within_of = |rule: &Rule| within_words(table, &levels, &by_level, rule);
+
     // The blast unit each leaf is in, for the processes done by blast unit.
     let on: Vec<&Rule> = rules.iter().filter(|r| r.on).collect();
     let blast: Vec<(&Rule, Option<&RuleSet>)> = on.iter().copied().filter(|r| r.kind == RuleKind::BlastUnit).map(|r| Ok((r, set_of(r, &sets)?))).collect::<Result<_, String>>()?;
@@ -465,6 +516,7 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
     if !by_unit.is_empty() && blast.is_empty() {
         return Err(format!("dependencies: {} {} done by blast unit, but no blast unit rule is on", by_unit.join(", "), if by_unit.len() == 1 { "is" } else { "are" }));
     }
+    let (mut ramps, rolls) = roll_ramps(&lv, rules, &sets, &within_of, processes, &quantities, &order_rows, naming.ground.as_deref())?;
     let mut unit_of: Vec<UnitKey> = (0..rows).map(UnitKey::Leaf).collect();
     for (rule, set) in &blast {
         let keep = fitting(&lv, &rule.when, rule, "where")?;
@@ -473,17 +525,26 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
         for r in (0..rows).filter(|&r| keep[r] && set.is_none_or(|s| s.leaves[r])) {
             let g = group.as_ref().map(|g| g[r].clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| format!("\u{0}{}", at[r][block]));
             let h = horizon.as_ref().map(|h| h[r].clone()).filter(|h| !h.is_empty()).unwrap_or_else(|| format!("\u{0}{:?}", &at[r][block + 1..]));
-            unit_of[r] = UnitKey::Unit(at[r][..=strip].to_vec(), g, h);
+            unit_of[r] = UnitKey::Unit(at[r][..=strip].to_vec(), g, h, ramps.holds(r));
         }
+    }
+
+    if ramps.any() && !by_unit.is_empty() {
+        let mut sides: HashMap<(&[usize], &str, &str), [bool; 2]> = HashMap::new();
+        for r in (0..rows).filter(|&r| !ramps.keeps(r) && processes.iter().zip(&quantities).any(|(p, q)| p.by_blast_unit && q[r].is_some_and(|q| q > 0.0))) {
+            if let UnitKey::Unit(on, g, h, held) = &unit_of[r] {
+                sides.entry((on, g, h)).or_default()[usize::from(*held)] = true;
+            }
+        }
+        ramps.blasts = sides.values().filter(|s| s[0] && s[1]).count();
     }
 
     // A task for each leaf (or blast unit) and process with a quantity, in the order units choose in.
     let mut tasks: Vec<Task> = Vec::new();
     let mut of_leaf: Vec<Vec<usize>> = vec![Vec::new(); rows];
     let mut unit_tasks: HashMap<(usize, &UnitKey), usize> = HashMap::new();
-    let mut order_rows: Vec<usize> = (0..rows).collect();
-    order_rows.sort_by(|&a, &b| at[a].cmp(&at[b]).then(a.cmp(&b)));
-    for &r in &order_rows {
+    // Ground under the last ramps stays, so it has none.
+    for &r in order_rows.iter().filter(|&&r| !ramps.keeps(r)) {
         for &p in &by_order {
             let Some(q) = quantities[p][r].filter(|q| *q > 0.0) else { continue };
             if processes[p].by_blast_unit {
@@ -616,7 +677,10 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
                 let within = within_words(table, &levels, &by_level, rule)?;
                 let blocks = place[block].len();
                 let mut lines: BTreeMap<LineKey, Vec<usize>> = BTreeMap::new();
-                for &r in order_rows.iter().filter(|&&r| keep[r]) {
+                if ramps.any() {
+                    gaps[i].ramp = order_rows.iter().filter(|&&r| keep[r] && ramps.holds(r) && !kept(r, &procs, &tasks).is_empty()).count();
+                }
+                for &r in order_rows.iter().filter(|&&r| keep[r] && !ramps.holds(r)) {
                     for t in kept(r, &procs, &tasks) {
                         let line = lines.entry((&at[r][..=strip], &at[r][block + 1..], tasks[t].process, within[r].clone())).or_default();
                         if !line.contains(&t) {
@@ -705,6 +769,9 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
                 if named.is_none() && !rule.at.is_empty() {
                     nowhere.push(i);
                 }
+                if ramps.any() {
+                    gaps[i].ramp = with_tasks.iter().filter(|&&r| ramps.holds(r)).count();
+                }
                 let mut filled: HashSet<&[usize]> = HashSet::new();
                 let mut unplaced: HashSet<&[usize]> = HashSet::new();
                 for strips in by_pit.values() {
@@ -717,7 +784,7 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
                             let mut holding: Vec<usize> = Vec::new();
                             for before in on.iter().map(|g| &w[0][g]) {
                                 for leaves in before.chunk_by(|&a, &b| at[a][..=block] == at[b][..=block]) {
-                                    let lowest = match &named {
+                                    let mut lowest = match &named {
                                         Some(h) => {
                                             let found = lv.stand_in(h, leaves, Stand::Up);
                                             if found.filled {
@@ -734,12 +801,22 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
                                         }
                                         None => Vec::new(),
                                     };
+                                    // On a ramp, the lowest dug with the strip stands for it.
+                                    if lowest.iter().any(|&r| ramps.holds(r)) {
+                                        let dug: Vec<usize> = leaves.iter().copied().filter(|&r| !ramps.holds(r)).collect();
+                                        lowest = match (&named, dug.last()) {
+                                            (_, None) => Vec::new(),
+                                            (Some(h), _) => lv.stand_in(h, &dug, Stand::Up).leaves,
+                                            (None, Some(&last)) => dug.iter().copied().filter(|&r| at[r][block + 1..] == at[last][block + 1..]).collect(),
+                                        };
+                                    }
                                     holding.extend(lowest.iter().flat_map(|&r| ends(&kept(r, &procs, &tasks), &tasks, true)));
                                 }
                             }
                             for leaves in w[1][&g].chunk_by(|&a, &b| at[a][..=block] == at[b][..=block]) {
-                                let top = &at[leaves[0]][block + 1..];
-                                for &r in leaves.iter().filter(|&&r| keep[r] && &at[r][block + 1..] == top) {
+                                let Some(&first) = leaves.iter().find(|&&r| !ramps.holds(r)) else { continue };
+                                let top = &at[first][block + 1..];
+                                for &r in leaves.iter().filter(|&&r| keep[r] && !ramps.holds(r) && &at[r][block + 1..] == top) {
                                     for t in ends(&kept(r, &procs, &tasks), &tasks, false) {
                                         holding.iter().for_each(|&u| link(t, u));
                                     }
@@ -757,11 +834,25 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
                 let first = processes_named(rule, &either(&rule.from_processes), processes, |p| p.digs)?;
                 let second = processes_named(rule, &either(&rule.to_processes), processes, |_| true)?;
                 let has = |procs: &[bool]| (0..rows).map(|r| of_leaf[r].iter().any(|&t| procs[tasks[t].process])).collect::<Vec<bool>>();
-                let (any, from, to) = (has(&vec![true; processes.len()]), has(&first), has(&second));
+                let (any, mut from, mut to) = (has(&vec![true; processes.len()]), has(&first), has(&second));
+                // Counted from strip to strip, it leaves ramp ground to the ramp.
+                let counted = rule.to.iter().any(|(k, w)| lv.level(k) == Some(strip) && matches!(word_of(w), Word::Count(_)));
+                let out = counted && ramps.any();
                 let within = within_words(table, &levels, &by_level, rule)?;
-                let ground = Ground { l: &lv, groups, sets: &sets, set, order_rows: &order_rows, within: &within, any: &any, from: &from, to: &to };
-                let (pairs, filled) = ground.pairs(rule).map_err(|e| format!("{}: {e}", rule_said(rule)))?;
+                let pairs_of = |from: &[bool], to: &[bool]| {
+                    let ground = Ground { l: &lv, groups, sets: &sets, set, order_rows: &order_rows, within: &within, any: &any, from, to };
+                    ground.pairs(rule).map_err(|e| format!("{}: {e}", rule_said(rule)))
+                };
+                let (mut pairs, filled) = pairs_of(&from, &to)?;
                 gaps[i] = filled;
+                if out {
+                    let ramp: HashSet<usize> = pairs.iter().flat_map(|(a, b)| a.iter().chain(b)).copied().filter(|&r| ramps.holds(r)).collect();
+                    gaps[i].ramp = ramp.len();
+                    if !ramp.is_empty() {
+                        (0..rows).filter(|&r| ramps.holds(r)).for_each(|r| (from[r], to[r]) = (false, false));
+                        pairs = pairs_of(&from, &to)?.0;
+                    }
+                }
                 for (from, to) in pairs {
                     let all = |leaves: &[usize], procs: &[bool]| leaves.iter().flat_map(|&r| kept(r, procs, &tasks)).map(|t| t as u32).collect::<BTreeSet<u32>>();
                     let (mut from, mut to) = (all(&from, &first), all(&to, &second));
@@ -788,6 +879,28 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
                     };
                     if !from.is_empty() && !to.is_empty() {
                         ties.push(Tie { rule: i, from: from.into_iter().collect(), to, lags });
+                    }
+                }
+            }
+            // Everything on a strip's ramp ground waits for what the next strip digs down to there.
+            RuleKind::RollingRamp => {
+                let digs = processes_of(rule, processes, |p| p.digs)?;
+                let all = vec![true; processes.len()];
+                let of = |leaves: &[usize], procs: &[bool]| leaves.iter().flat_map(|&r| kept(r, procs, &tasks)).map(|t| t as u32).collect::<BTreeSet<u32>>().into_iter().collect::<Vec<u32>>();
+                for w in rolls.iter().filter(|w| w.rule == i) {
+                    let (from, to) = (of(&w.from, &digs), of(&w.to, &all));
+                    let lags = match &lag_read {
+                        None => Vec::new(),
+                        Some(_) => to
+                            .iter()
+                            .map(|&t| match lag_at(tasks[t as usize].row)? {
+                                (Lag::Share(_), _) => Err(format!("{}: lag: ramp ground waits until the next strip is dug, so its lag is days or h, not a share", rule_said(rule))),
+                                (lag, row) => Ok((lag, Some(row))),
+                            })
+                            .collect::<Result<_, _>>()?,
+                    };
+                    if !from.is_empty() && !to.is_empty() {
+                        ties.push(Tie { rule: i, from, to, lags });
                     }
                 }
             }
@@ -858,7 +971,7 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
     let release = release_logic(&tasks, rules.len(), &[]).map(Arc::new);
     let looped = release.is_none();
     let release = release.unwrap_or_default();
-    let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, gaps, nowhere, ties, names, names_against, release, held, held_given, groups: groups.clone(), params: params.clone() };
+    let plan = Plan { levels, level_defs, strip, block, words, processes: processes.to_vec(), units, bases, totals, tasks, rules: rules.to_vec(), links, gaps, nowhere, ties, ramps, names, names_against, release, held, held_given, groups: groups.clone(), params: params.clone() };
     let cycle = looped.then(|| find_loop(&plan)).flatten();
     Ok((plan, cycle))
 }

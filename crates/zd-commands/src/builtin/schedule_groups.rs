@@ -136,6 +136,7 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
         roads: None,
         speeds: None,
         ground: None,
+        strips: None,
         truck_limit: false,
         truck_share: Default::default(),
     };
