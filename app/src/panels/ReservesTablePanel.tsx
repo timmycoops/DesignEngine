@@ -11,7 +11,7 @@ import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plu
 import { onItem, onPickNode, openItem, pickedNodeNow, pickNode, setTableView, tableViewOf } from '@/workspace/tablesSide';
 import { ColourDot, ColourThisButton, useColourThis, useColumnColours } from './ColourThis';
 import { materialIn } from './colourSums';
-import { fmt } from './format';
+import { fmt, numbered } from './format';
 import { isSeamLevel } from './tableFields';
 import { TableGrid } from './TableGridView';
 import { UpdateRecords } from './UpdateRecords';
@@ -1102,7 +1102,7 @@ export function ReservesTable({
                     }}
                     data-slot="find-node"
                   />
-                  <Check checked={changedOnly && !!ranSaid} disabled={!ranSaid || ranSaid.count === 0} onChange={setChangedOnly} label={ranSaid ? `Only the ${ranSaid.count} leaves the last Run changed, and the nodes they're under, in the tree and across` : 'After a Run: only what it changed'} slot="changed-only">
+                  <Check checked={changedOnly && !!ranSaid} disabled={!ranSaid || ranSaid.count === 0} onChange={setChangedOnly} label={ranSaid ? `Only the ${numbered(ranSaid.count, 'leaf', 'leaves')} the last Run changed, and the nodes above, in the tree and across` : 'After a Run: only what it changed'} slot="changed-only">
                     Changed only
                   </Check>
                 </RibbonRow>

@@ -4,6 +4,7 @@ import { tableModel, tableSchemaCheck, tableSchemaFromText, tableSchemaText } fr
 import { Choice, KitDialog, ok, PanelButton, refused, type Said, SaidLine, saidOf, saidOfError, Select, TextInput } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 import { cn } from 'cn';
+import { numbered } from './format';
 import {
   blankRow,
   cellText,
@@ -183,7 +184,7 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
   const copyOut = async (only: boolean) => {
     const out = only && picked.size > 0 ? rows.filter((r) => picked.has(r.key)) : rows;
     await navigator.clipboard.writeText(toTsv(out));
-    setSaid(ok(`${out.length} rows copied with their headings: paste them into Excel`));
+    setSaid(ok(`${numbered(out.length, 'row')} copied with the headings: paste them into Excel`));
   };
   const pasteIn = (text: string) => {
     const at = focus ?? { row: rows.length, column: 'name' as Column };

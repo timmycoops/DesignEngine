@@ -198,6 +198,11 @@ changes the map here first, in its own decision.
 - **The look:** light by default, dark as a setting saved on the machine (View controls, Look). Panels take their
   colours from the tokens in `app.css` (`:root` light, `.dark` dark); the view's colours are read from `view` in
   `viewport/look.ts` when drawn, never from a constant. A part that draws differently in each look reads `useLook`.
+  Words in a token's colour read at 4.5 to 1 on the page and on a 15 % tint of themselves, in both looks
+  (`tests/look.test.mjs`). Every chart starts with `CHART_LOOK` (`panels/chartLook.ts`), so its tips follow.
+- **A count and its word:** `numbered` in `panels/format.ts` (1 unit, 2 units), never a plural typed by hand.
+- **A ribbon never scrolls sideways:** `useRibbonFit` (`panels/TableRibbon.tsx`) closes the row up and drops the words of
+  the groups marked `folds`, then every button's (each keeps its tip), then goes on to a second row. `--schedule` walks every part at two widths.
 
 House rules:
 

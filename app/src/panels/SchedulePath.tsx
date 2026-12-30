@@ -9,7 +9,7 @@ import { type PathLineView, type PathsView, type RangeView, schedulePaths, type 
 import { CellInput, Check, Choice, IconButton, PanelButton, type Said, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { focusPart } from '@/workspace/scheduleSide';
-import { fmt } from './format';
+import { fmt, numbered } from './format';
 import { changesWords, keyWhere, linesOf, moveLine, nextLine, orderChoices, placeWithCell, splitPlace, turnedRound, type UnitLine } from './pathLines';
 import { PathPad, type PathPadHandle } from './PathPad';
 import { hexOf, lineColour } from './pitPaint';
@@ -444,7 +444,7 @@ function PathTable({ view, unit, edit, picked, onPick, onHover, naming, onNaming
                     )}
                     <td className="px-1 whitespace-nowrap" data-slot="unit-path-takes" data-tasks={said?.tasks ?? ''}>
                       {said ? (
-                        <span className={cn(!said.tasks && 'text-warning')} title={said.tasks ? `${said.tasks.toLocaleString()} tasks, ${fmt(said.quantity)} ${paths?.processes.find((p) => p.process === said.process)?.unit ?? ''}, ${fmt(said.hours)} operating hours` : undefined}>
+                        <span className={cn(!said.tasks && 'text-warning')} title={said.tasks ? `${numbered(said.tasks, 'task')}, ${fmt(said.quantity)} ${paths?.processes.find((p) => p.process === said.process)?.unit ?? ''}, ${fmt(said.hours)} operating hours` : undefined}>
                           {said.tasks ? `${said.tasks.toLocaleString()} · ${fmt(said.hours, 0)} h` : said.held_above ? 'covered above' : 'fits no blocks'}
                         </span>
                       ) : (

@@ -10,9 +10,10 @@ import { useWorkspace } from '@/workspace/context';
 import { dateHour, goToHour, onDate, periodKind, setPeriodKind } from '@/workspace/scheduleDate';
 import { SERIES_DARK, SERIES_LIGHT } from './analyse';
 import { cssColour } from './AnalyseView';
+import { CHART_LOOK } from './chartLook';
 import { useColourThis, useNameFills } from './ColourThis';
 import { legendFor, placesBy } from './colourSums';
-import { fmt } from './format';
+import { fmt, numbered } from './format';
 import { focusPart } from '@/workspace/scheduleSide';
 import { byStart, leafSpans, leafState, startedBy, stripRatio, underWay } from './scheduleNow';
 import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, PERIOD_KEYS, PERIOD_WORDS, periodAt, periodSpan, taskColours } from './schedulePeriods';
@@ -146,7 +147,7 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
     <RightClickMenu menuFor={menuFor}>
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label} data-show={look.show}>
       <div className="shrink-0 text-muted-foreground">
-        <span className="font-medium text-foreground">{view.start}</span> to <span className="font-medium text-foreground">{view.end}</span> · {view.unit_hours.reduce((n, u) => n + u.tasks, 0).toLocaleString()} tasks on {view.units.length} unit{view.units.length === 1 ? '' : 's'} · at {hourWhen(view.start, hour)}, in{' '}
+        <span className="font-medium text-foreground">{view.start}</span> to <span className="font-medium text-foreground">{view.end}</span> · {numbered(view.unit_hours.reduce((n, u) => n + u.tasks, 0), 'task')} on {numbered(view.units.length, 'unit')} · at {hourWhen(view.start, hour)}, in{' '}
         <span className="font-medium text-foreground">{label}</span>:{' '}
         <span data-slot="schedule-upto" data-dug={dugTo(periods, pick)}>
           {dugTo(periods, pick).toLocaleString()} of {leaves.toLocaleString()} leaves dug by its end
@@ -216,7 +217,7 @@ export function useChart(onReady?: (c: echarts.ECharts) => void) {
   const chart = useRef<echarts.ECharts | null>(null);
   useEffect(() => {
     if (!box.current) return;
-    const c = echarts.init(box.current, undefined, { renderer: 'canvas' });
+    const c = echarts.init(box.current, CHART_LOOK, { renderer: 'canvas' });
     chart.current = c;
     onReady?.(c);
     // Drawn again only at a new size: folded away it has none, and back at the size it had there's nothing to draw. A Gantt

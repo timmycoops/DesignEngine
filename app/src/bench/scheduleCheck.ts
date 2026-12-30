@@ -1180,6 +1180,27 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     inView.pick([]);
   }
 
+  // The ribbon on every part keeps its buttons on screen, on a wide window and a laptop's; what each needed is kept.
+  const ribbonBox = () => q<HTMLElement>('[data-slot="schedule-ribbon"]');
+  const ribbonFits: Record<string, string> = {};
+  const scrolls: string[] = [];
+  for (const wide of [0, 1280]) {
+    const box = ribbonBox();
+    if (box) box.style.width = wide ? `${wide}px` : '';
+    for (const id of [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-tab"]')].map((t) => t.dataset.part ?? '')) {
+      tabOf(id)?.click();
+      await new Promise((r) => setTimeout(r, 400));
+      const rowNow = q<HTMLElement>('[data-slot="schedule-ribbon-row"]');
+      if (!rowNow) continue;
+      const at = `${id} at ${wide || innerWidth}`;
+      ribbonFits[at] = `${rowNow.scrollWidth} of ${rowNow.clientWidth}, tight ${rowNow.dataset.tight ?? 'no'}`;
+      if (rowNow.scrollWidth > rowNow.clientWidth + 1) scrolls.push(at);
+      if (!wide && (id === 'play' || id === 'blend')) await picture?.(`schedule-6q-ribbon-${id}`);
+    }
+    if (box) box.style.width = '';
+  }
+  expect('no part of the scenario scrolls its ribbon sideways, at this window or 1,280 px', scrolls.length === 0 && Object.keys(ribbonFits).length === 30, { scrolls, ribbonFits });
+
   // The output, from its tab again.
   showCard('Output');
   (await until(() => q<HTMLButtonElement>('[data-slot="schedule-result"][data-what="output"]')))?.click();

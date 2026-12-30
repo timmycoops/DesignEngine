@@ -1,7 +1,9 @@
 // The app's look (Two sides plan, workstream 1): light by default, dark as a setting, the view's colours read from
 // the look in use, and what the view draws readable on its ground in both. Run with `pnpm test`.
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { numbered } from '../src/panels/format.ts';
 import { lookNow, onLook, palettes, setLook, view } from '../src/viewport/look.ts';
 
 /** WCAG relative luminance of a 0xRRGGBB colour. */
@@ -55,4 +57,46 @@ test('a change of look carries through to the view and tells whoever draws, then
   setLook('light');
   assert.equal(view.selected, palettes.light.selected);
   assert.notEqual(palettes.light.snap, view.snap, 'the palette itself is never handed out to be changed');
+});
+
+/** A token of app.css (`oklch(L C H)`) in a look, as 0xRRGGBB, clipped to the screen's colours as a browser does. */
+const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
+const rgb = (parts) => parts.reduce((n, v) => n * 256 + Math.round(Math.min(1, Math.max(0, v)) * 255), 0);
+function token(look, name) {
+  const block = css.slice(css.indexOf(look === 'dark' ? '\n.dark {' : '\n:root {'));
+  const found = block.slice(0, block.indexOf('\n}')).match(new RegExp(`--${name}: oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)\\)`));
+  assert.ok(found, `${look} has --${name}`);
+  const [l, c, h] = found.slice(1).map(Number);
+  const [a, b] = [c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)];
+  const [x, y, z] = [l + 0.3963377774 * a + 0.2158037573 * b, l - 0.1055613458 * a - 0.0638541728 * b, l - 0.0894841775 * a - 1.291485548 * b].map((v) => v ** 3);
+  const lin = [4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z, -1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z, -0.0041960863 * x - 0.7034186147 * y + 1.707614701 * z];
+  return rgb(lin.map((v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)));
+}
+const over = (top, under, share) => rgb([16, 8, 0].map((s) => (((top >> s) & 255) * share + ((under >> s) & 255) * (1 - share)) / 255));
+
+test("the panels' words read as small text in both looks, on the page and on a tint of their own colour", () => {
+  for (const look of ['light', 'dark']) {
+    const page = token(look, 'background');
+    for (const name of ['foreground', 'muted-foreground', 'faint-foreground', 'primary', 'warning', 'ok', 'edited', 'destructive']) {
+      const colour = token(look, name);
+      assert.ok(contrast(colour, page) >= 4.5, `${look}: ${name} on the page, ${contrast(colour, page).toFixed(2)}`);
+      if (!name.endsWith('foreground')) assert.ok(contrast(colour, over(colour, page, 0.15)) >= 4.5, `${look}: ${name} on its own tint, ${contrast(colour, over(colour, page, 0.15)).toFixed(2)}`);
+    }
+    assert.ok(contrast(token(look, 'primary-foreground'), token(look, 'primary')) >= 4.5, `${look}: a main button's words`);
+  }
+});
+
+test("every chart starts from the app's own look, its tips with it", () => {
+  const folder = new URL('../src/panels/', import.meta.url);
+  for (const name of readdirSync(folder)) {
+    if (!/\.tsx?$/.test(name)) continue;
+    for (const call of readFileSync(new URL(name, folder), 'utf8').match(/echarts\.init\([^)]*\)/g) ?? []) assert.match(call, /CHART_LOOK/, name);
+  }
+});
+
+test('a count goes with its word', () => {
+  assert.equal(numbered(1, 'unit'), '1 unit');
+  assert.equal(numbered(0, 'unit'), '0 units');
+  assert.equal(numbered(2000, 'leaf', 'leaves'), '2,000 leaves');
+  assert.equal(numbered(1, 'leaf has', 'leaves have'), '1 leaf has');
 });

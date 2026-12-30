@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { scheduleLineFields, scheduleNameUses, type ScheduleSetupView, scheduleSplit, type SetupTableView } from '@/bridge';
 import { PanelButton, Select, TextButton, TextInput } from '@/design-system/kit';
 import { focusPart } from '@/workspace/scheduleSide';
-import { fmt } from './format';
+import { fmt, numbered } from './format';
 import { PathTasks } from './PathTasks';
 import { bandsOf, cutsOf, type GroupLine, groupPlace, nameRefused, numberShown, numbersTyped, placeToText, type SortStep, stepsFrom, stepsTo, type TextCtx } from './pathText';
 import type { PathEdit } from './SchedulePath';
@@ -339,7 +339,7 @@ function GroupEditor({ called, ctx, was, view, process, onSave, onCancel }: { ca
         </TextButton>
         {now && now.none > 0 && (
           <TextButton tone="primary" onClick={() => setRows([...rows, { group: 'The rest', text: '*' }])} data-slot="path-group-rest">
-            + The rest ({fmt(now.none)} tasks are in none, so each block is on its own)
+            + The rest ({numbered(now.none, 'task is', 'tasks are')} in none, so each block is on its own)
           </TextButton>
         )}
       </div>

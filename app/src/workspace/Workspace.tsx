@@ -14,6 +14,7 @@ import { Maximize2, Minimize2, Minus } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { cn } from 'cn';
+import { applyLookClass, onLook } from '@/viewport/look';
 import { useLook } from './useLook';
 import { BuilderPanel } from '@/panels/BuilderPanel';
 import { CutPanel } from '@/panels/CutPanel';
@@ -262,6 +263,12 @@ const poppedGroup = (api: DockviewApi) => {
 };
 let poppedWindow: Window | null = null;
 
+/** A pop-out's page takes the app's look as it opens, and each change of it: its page starts with no class of its own. */
+const lookOf = (w: Window | null) => {
+  if (w && !w.closed) applyLookClass(w.document.documentElement);
+};
+onLook(() => lookOf(poppedWindow));
+
 /**
  * The Tables side into a window of its own, for a second monitor (decision 0109): dockview's pop-out, into an app window
  * the shell makes for it (`on_new_window` in main.rs), the main window left on Design. One app, so picks, edits and Run
@@ -287,6 +294,7 @@ async function popOutTables(api: DockviewApi) {
     },
   });
   if (!opened || !poppedGroup(api)) return;
+  lookOf(poppedWindow);
   // The empty group dockview keeps in the grid to bring it back to: away, so the view has its room.
   for (const g of api.groups) if (g.api.location.type === 'grid' && g.panels.length === 0 && g.api.isVisible) g.api.setVisible(false);
   setPopped(true);

@@ -12,6 +12,9 @@ export function fmt(value: number, decimals = 0): string {
   return format.format(value);
 }
 
+/** A count with its word: `1 task`, `2,000 tasks`; `many` where an s won't do (`1 leaf`, `2 leaves`). */
+export const numbered = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
+
 /** Mine grid coordinates to the millimetre. */
 export const coord = (value: number) => value.toFixed(3);
 
