@@ -214,16 +214,16 @@ pub(super) fn so_many(n: usize, what: &str) -> String {
 
 /// A date a planner gives, as clock hours from the schedule's start: a day alone is its end, as a period's last day is,
 /// and a time runs to the end of its minute, so a block shown finishing at 20:34 is dug at 20:34.
-fn hours_of(words: &str, line: &Timeline) -> Result<f64, CommandError> {
+pub(super) fn hours_of(words: &str, line: &Timeline) -> Result<f64, String> {
     let words = words.trim();
     let to = NaiveDate::parse_from_str(words, "%Y-%m-%d")
         .ok()
         .and_then(|d| (d + Duration::days(1)).and_hms_opt(0, 0, 0))
         .or_else(|| NaiveDateTime::parse_from_str(words, "%Y-%m-%d %H:%M").ok().map(|t| t + Duration::minutes(1) - Duration::milliseconds(1)))
-        .ok_or_else(|| CommandError::Invalid(format!("{words:?} isn't a date like 2027-03-31, or a date and time like 2027-03-31 14:30")))?;
+        .ok_or_else(|| format!("{words:?} isn't a date like 2027-03-31, or a date and time like 2027-03-31 14:30"))?;
     let hours = (to - line.start.and_hms_opt(0, 0, 0).expect("midnight")).num_milliseconds() as f64 / 3_600_000.0;
     if hours < 0.0 {
-        return Err(CommandError::Invalid(format!("{words} is before the schedule starts, {}", line.start)));
+        return Err(format!("{words} is before the schedule starts, {}", line.start));
     }
     Ok(hours)
 }
@@ -311,7 +311,7 @@ impl Command for SurfaceAt {
         let run = RunBlocks::read(inputs, p.schedule)?;
         let line = run.line()?;
         let dates = match (&p.at, p.every) {
-            (Some(at), None) => vec![GroundDate { label: at.trim().into(), period: None, date: at.trim().into(), hour: hours_of(at, &line)? }],
+            (Some(at), None) => vec![GroundDate { label: at.trim().into(), period: None, date: at.trim().into(), hour: hours_of(at, &line).map_err(CommandError::Invalid)? }],
             (None, Some(every)) => {
                 let periods = every.of(&run.view)?;
                 (0..periods.edges.len())

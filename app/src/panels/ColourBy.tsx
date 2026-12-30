@@ -5,8 +5,9 @@ import { Choice, DropCard, IconButton, MENU_LIT, PanelButton, SaidLine, saidOfEr
 import { cn } from 'cn';
 import { colourCardOpen, onColourSide, openColourCard, pitInOwnColours, showOwnColours } from '@/workspace/colourSide';
 import { useWorkspace } from '@/workspace/context';
+import { dateInWords } from '@/workspace/scheduleDate';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
-import { choicesLike, isApart, isLook, linesOf, sameBy, sameTarget, setApart, setTogether, type Target, whoOf, withLine, withoutLine } from './colourSums';
+import { atDate, choicesLike, isApart, isLook, linesOf, sameBy, sameTarget, setApart, setTogether, type Target, whoOf, withLine, withoutLine } from './colourSums';
 
 const last = (path: string) => path.split('\\').pop() ?? path;
 
@@ -17,6 +18,7 @@ export function byWords(by: By | null | undefined, summary: ProjectSummary | nul
   if (by.from === 'solid') return { what: by.name, from: 'on the solids' };
   if (by.from === 'field') return { what: by.column.split('\\').join(' › '), from: name(by.table) };
   if (by.from === 'grouping') return { what: by.name, from: name(by.schedule) };
+  if (by.what === 'ratio_left') return { what: `Strip ratio left ${by.date ? `at ${by.date}` : 'before anything is dug'}`, from: name(by.schedule) };
   const words = by.what.replaceAll('_', ' ');
   return { what: `${words[0].toUpperCase()}${words.slice(1)}${by.level ? `, ${by.level}` : ''}`, from: name(by.schedule) };
 }
@@ -109,7 +111,8 @@ function Card({ stage }: { stage: boolean }) {
   const pick = (row: Row | undefined) => {
     if (!row) return;
     if (stage && row.choice) showOwnColours(true);
-    void colouring.setRules(withLine(rules, line.target, row.choice?.by ?? null));
+    // What's read at a date starts at the one Play is on.
+    void colouring.setRules(withLine(rules, line.target, row.choice ? atDate(row.choice.by, dateInWords()) : null));
   };
   const saveLook = async () => {
     const name = naming?.trim();

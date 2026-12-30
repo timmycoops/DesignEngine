@@ -14,7 +14,7 @@ use zd_core::table_model::{levels_above_seam, natural};
 use zd_core::{AttrValue, Body, ColourBy, ColumnValues, MEASURES, Material, Object, ObjectId, Project, ReadAs, Rgb, RunField, Schedule, Table, attribute_ci, attribute_word, measure};
 use zd_sched::Timeline;
 use zd_sched::dumps::{DUMP_ROW, LOOSE, STOOD};
-use zd_sched::periods::a_month_at_the_least;
+use zd_sched::periods::{a_month_at_the_least, each_share};
 use zd_sched::trucks::{CYCLE_BY, FLEET, HOURS, WAITED, WANTED};
 
 use super::schedule::{NOWHERE_ROWS_ATTRIBUTE, rows_from_words};
@@ -22,6 +22,7 @@ use super::schedule_cases::coal_and_waste;
 use super::schedule_costs::Costing;
 use super::schedule_dumps::{block_rows, fill_numbers, filled_of};
 use super::schedule_fields::leaf_rows;
+use super::schedule_ground::hours_of;
 use super::schedule_groups::schedule_groups;
 use super::schedule_held::{Measured, SetupCache};
 use super::schedule_report::schedule_run_state;
@@ -37,13 +38,19 @@ const MOST_NUMBER_WORDS: usize = 40;
 /// More reporting periods than this aren't told apart by colour.
 const MOST_PERIODS: usize = 60;
 
+/// The legend a strip ratio left at a date is on, whatever the date.
+pub(super) const RATIO_LEFT: &str = "Strip ratio left";
+
+/// A number too large to be one: waste left over no coal.
+const NO_COAL_LEFT: &str = "No coal left";
+
 /// Every solid's value, in the solids' order.
 #[derive(Debug, Clone)]
 pub enum Values {
     /// Words in their order, and each solid's place among them ([`NONE`] for none). `along`, they run in order and take a
     /// ramp's colours (reporting periods). `own`, the colour a word has of its own (Dug).
     Words { words: Vec<String>, at: Vec<u32>, along: bool, own: Vec<Option<Rgb>> },
-    /// NaN for none.
+    /// NaN for none, and infinity for what [`SolidValues::endless`] says.
     Numbers(Vec<f64>),
     Days(Vec<Option<NaiveDate>>),
 }
@@ -57,13 +64,15 @@ pub struct SolidValues {
     pub values: Values,
     /// The tonnes beside the field, each solid's share of its row's by volume; NaN for none.
     pub tonnes: Option<Vec<f64>>,
+    /// What a number is where it's infinite, a ratio over nothing: a row of its own beside the numbers' bands.
+    pub endless: Option<&'static str>,
     /// What to know of it: a run that's old.
     pub said: Vec<String>,
 }
 
 impl SolidValues {
     fn new(field: &str, unit: &str, values: Values) -> SolidValues {
-        SolidValues { field: field.to_string(), unit: unit.to_string(), values, tonnes: None, said: Vec::new() }
+        SolidValues { field: field.to_string(), unit: unit.to_string(), values, tonnes: None, endless: None, said: Vec::new() }
     }
 
     /// Names as if a solid had each, in the order given.
@@ -74,6 +83,19 @@ impl SolidValues {
         };
         SolidValues::new(field, "", values)
     }
+
+    /// Its values read as words or as numbers, what's infinite as its word.
+    pub(super) fn read_as(self, how: ReadAs) -> Values {
+        match (how, self.endless, self.values) {
+            (ReadAs::Words, Some(endless), Values::Numbers(v)) => Values::of_words(&v.iter().map(|x| if x.is_infinite() { endless.to_string() } else { number_word(*x) }).collect::<Vec<_>>(), None),
+            (_, _, values) => values.read_as(how),
+        }
+    }
+}
+
+/// A number as an attribute's is written; blank for none.
+fn number_word(x: f64) -> String {
+    if x.is_finite() { attribute_word(&AttrValue::Number(x)) } else { String::new() }
 }
 
 impl Values {
@@ -149,7 +171,7 @@ impl Values {
     /// The same read as words or as numbers, where they can be: a word that isn't a number is no value then.
     pub fn read_as(self, how: ReadAs) -> Values {
         match (how, self) {
-            (ReadAs::Words, Values::Numbers(v)) => Values::of_words(&v.iter().map(|x| if x.is_finite() { attribute_word(&AttrValue::Number(*x)) } else { String::new() }).collect::<Vec<_>>(), None),
+            (ReadAs::Words, Values::Numbers(v)) => Values::of_words(&v.iter().map(|x| number_word(*x)).collect::<Vec<_>>(), None),
             (ReadAs::Words, Values::Days(v)) => Values::of_words(&v.iter().map(|d| d.map(|d| d.to_string()).unwrap_or_default()).collect::<Vec<_>>(), None),
             (ReadAs::Numbers, Values::Words { words, at, .. }) => {
                 let each: Vec<f64> = words.iter().map(|w| w.parse().ok().filter(|x: &f64| x.is_finite()).unwrap_or(f64::NAN)).collect();
@@ -234,7 +256,7 @@ impl<'a> Solids<'a> {
         match by {
             ColourBy::Solid { name } => Ok(self.on_the_solid(name.trim())),
             ColourBy::Field { table, column, block } => self.in_a_table(*table, column, *block),
-            ColourBy::Run { schedule, what, level } => self.of_a_run(*schedule, *what, level.trim()),
+            ColourBy::Run { schedule, what, level, date } => self.of_a_run(*schedule, *what, level.trim(), date.trim()),
             ColourBy::Grouping { schedule, name } => self.in_a_group(*schedule, name.trim()),
         }
     }
@@ -301,14 +323,11 @@ impl<'a> Solids<'a> {
     /// A field added up over each block, on each of its rows.
     fn by_block(&self, o: &Object, t: &Table, column: &str, v: &[Option<f64>]) -> Result<Vec<Option<f64>>, String> {
         let rule = t.column(column).and_then(|c| c.rule.as_ref()).ok_or_else(|| format!("{column} of {} has no way to add up over a block", o.name))?;
-        let by = t.level_words();
-        let above = levels_above_seam(&t.level_names());
-        let mut rows: HashMap<Vec<String>, Vec<usize>> = HashMap::new();
-        for r in 0..t.rows() {
-            rows.entry(by[..above].iter().map(|l| l[r].trim().to_lowercase()).collect()).or_default().push(r);
-        }
+        let (at, blocks) = blocks_of(t);
+        let mut rows: Vec<Vec<usize>> = vec![Vec::new(); blocks];
+        at.iter().enumerate().for_each(|(r, b)| rows[*b as usize].push(r));
         let mut out = vec![None; t.rows()];
-        for rows in rows.values() {
+        for rows in &rows {
             let total = zd_core::table_model::total(t, column, rule, v, rows);
             rows.iter().for_each(|r| out[*r] = total);
         }
@@ -337,7 +356,7 @@ impl<'a> Solids<'a> {
         Ok(SolidValues::new(&g.name, "", Values::of_words(&each, order)))
     }
 
-    fn of_a_run(&self, id: ObjectId, what: RunField, level: &str) -> Result<SolidValues, String> {
+    fn of_a_run(&self, id: ObjectId, what: RunField, level: &str, date: &str) -> Result<SolidValues, String> {
         let (o, s) = schedule_of(self.project, id)?;
         let (table, t) = s.table.and_then(|t| table_of(self.project, t)).ok_or_else(|| format!("{} has no table picked", o.name))?;
         // Three long reads that need nothing of each other, so at once: the run, the solids' rows and whether the run is old.
@@ -354,12 +373,36 @@ impl<'a> Solids<'a> {
         }
         let run = run?.ok_or_else(|| format!("{} hasn't been run", o.name))?;
         let dug = Moved::of(self, o, s, &run)?;
-        let mut out = dug.read(what, level)?;
+        let mut out = dug.read(what, level, date)?;
         if let Some(first) = state?.changed.first() {
             out.said.push(format!("{}'s run is old: {}", o.name, first.said));
         }
         Ok(out)
     }
+}
+
+/// Each row's block, and how many there are: its words on the levels above the seam, or down to the level Block where a
+/// table of blocks has no level under them.
+fn blocks_of(t: &Table) -> (Vec<u32>, usize) {
+    let names = t.level_names();
+    let above = match names.last() {
+        Some(last) if levels_above_seam(&names) + 1 == names.len() && last.eq_ignore_ascii_case("block") => names.len(),
+        _ => levels_above_seam(&names),
+    };
+    let by = t.level_words();
+    let mut met: HashMap<String, u32> = HashMap::new();
+    let at = (0..t.rows())
+        .map(|r| {
+            let mut key = String::new();
+            for l in &by[..above] {
+                key.push_str(&l[r].trim().to_lowercase());
+                key.push('\u{1f}');
+            }
+            let next = met.len() as u32;
+            *met.entry(key).or_insert(next)
+        })
+        .collect();
+    (at, met.len())
 }
 
 /// A run's tasks by the solids they moved: a pit solid's are those that dug its row, its coal's or its waste's where its
@@ -373,6 +416,8 @@ struct Moved<'a> {
     /// Each solid's lot of tasks; [`NONE`] for one the run knows nothing of.
     lot: Vec<u32>,
     tasks: Lots,
+    /// Each of the run's leaves' row in the scheduled table.
+    leaf_row: Vec<Option<usize>>,
     /// Each solid's row in the scheduled table, and its block in the dumps' one.
     rows: Rc<Vec<u32>>,
     dump: Vec<u32>,
@@ -443,15 +488,16 @@ impl<'a> Moved<'a> {
         let tasks = Lots::of(3 * leaves + filled.map_or(0, |(_, f)| f.rows()), &pairs);
 
         let mut rows = solids.rows_of(table, t);
-        let on_row = |rows: usize, found: Vec<Option<usize>>| {
+        let on_row = |rows: usize, found: &[Option<usize>]| {
             let mut on = vec![NONE; rows];
-            found.into_iter().enumerate().for_each(|(k, r)| if let Some(r) = r { on[r] = k as u32 });
+            found.iter().enumerate().for_each(|(k, r)| if let Some(r) = r { on[*r] = k as u32 });
             on
         };
-        let leaf_on = on_row(t.rows(), leaf_rows(t, &run.levels, &run.leaves));
+        let leaf_row = leaf_rows(t, &run.levels, &run.leaves);
+        let leaf_on = on_row(t.rows(), &leaf_row);
         let mut dump = vec![NONE; solids.of.len()];
         if let (Some((_, f)), Some((d, dt))) = (filled, s.dumps.and_then(|d| table_of(project, d))) {
-            let block_on = on_row(dt.rows(), leaf_rows(dt, &f.level_names(), &block_rows(f)));
+            let block_on = on_row(dt.rows(), &leaf_rows(dt, &f.level_names(), &block_rows(f)));
             dump = solids.rows_of(d, dt).iter().map(|r| if *r == NONE { NONE } else { block_on[*r as usize] }).collect();
             // A solid both tables find is on the one whose own layer it's on, or whose levels name more of what it says of
             // itself, the pit's where they name as much: `strip` alone finds every lift of a dump strip.
@@ -480,7 +526,7 @@ impl<'a> Moved<'a> {
                 }
             })
             .collect();
-        Ok(Moved { solids, o, s, run, log, lot, tasks, rows, dump, filled, to, digs, holds })
+        Ok(Moved { solids, o, s, run, log, lot, tasks, leaf_row, rows, dump, filled, to, digs, holds })
     }
 
     /// A value a solid from one a lot; none for a lot with no tasks.
@@ -546,7 +592,7 @@ impl<'a> Moved<'a> {
         Values::of_words(&said.iter().map(|k| met.get(*k as usize).copied().unwrap_or("")).collect::<Vec<_>>(), None)
     }
 
-    fn read(&self, what: RunField, level: &str) -> Result<SolidValues, String> {
+    fn read(&self, what: RunField, level: &str, date: &str) -> Result<SolidValues, String> {
         let run = self.run;
         let (tasks, hours) = (&run.tasks, &run.hours);
         let last = |t: &[u32]| t.iter().map(|r| tasks.finish[*r as usize]).fold(0.0, f64::max);
@@ -605,6 +651,7 @@ impl<'a> Moved<'a> {
             RunField::TruckWait => is("Waiting for trucks", "h", self.added(WAITED)?),
             RunField::TipWait => is("Waiting to tip", "h", self.added(STOOD)?),
             RunField::CostBcm | RunField::CostTonne => self.cost(what),
+            RunField::RatioLeft => self.ratio_left(date),
         }
     }
 
@@ -656,6 +703,68 @@ impl<'a> Moved<'a> {
         });
         let v: Vec<f64> = v.collect();
         Ok(SolidValues::new(if of == Material::Waste { "Cost a BCM" } else { "Cost a tonne" }, unit, Values::Numbers(self.lot.iter().map(|k| v.get(*k as usize).copied().unwrap_or(f64::NAN)).collect())))
+    }
+
+    /// Each solid's block's waste not yet dug at a date over its coal not yet dug, as the monthly figures have both: by each
+    /// digging process's own field, a task under way counted by the operating hours its digger has put in.
+    fn ratio_left(&self, date: &str) -> Result<SolidValues, String> {
+        let (run, name) = (self.run, &self.o.name);
+        let of = |m: Material| (0..run.processes.len()).filter(|p| self.digs[*p] && self.holds[*p] == Some(m)).collect::<Vec<usize>>();
+        let kinds = [("waste", of(Material::Waste)), ("coal", of(Material::Coal))];
+        for (what, mine) in &kinds {
+            let unit = |p: &usize| run.processes[*p].unit.trim();
+            let first = mine.first().ok_or_else(|| format!("{name} digs no {what}, so it has no strip ratio"))?;
+            if mine.iter().any(|p| !unit(p).eq_ignore_ascii_case(unit(first))) {
+                return Err(format!("{name}'s {what} processes are in different units, so it has no strip ratio"));
+            }
+        }
+        let first = run.first.ok_or_else(|| format!("{name}'s run says no dates"))?;
+        let hour = if date.is_empty() { 0.0 } else { hours_of(date, &Timeline { start: first })? };
+
+        let (table, stored) = self.s.table.and_then(|t| table_of(self.solids.project, t)).expect("picked, or there'd be no lots");
+        let worked = self.solids.held.worked_out(stored, self.solids.project);
+        let mut left: Vec<Option<Vec<f64>>> = vec![None; run.processes.len()];
+        for p in kinds.iter().flat_map(|(_, mine)| mine) {
+            let field = &run.processes[*p].field;
+            let has = self.has(&worked, *p).ok_or_else(|| format!("{} has no {field} now, so {name} has no strip ratio", table.name))?;
+            left[*p] = Some(has.iter().map(|x| x.unwrap_or(0.0)).collect());
+        }
+        let mine: Vec<bool> = left.iter().map(Option::is_some).collect();
+        each_share(run.spans(), &[0.0, hour], &run.clocks, |r| mine[run.tasks.process[r] as usize], |r, k, share| {
+            if let (0, Some(row), Some(left)) = (k, self.leaf_row[run.tasks.leaf[r] as usize], &mut left[run.tasks.process[r] as usize]) {
+                left[row] -= run.tasks.done[r] * share;
+            }
+        });
+
+        let (block, blocks) = blocks_of(stored);
+        let mut sums = vec![[0.0; 2]; blocks];
+        for (k, (_, mine)) in kinds.iter().enumerate() {
+            for p in mine {
+                let (left, has) = (left[*p].as_ref().expect("read"), self.has(&worked, *p).expect("read"));
+                for ((b, left), has) in block.iter().zip(left).zip(has) {
+                    // What's dug to a millionth is dug.
+                    if *left > has.unwrap_or(0.0) * 1e-6 {
+                        sums[*b as usize][k] += left;
+                    }
+                }
+            }
+        }
+        let ratio = |row: u32| match sums.get(*block.get(row as usize)? as usize)? {
+            [w, c] if *c > 0.0 => Some(w / c),
+            [w, _] if *w > 0.0 => Some(f64::INFINITY),
+            _ => None,
+        };
+        let unit = format!("{}/{}", run.processes[kinds[0].1[0]].unit, run.processes[kinds[1].1[0]].unit);
+        let values = Values::Numbers(self.rows.iter().map(|r| ratio(*r).unwrap_or(f64::NAN)).collect());
+        Ok(SolidValues { endless: Some(NO_COAL_LEFT), ..SolidValues::new(RATIO_LEFT, &unit, values) })
+    }
+
+    /// What a process has on each row of the scheduled table, where its field is one of numbers.
+    fn has<'t>(&self, worked: &'t Table, p: usize) -> Option<&'t Vec<Option<f64>>> {
+        match &worked.columns.iter().find(|c| c.name.eq_ignore_ascii_case(&self.run.processes[p].field))?.values {
+            ColumnValues::Number(v) => Some(v),
+            ColumnValues::Text(_) => None,
+        }
     }
 
     /// The dump blocks' names at a level, or whole; none where the run tipped nothing.
@@ -710,15 +819,7 @@ impl<'a> Moved<'a> {
         let (table, stored) = self.s.table.and_then(|t| table_of(project, t)).expect("picked, or there'd be no lots");
         let worked = self.solids.held.worked_out(stored, project);
         // What each process that digs has on each row.
-        let has: Vec<Option<&Vec<Option<f64>>>> = run
-            .processes
-            .iter()
-            .zip(&self.digs)
-            .map(|(p, digs)| match worked.columns.iter().find(|c| *digs && c.name.eq_ignore_ascii_case(&p.field)).map(|c| &c.values) {
-                Some(ColumnValues::Number(v)) => Some(v),
-                _ => None,
-            })
-            .collect();
+        let has: Vec<Option<&Vec<Option<f64>>>> = (0..run.processes.len()).map(|p| if self.digs[p] { self.has(&worked, p) } else { None }).collect();
         // Rows are only the run's own while the table is as it ran on.
         let same = ran_on(&run.output.attributes).is_some_and(|(id, revision)| id == table.id.to_string() && revision == table.revision);
         let nowhere: Vec<HashSet<u32>> = match self.filled.and_then(|(o, _)| o.attributes.get(NOWHERE_ROWS_ATTRIBUTE)) {

@@ -1,13 +1,14 @@
 import { ChevronDown, ChevronRight, Eye, EyeOff, X } from 'lucide-react';
-import { type PointerEvent, useEffect, useRef, useState } from 'react';
+import { type PointerEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ColourRamp, DateStep, FieldLegend, LegendRow, LegendView, SolidColours } from '@/bridge';
 import { Check, Choice, IconButton, refused, type Said, SaidLine, Select, TextButton, TextInput, warning } from '@/design-system/kit';
 import { cn } from 'cn';
 import { css } from '@/viewport/ramp';
 import { rowsBefore } from '@/workspace/useSolidColours';
 import { useWorkspace } from '@/workspace/context';
+import { dateInWords, onDate } from '@/workspace/scheduleDate';
 import { byWords } from './ColourBy';
-import { amountsOf, bandAt, byBlock, canRecolour, cutsText, dragged, hexOf, legendFor, letGo, readCuts, rgbOf, solidsOn, targetOf, whoOf, withCuts, withFirstColours, withHidden, withRowColour } from './colourSums';
+import { amountsOf, bandAt, byBlock, canRecolour, cutsText, dateOf, dragged, hexOf, legendFor, letGo, linesAt, readCuts, readDate, rgbOf, solidsOn, targetOf, whoOf, withCuts, withFirstColours, withHidden, withRowColour } from './colourSums';
 import { fmt } from './format';
 
 /** Rows a legend draws; a field of more words (every block its own name) says how many it leaves out. */
@@ -53,6 +54,7 @@ function Legend({ now, view, first }: { now: SolidColours; view: LegendView; fir
   const who = whoOf(lines.map(targetOf), layerName);
   const from = [...new Set(lines.map((r) => byWords(r.by, summary)).map((w) => (w.what === view.field ? w.from : `${w.what}, ${w.from}`)))].join('; ');
   const amounts = amountsOf(view);
+  const date = dateOf(rules, view.rules);
   // No value is counted where any has none, and left out where all have one.
   const all = view.rows.filter((r) => r.key !== 'no_value' || r.solids > 0 || r.hidden);
   const rows = all.slice(0, MOST_ROWS);
@@ -90,6 +92,7 @@ function Legend({ now, view, first }: { now: SolidColours; view: LegendView; fir
               {view.unit && ` · ${view.unit}`}
             </div>
           )}
+          {date !== null && <AtDate date={date} onDate={(d) => void colouring.setRules(linesAt(rules, view.rules, d))} />}
           {view.chart && view.cuts.length > 0 && <CutChart view={view} cuts={cuts ?? view.cuts} onDrag={setCuts} onDone={(c) => (setCuts(null), void colouring.setLegend(withCuts(legend, c)))} />}
           {setting && <Settings view={view} legend={legend} />}
           {view.by_block !== null && (
@@ -126,6 +129,35 @@ function Legend({ now, view, first }: { now: SolidColours; view: LegendView; fir
           )}
         </>
       )}
+    </div>
+  );
+}
+
+/** The date a legend's values are at: typed, or the one Play is on. It stays as it is while the run plays. */
+function AtDate({ date, onDate: set }: { date: string; onDate: (date: string) => void }) {
+  const [text, setText] = useState(date);
+  const [said, setSaid] = useState<Said | null>(null);
+  const played = useSyncExternalStore(onDate, dateInWords);
+  useEffect(() => (setText(date), setSaid(null)), [date]);
+  const keep = () => {
+    const read = readDate(text);
+    if ('why' in read) return setSaid(refused(read.why));
+    setSaid(null);
+    setText(read.date);
+    if (read.date !== date) set(read.date);
+  };
+  return (
+    <div className="mt-1 flex flex-col gap-1">
+      <div className="flex items-center gap-1.5">
+        <span className="shrink-0 text-muted-foreground">At</span>
+        <TextInput size="sm" className="min-w-0 flex-1" value={text} onChange={setText} placeholder="before anything is dug" label="The date it's left at, as 2027-03-31 for the end of that day or 2027-03-31 14:30; blank, before anything is dug" data-slot="colour-date" onBlur={keep} onKeyDown={(e) => e.key === 'Enter' && keep()} />
+        {played && played !== date && (
+          <TextButton className="whitespace-nowrap" onClick={() => set(played)} title={`At ${played}, where Play is now`} data-slot="colour-date-play">
+            Play's date
+          </TextButton>
+        )}
+      </div>
+      <SaidLine said={said} />
     </div>
   );
 }

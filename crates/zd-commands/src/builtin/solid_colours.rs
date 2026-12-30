@@ -5,16 +5,19 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
-use zd_core::{Body, ColourBy, ColourRule, Colours, DateStep, FieldLegend, LayerId, MOST_WORD_COLOURS, Material, NO_VALUE, ObjectId, Project, ReadAs, Rgb, RowKey, band_of, round_cuts, word_colour};
+use zd_core::{Body, ColourBy, ColourRule, Colours, DateStep, FieldLegend, LayerId, MOST_WORD_COLOURS, Material, NO_VALUE, ObjectId, Project, ReadAs, Rgb, RowKey, RunField, band_of, round_cuts, word_colour};
 
 use super::schedule_held::SetupCache;
-use super::solid_values::{NONE, SolidValues, Solids, Values};
+use super::solid_values::{NONE, RATIO_LEFT, SolidValues, Solids, Values};
 
 /// A date's bands are the shortest that give this many or fewer.
 const MOST_DATE_BANDS: usize = 24;
 
 /// Words past this many keep no colour of their own: block names, a colour each only while they're on show.
 const MOST_SETTLED: usize = 200;
+
+/// What's beside a legend's numbers and isn't one, unless a planner picks another: dark, where no value is light.
+const NOT_A_NUMBER: Rgb = [0x5b, 0x64, 0x72];
 
 /// How a legend's rows run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -195,9 +198,11 @@ fn worked_out(held: &SetupCache, project: &Project, colours: &Colours) -> SolidC
             let field = match by {
                 ColourBy::Solid { name } | ColourBy::Grouping { name, .. } => name.clone(),
                 ColourBy::Field { column, .. } => column.rsplit('\\').next().unwrap_or(column).to_string(),
+                // Its legend is where another date is typed.
+                ColourBy::Run { what: RunField::RatioLeft, .. } => RATIO_LEFT.to_string(),
                 ColourBy::Run { .. } => "The last run".to_string(),
             };
-            SolidValues { field, unit: String::new(), values: Values::Numbers(vec![f64::NAN; n]), tonnes: None, said: vec![e] }
+            SolidValues { field, unit: String::new(), values: Values::Numbers(vec![f64::NAN; n]), tonnes: None, endless: None, said: vec![e] }
         });
         for said in &read.said {
             if !out.said.contains(said) {
@@ -306,18 +311,18 @@ fn legend_of(s: Shown, colours: &Colours, l: usize, legend_at: &mut [u32], row_a
     let tonnes: Vec<(u32, f64)> = s.parts.iter().filter_map(|(v, mine)| Some((v.tonnes.as_ref()?, mine))).flat_map(|(t, mine)| mine.iter().filter(|k| t[**k as usize].is_finite()).map(|k| (*k, t[*k as usize])).collect::<Vec<_>>()).collect();
 
     // Two readings of one field that come two ways, a word on one layer and a number on another, are both words.
-    let mut parts: Vec<(Values, Vec<u32>)> = s.parts.into_iter().map(|(v, mine)| (v.values, mine)).collect();
-    let has_words = |p: &[(Values, Vec<u32>)]| p.iter().any(|(v, _)| matches!(v, Values::Words { .. }));
-    let kinds = |p: &[(Values, Vec<u32>)]| p.iter().any(|(v, _)| matches!(v, Values::Numbers(n) if n.iter().any(|x| x.is_finite()))) && p.iter().any(|(v, _)| matches!(v, Values::Days(_)));
+    let given = s.parts;
+    let has_words = given.iter().any(|(v, _)| matches!(v.values, Values::Words { .. }));
+    let kinds = given.iter().any(|(v, _)| matches!(&v.values, Values::Numbers(n) if n.iter().any(|x| x.is_finite()))) && given.iter().any(|(v, _)| matches!(v.values, Values::Days(_)));
     // Whole numbers that read as names are numbers after all beside others that aren't whole, or where cut-offs are typed.
     let names_only = |v: &Values| matches!(v, Values::Words { words, along: false, .. } if words.iter().all(|w| w.parse::<f64>().is_ok()));
     let numbers = |v: &Values| matches!(v, Values::Numbers(n) if n.iter().any(|x| x.is_finite()));
-    let either = parts.iter().all(|(v, _)| names_only(v) || numbers(v));
-    let as_numbers = || parts.iter().all(|(v, _)| names_only(v) || matches!(v, Values::Numbers(_))) && (!chosen.cuts.is_empty() || parts.iter().any(|(v, _)| numbers(v)));
-    let how = chosen.read_as.or_else(|| as_numbers().then_some(ReadAs::Numbers)).or_else(|| (has_words(&parts) || kinds(&parts)).then_some(ReadAs::Words));
-    if let Some(how) = how {
-        parts = parts.into_iter().map(|(v, mine)| (v.read_as(how), mine)).collect();
-    }
+    let either = given.iter().all(|(v, _)| names_only(&v.values) || numbers(&v.values));
+    let as_numbers = || given.iter().all(|(v, _)| names_only(&v.values) || matches!(v.values, Values::Numbers(_))) && (!chosen.cuts.is_empty() || given.iter().any(|(v, _)| numbers(&v.values)));
+    let how = chosen.read_as.or_else(|| as_numbers().then_some(ReadAs::Numbers)).or_else(|| (has_words || kinds).then_some(ReadAs::Words));
+    let endless = given.iter().find_map(|(v, _)| v.endless);
+    let parts: Vec<(Values, Vec<u32>)> = given.into_iter().map(|(v, mine)| (if let Some(how) = how { v.read_as(how) } else { v.values }, mine)).collect();
+    let has_words = parts.iter().any(|(v, _)| matches!(v, Values::Words { .. }));
 
     let mut view = LegendView { field: chosen.field.clone(), unit: s.unit, kind: LegendKind::Words, cuts: Vec::new(), typed: false, dates: None, either, along: true, by_block: None, rows: Vec::new(), rules: s.rules, chart: None };
     let mut each: Vec<(u32, f64)> = Vec::new();
@@ -326,7 +331,7 @@ fn legend_of(s: Shown, colours: &Colours, l: usize, legend_at: &mut [u32], row_a
     let mut put = |k: u32, row: Option<usize>, last: usize| {
         (legend_at[k as usize], row_at[k as usize]) = (l as u32, row.unwrap_or(last) as u32);
     };
-    if has_words(&parts) {
+    if has_words {
         // Every reading's words as one list: the first's order, and any more in after them.
         let mut place: HashMap<String, usize> = HashMap::new();
         let mut words: Vec<(String, Option<Rgb>)> = Vec::new();
@@ -395,13 +400,19 @@ fn legend_of(s: Shown, colours: &Colours, l: usize, legend_at: &mut [u32], row_a
             let key = if k == 0 { RowKey::Under } else { RowKey::From(view.cuts[k - 1]) };
             rows.push(blank_row(key, number_label(&view.cuts, k, low), Some(colour)));
         }
+        // Waste over no coal is on a row after the bands.
+        let beside = endless.filter(|_| parts.iter().any(|(v, mine)| mine.iter().any(|k| number(v, *k).is_infinite())));
+        if let Some(word) = beside {
+            rows.push(blank_row(RowKey::Word(word.into()), word.into(), Some(chosen.word(word).unwrap_or(NOT_A_NUMBER))));
+        }
+        let none = rows.len();
         for (v, mine) in &parts {
             mine.iter().for_each(|k| {
                 let x = number(v, *k);
                 if x.is_finite() {
                     each.push((*k, x));
                 }
-                put(*k, x.is_finite().then(|| band_of(x, &view.cuts)), count);
+                put(*k, if x.is_finite() { Some(band_of(x, &view.cuts)) } else { beside.filter(|_| x.is_infinite()).map(|_| count) }, none);
             });
         }
     }

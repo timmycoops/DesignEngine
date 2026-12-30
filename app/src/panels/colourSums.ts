@@ -11,7 +11,7 @@ export const EVERYTHING: Target = { on: null, material: null };
 export const targetOf = (r: ColourRule): Target => ({ on: r.on ?? null, material: r.material ?? null });
 export const sameTarget = (a: Target, b: Target) => a.on === b.on && a.material === b.material;
 
-/** The same thing to colour by; whether it's added up over the block is how it's read, not what it is. */
+/** The same thing to colour by; whether it's added up over the block, or the date it's at, is how it's read, not what it is. */
 export function sameBy(a: ColourBy | null | undefined, b: ColourBy | null | undefined): boolean {
   if (!a || !b) return !a && !b;
   if (a.from === 'solid') return b.from === 'solid' && a.name.toLowerCase() === b.name.toLowerCase();
@@ -95,6 +95,29 @@ export const byBlock = (rules: readonly ColourRule[], places: readonly number[],
     return { ...r, by: block ? { ...by, block } : by };
   });
 
+/** The date a legend's lines are read at, where they're read at one: the strip ratio left. Blank is before anything is dug. */
+export function dateOf(rules: readonly ColourRule[], places: readonly number[]): string | null {
+  const by = places.map((k) => rules[k]?.by).find((b) => b?.from === 'run' && b.what === 'ratio_left');
+  return by?.from === 'run' ? (by.date ?? '') : null;
+}
+/** Something to colour by read at a date, if it's read at one. */
+export function atDate(by: ColourBy, date: string): ColourBy {
+  if (by.from !== 'run' || by.what !== 'ratio_left') return by;
+  const { date: _, ...rest } = by;
+  return date ? { ...rest, date } : rest;
+}
+export const linesAt = (rules: readonly ColourRule[], places: readonly number[], date: string): ColourRule[] => rules.map((r, k) => (places.includes(k) && r.by ? { ...r, by: atDate(r.by, date) } : r));
+
+/** A date as typed, `2027-03-31` or `2027-03-31 14:30`; blank, before anything is dug. */
+export function readDate(text: string): { date: string } | { why: string } {
+  const date = text.trim().replace(/\s+/, ' ');
+  if (!date) return { date };
+  const m = /^(\d{4}-\d{2}-\d{2})(?: (\d{2}):(\d{2}))?$/.exec(date);
+  const day = m && new Date(`${m[1]}T00:00:00Z`);
+  const good = m && day && !Number.isNaN(day.getTime()) && day.toISOString().startsWith(m[1]) && (m[2] === undefined || (Number(m[2]) < 24 && Number(m[3]) < 60));
+  return good ? { date } : { why: `${date} isn't a date: type one as 2027-03-31, or with a time as 2027-03-31 14:30` };
+}
+
 /** The choices with every word typed in their name or group, a group with none left out. */
 export function choicesLike(choices: ColourChoices['groups'], typed: string): ColourChoices['groups'] {
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
@@ -130,7 +153,7 @@ export function withRowColour(legend: FieldLegend, view: LegendView, row: Legend
   return { ...legend, cuts: view.cuts, bands: { ...legend.bands, [band]: colour } };
 }
 /** Whether a row can be given its own colour: a layer's own can't here, nor the one band of values that are all one. */
-export const canRecolour = (view: LegendView, row: LegendRow) => row.colour !== null && (view.kind !== 'numbers' || row.key === 'no_value' || view.cuts.length > 0);
+export const canRecolour = (view: LegendView, row: LegendRow) => row.colour !== null && (view.kind !== 'numbers' || row.key === 'no_value' || (typeof row.key !== 'string' && 'word' in row.key) || view.cuts.length > 0);
 
 /** A legend with no colours of its own: a word's come round again in their order, a band's along the ramp. */
 export function withFirstColours(legend: FieldLegend): FieldLegend {

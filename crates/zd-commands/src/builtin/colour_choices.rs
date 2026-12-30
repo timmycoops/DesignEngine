@@ -10,6 +10,7 @@ use zd_core::{AttrValue, Body, ColourBy, ColumnValues, Object, ObjectId, Project
 use zd_sched::dumps::{LOOSE, STOOD};
 use zd_sched::trucks::{CYCLE_BY, FLEET, WAITED, WANTED};
 
+use super::schedule_cases::coal_and_waste;
 use super::schedule_costs::costs_of;
 use super::schedule_dumps::filled_of;
 use super::schedule_held::SetupCache;
@@ -201,7 +202,7 @@ fn of_a_scenario(project: &Project, o: &Object, s: &Schedule) -> Vec<ColourChoic
         out.extend(met.into_iter().map(|name| ColourChoice { label: name.clone(), note: "its groups".into(), by: ColourBy::Grouping { schedule, name }, adds_up: false }));
     }
     let Some((_, log)) = output_of(project, &o.name) else { return out };
-    let run = |what, level: &str| ColourBy::Run { schedule, what, level: level.to_string() };
+    let run = |what, level: &str| ColourBy::Run { schedule, what, level: level.to_string(), date: String::new() };
     let mut say = |what, label: &str, note: &str| out.push(choice(run(what, ""), label, note.into()));
     let has_words = |column: &str| words(log, column).iter().any(|w| !w.is_empty());
     let has_numbers = |column: &str| log.column(column).is_some() && numbers(log, column).iter().any(|x| *x > 0.0);
@@ -211,6 +212,11 @@ fn of_a_scenario(project: &Project, o: &Object, s: &Schedule) -> Vec<ColourChoic
     say(RunField::DateDug, "Date dug", "the day it was finished");
     say(RunField::DateStarted, "Date started", "");
     say(RunField::State, "State", "dug, part dug or not dug");
+    let done = log.columns.iter().filter_map(|c| Some((c.name.strip_prefix("Done\\")?, c.unit.as_str())));
+    let (coal, waste) = coal_and_waste(project, s, done);
+    if !coal.is_empty() && !waste.is_empty() {
+        say(RunField::RatioLeft, "Strip ratio left at a date", "the block's, not dug yet");
+    }
     say(RunField::Rate, "Rate", "");
     say(RunField::RateShare, "Rate against the usual", "%");
     if has_words(FLEET) {
