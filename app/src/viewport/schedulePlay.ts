@@ -6,7 +6,7 @@
 // The motion (SS2): a block eases to its share dug and is on screen at least half a second at any speed, so faces advance
 // rather than blink out; once dug, its floor glows in its unit's colour and fades.
 import * as THREE from 'three/webgpu';
-import { abs, attribute, clamp, dot, float, fract, int, ivec2, length, max, min, mix, positionLocal, positionWorld, step, textureLoad, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { abs, attribute, clamp, dot, float, fract, int, ivec2, length, max, min, mix, positionLocal, positionWorld, step, textureLoad, uniform, varying, vec2, vec3 } from 'three/tsl';
 import { GLOW_SECONDS, MIN_SECONDS, pairAt, type PlayTask, shownFinish, shownTasks, UnitTasks } from './playMotion';
 import type { SolidFlags } from './solidFlags';
 
@@ -390,7 +390,9 @@ export class PlayTable {
     if (!material.userData.beforePlay) material.userData.beforePlay = { colorNode: material.colorNode, positionNode: material.positionNode, maskNode: material.maskNode };
     const before = material.userData.beforePlay as { colorNode: THREE.Node | null; maskNode: THREE.Node | null };
     // Everything a solid's state needs is worked out at its vertices (all of one solid's vertices agree) and handed to
-    // the pixels as a few numbers: no table read a pixel, and nothing discarded, so the card's early depth test holds.
+    // the pixels as the one colour it comes to: no table read a pixel, and nothing discarded, so the card's early depth
+    // test holds. Handing over five colours and states to pick from was a third of the card's time on a mine of 282,000
+    // blocks, whose triangles are mostly smaller than a pixel (decision 0097).
     const solid = attribute('solid', 'float').add(0.5).floor();
     const at = ivec2(int(solid.mod(WIDTH)), int(solid.div(WIDTH).floor()));
     const time = textureLoad(this.times, at);
@@ -440,21 +442,15 @@ export class PlayTable {
     const when = whenColour(firstDig);
     const firstUnit = textureLoad(palette, ivec2(int(mix(unit.y, unit.x, dig1).mod(PLAY_UNITS)), int(0))).rgb;
     const field = mix(when, firstUnit, step(float(1.5), play.colourBy));
-    // To the pixels: the state (working, done, between, digging started) and the two colours it may take.
-    const vState = varying(vec4(working, done, between, dug.mul(step(firstDig, now))));
-    const vWork = varying(workColour);
-    const vGlow = varying(vec2(glowing, 0));
-    const vGlowColour = varying(glowColour);
-    const vField = varying(field);
     const own = (before.colorNode ?? vec3(0.7, 0.7, 0.7)) as unknown as THREE.Node<'vec3'>;
     const ahead = mix(own, vec3(0.8, 0.8, 0.8), play.greyAhead);
     const lighter = mix(own, vec3(1, 1, 1), float(0.55));
-    let c = mix(ahead, lighter, vState.z);
-    c = mix(c, mix(vWork, own, play.ownWork), vState.x);
-    c = mix(c, ghost, vState.y);
-    c = mix(c, vGlowColour, vGlow.x);
-    c = mix(c, mix(ahead, vField, vState.w), byField);
-    material.colorNode = c as unknown as THREE.Node<'vec3'>;
+    let c = mix(ahead, lighter, between);
+    c = mix(c, mix(workColour, own, play.ownWork), working);
+    c = mix(c, ghost, done);
+    c = mix(c, glowColour, glowing);
+    c = mix(c, mix(ahead, field, dug.mul(step(firstDig, now))), byField);
+    material.colorNode = varying(c) as unknown as THREE.Node<'vec3'>;
     // One unit's solids only: the rest folded away, as are solids the run never reached.
     const all = step(play.onlyUnit, float(-0.5));
     const isUnit = float(1).sub(step(float(0.5), abs(unit.x.sub(play.onlyUnit)))).mul(has);
