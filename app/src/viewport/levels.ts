@@ -11,6 +11,12 @@ export interface ChunkLevel {
   error: number;
 }
 
+interface SentLevel {
+  index_start: number;
+  index_count: number;
+  error: number;
+}
+
 export interface LevelsHeader {
   kind: 'levels';
   name: string;
@@ -20,7 +26,7 @@ export interface LevelsHeader {
   level_triangles: number;
   /** Triangles in each chunk's coarsest version together: the least the surface can be drawn with. */
   coarsest_triangles: number;
-  chunks: { levels: { index_start: number; index_count: number; error: number }[] }[];
+  chunks: { levels: SentLevel[]; covered?: SentLevel[] }[];
   timings?: Record<string, number>;
 }
 
@@ -28,6 +34,9 @@ export interface DecodedLevels {
   header: LevelsHeader;
   /** Each chunk's versions, coarser as they go; a chunk too small to thin has none. */
   chunks: ChunkLevel[][];
+  /** The same of each chunk's faces that lie against another solid, each list starting with them whole and `chunks` with
+   * the rest whole; null for a chunk that has none. */
+  covered: (ChunkLevel[] | null)[];
 }
 
 /** Views over a levels buffer, no copying. */
@@ -37,11 +46,10 @@ export function decodeLevels(buffer: ArrayBuffer): DecodedLevels {
   const headerStart = buffer.byteLength - 4 - headerLength;
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, headerStart, headerLength))) as LevelsHeader;
   if (header.kind !== 'levels') throw new Error(`not a levels buffer: ${header.kind}`);
-  const chunks = header.chunks.map((c) =>
-    c.levels.map((l) => {
+  const views = (levels: SentLevel[]) =>
+    levels.map((l) => {
       if (2 * (l.index_start + l.index_count) > headerStart) throw new Error('a version runs past the indices');
       return { indices: new Uint16Array(buffer, 2 * l.index_start, l.index_count), error: l.error };
-    }),
-  );
-  return { header, chunks };
+    });
+  return { header, chunks: header.chunks.map((c) => views(c.levels)), covered: header.chunks.map((c) => (c.covered ? views(c.covered) : null)) };
 }

@@ -2259,7 +2259,9 @@ async function checkViewport(viewport: Viewport, config: BenchConfig, log: (line
 }
 
 /** One full turn around the scene while zooming in and out twice; returns frame-interval stats. */
-export async function orbit(viewport: Viewport, seconds: number): Promise<FrameSummary> {
+export async function orbit(viewport: Viewport, seconds: number, away?: number): Promise<FrameSummary> {
+  // The camera a move works on: in orthographic 3D the one in use only copies it, so moving that turned nothing.
+  const rig = viewport.rig;
   const box = viewport.bounds;
   const centre = box.getCenter(new THREE.Vector3());
   const radius = box.getSize(new THREE.Vector3()).length() / 2;
@@ -2279,8 +2281,8 @@ export async function orbit(viewport: Viewport, seconds: number): Promise<FrameS
       if (last >= 0) intervals.push(now - last);
       last = now;
       const angle = (t / seconds) * Math.PI * 2;
-      const r = radius * 1.9 * (1 - 0.45 * Math.sin((t / seconds) * Math.PI * 4));
-      viewport.camera.position.set(
+      const r = (away ?? radius * 1.9) * (1 - 0.45 * Math.sin((t / seconds) * Math.PI * 4));
+      rig.position.set(
         centre.x + r * Math.cos(angle) * Math.cos(elevation),
         centre.y + r * Math.sin(angle) * Math.cos(elevation),
         centre.z + r * Math.sin(elevation),

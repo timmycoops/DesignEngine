@@ -49,6 +49,22 @@ test("each chunk's versions come back in order, with their indices and errors", 
   assert.equal(decoded.header.coarsest_triangles, 1 + 2);
 });
 
+test('faces against another solid come apart from the rest, null for a chunk with none', () => {
+  const buffer = levelsBuffer([[{ indices: [0, 1, 2], error: 0 }, { indices: [3, 4, 5], error: 0 }], [{ indices: [6, 7, 8], error: 1 }]]);
+  const length = new DataView(buffer).getUint32(buffer.byteLength - 4, true);
+  const start = buffer.byteLength - 4 - length;
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, start, length)));
+  header.chunks[0].covered = [header.chunks[0].levels.pop()];
+  const json = new TextEncoder().encode(JSON.stringify(header));
+  const made = new ArrayBuffer(start + json.length + 4);
+  new Uint8Array(made).set(new Uint8Array(buffer, 0, start));
+  new Uint8Array(made, start, json.length).set(json);
+  new DataView(made).setUint32(start + json.length, json.length, true);
+  const { chunks, covered } = decodeLevels(made);
+  assert.deepEqual(chunks.map((c) => c.map((l) => [...l.indices])), [[[0, 1, 2]], [[6, 7, 8]]]);
+  assert.deepEqual(covered.map((c) => c && c.map((l) => [...l.indices])), [[[3, 4, 5]], null]);
+});
+
 test('a buffer of another kind is refused', () => {
   const json = new TextEncoder().encode(JSON.stringify({ kind: 'triangulation' }));
   const buffer = new ArrayBuffer(json.length + 4);
