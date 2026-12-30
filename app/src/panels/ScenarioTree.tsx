@@ -11,6 +11,7 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { focusInput, focusNow, focusPart, onPicked, pickSchedule, publishTree, scheduleOwnerOf } from '@/workspace/scheduleSide';
 import { NewScheduleForm } from './SchedulePanel';
+import { numbered } from './format';
 import { startingSurfaces } from './minedOut';
 import { ranOf } from './scheduleRan';
 
@@ -170,7 +171,7 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
                     <span className={cn('truncate font-semibold', lit && 'text-primary')}>{s.name}</span>
                     <span className="truncate text-muted-foreground">
                       {lit && results && end
-                        ? `${results.units.length} units · ${results.unit_hours.reduce((n, u) => n + u.tasks, 0).toLocaleString()} tasks · done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`
+                        ? `${numbered(results.units.length, 'unit')} · ${numbered(results.unit_hours.reduce((n, u) => n + u.tasks, 0), 'task')} · done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`
                         : events
                           ? 'run'
                           : 'not run yet'}

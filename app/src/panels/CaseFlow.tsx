@@ -2,6 +2,7 @@ import type { FlowStep } from '@/bridge';
 import { cn } from 'cn';
 import { type FlowStage, flowStages } from './flowStages';
 import { stepLabel } from './columnSteps';
+import { numbered } from './format';
 import type { Stage } from './reservesCase';
 
 /**
@@ -75,7 +76,7 @@ export function CaseFlow({ flow, saved, stages, names, kinds, ranMs, at, onStep 
               <div className={cn('min-h-4 text-[11px] leading-4', s.letIn > 1e-9 ? 'text-warning' : 'text-transparent')} title={s.letInBy.map((m) => `${m.what}: ${bcm(m.volume)}`).join('\n')} data-slot="flow-let-in">
                 {s.letIn > 1e-9 ? `+ ${bcm(s.letIn)} rock into ROM` : '·'}
               </div>
-              {s.stopped > 0 && <div className="text-[11px] text-destructive">{s.stopped} blocks stopped</div>}
+              {s.stopped > 0 && <div className="text-[11px] text-destructive">{numbered(s.stopped, 'block')} stopped</div>}
             </div>
           );
         })}

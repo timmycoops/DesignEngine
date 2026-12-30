@@ -8,6 +8,7 @@ import { type AnalyseLists, type ChartView, type MarkRows, openReport, type Repo
 import { CellInput, Check, Choice, Field, FilterInput, IconButton, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
+import { CHART_LOOK } from './chartLook';
 import { useColourThis, useNameFills } from './ColourThis';
 import { setLook } from './tableLook';
 import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, toldApart, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
@@ -436,7 +437,7 @@ function ChartCanvas({ view, table, by, drawn, onMark }: { view: ChartView; tabl
   onMarkNow.current = onMark;
   useEffect(() => {
     if (!box.current) return;
-    const c = echarts.init(box.current, undefined, { renderer: 'canvas' });
+    const c = echarts.init(box.current, CHART_LOOK, { renderer: 'canvas' });
     chart.current = c;
     drawn.current = c;
     c.on('click', (e) => {

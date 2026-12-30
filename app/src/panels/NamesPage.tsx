@@ -10,6 +10,7 @@ import { Choice, PanelButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import type { DepCtx } from './dependencyText';
+import { numbered } from './format';
 import { nameColour, orderWith, WANTS_NAME } from './nameLook';
 import { cantSayNames, nameChoicesAt, nameRefused, type NameRow, namesAdded, namesOut, namesToText, nameTokens, readNameRows, sameNames, textToNames } from './namesText';
 import { NameStacks, type PickedBed } from './NameStacks';
@@ -318,7 +319,7 @@ export function NamesPage({
               <div key={c.column} className="flex flex-wrap items-center gap-2" data-slot="names-column" data-column={c.column}>
                 <span className="min-w-0 flex-1">
                   The table has a column of them, <b>{c.column}</b>: {c.names.map((x) => x.name).join(', ')}
-                  {c.without > 0 && <span className="text-muted-foreground">; {n(c.without)} leaves have nothing in it</span>}
+                  {c.without > 0 && <span className="text-muted-foreground">; {numbered(c.without, 'leaf has', 'leaves have')} nothing in it</span>}
                 </span>
                 <PanelButton disabled={locked} title={lockedTip ?? 'A line for each name in it. A place you write yourself wins over it'} onClick={() => give(c.names, c.names.map((x) => x.name))} data-slot="names-from-column">
                   Name by it

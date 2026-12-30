@@ -8,6 +8,7 @@ import { useWorkspace } from '@/workspace/context';
 import { cssColour } from './AnalyseView';
 import { useColourThis, useNameFills } from './ColourThis';
 import { placesBy } from './colourSums';
+import { numbered } from './format';
 import { blockSaid, blocksIn, colouring, pickSaid, planBoxes, shownLeaves } from './scheduleGroups';
 
 /** The Groups card's plan, worked out again whenever an object changes (`changed`, the objects' revisions). */
@@ -252,7 +253,7 @@ export function GroupsPlan({ schedule, plan, error, say }: { schedule: string; p
           {colours.legend.slice(0, 16).map((g) => (
             <span key={g.name} className="inline-flex items-center gap-1">
               <i className="inline-block size-2.5 rounded-sm" style={{ background: own?.[g.colour] ?? swatch(g.colour, colours.count) }} />
-              <span className="text-foreground">{g.name}</span> {g.leaves} leaves
+              <span className="text-foreground">{g.name}</span> {numbered(g.leaves, 'leaf', 'leaves')}
             </span>
           ))}
           <span>

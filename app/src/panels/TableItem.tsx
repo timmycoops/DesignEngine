@@ -7,6 +7,7 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { fileName, setLibraryFile, useLibraryFile } from '@/workspace/libraryFile';
 import { openItem, takeNaming } from '@/workspace/tablesSide';
+import { numbered } from './format';
 import { freeName } from './newCase';
 import { useTableRanges } from './RangesView';
 import { UseTemplate } from './ReservesTemplate';
@@ -455,7 +456,7 @@ export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; 
       {preview && (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <span data-slot="add-library-rows" data-in={preview.rows_in} data-left={preview.rows_left.length}>
-            {preview.rows_in} rows come in
+            {numbered(preview.rows_in, 'row comes', 'rows come')} in
             {preview.rows_left.length > 0 && <span className="text-warning">, {preview.rows_left.length} left out: {preview.rows_left.join('; ')}</span>}
           </span>
           <PanelButton row variant="default" disabled={busy} onClick={() => void add()} data-slot="add-library-make">

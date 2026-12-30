@@ -31,7 +31,7 @@ import { numberCell, saidCell } from './caseSums';
 import { fromWords, givePrices, leastWords, moneyAt, millions, movesOf, noPriceWords, periodRowsMoney, plainNumber, priceCell, priceChanges, priceLeftOut, pricesFor, pricesOf, pricesUnfinished, renamePrices, setPrice, soldAt, tonnePrice, unpriced } from './priceSums';
 import { AddPlant, Campaigns, hasPlant, noPlantWords, NotWashed, PlanSteps, PlantGantt, PlantSheet, WashedAt } from './BlendPlan';
 import { alike, BlendCard, Box, escaped, FEED_COLUMNS, LEFT, partOf, PeriodChart, picks, Pill, PLANT_COLUMNS, PRICE_COLUMNS, PRODUCT_COLUMNS, RIGHT, rowsFor, Swatch, TD, TDN, TH, THN, tonnes, useColours, wide } from './blendKit';
-import { fmt } from './format';
+import { fmt, numbered } from './format';
 import {
   addProduct,
   addSpec,
@@ -285,7 +285,7 @@ export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView
     if (!path) return;
     try {
       await writeCsv(path, csvOf(periodRowsMoney(shown)));
-      edit.say(ok(`${shown.periods.length} periods written to ${path}`));
+      edit.say(ok(`${numbered(shown.periods.length, 'period')} written to ${path}`));
     } catch (e) {
       edit.say(refused(String(e)));
     }
@@ -294,7 +294,7 @@ export function BlendRibbon({ view, held, ran, edit }: { view: ScheduleSetupView
     if (!shown) return;
     try {
       await navigator.clipboard.writeText(pasteOf(periodRowsMoney(shown)));
-      edit.say(ok(`${shown.periods.length} periods copied, a row each: paste them into Excel`));
+      edit.say(ok(`${numbered(shown.periods.length, 'period')} copied, a row each: paste them into Excel`));
     } catch (e) {
       edit.say(refused(`The clipboard wasn't given: ${String(e)}`));
     }

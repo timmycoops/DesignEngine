@@ -35,7 +35,7 @@ import { ReleaseClock, ReleaseContext, ReleaseOf, useRelease } from './ScheduleR
 import { ScenarioTree, type TreeForm } from './ScenarioTree';
 import { deadheadsAt } from './scheduleNow';
 import { ranOf, runKeyOf, solidsKeyOf } from './scheduleRan';
-import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
+import { RibbonButton, RibbonGroup, RibbonRow, useRibbonFit } from './TableRibbon';
 import { ViewBar, ViewToolsContext } from './ViewBar';
 
 /** How fast the clock runs: the whole schedule in a minute by default, or a month, a week or a day a second. */
@@ -234,6 +234,7 @@ export function ScheduleSidePanel() {
   const releaseHidden = releasing ? notShown(release.layers) : [];
   const hiddenLayers = releasing ? (releaseHidden.length === release.layers.length ? releaseHidden : []) : played && played.solids === 0 ? notShown(played.solidLayers) : [];
 
+  const ribbonRow = useRibbonFit();
   const hiddenByLegend = useMemo(() => objects.reduce((n, o) => n + (o.off_legend ? 1 : 0), 0), [objects]);
   const ran = !!schedule && !!ranOf(objects, schedule.name);
   // The tabs and the tree keep what the scenario's own run said while the release logic, Compare or a case has the solids.
@@ -245,7 +246,7 @@ export function ScheduleSidePanel() {
     <div className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0} data-page={page}>
       <ScheduleTabs schedule={schedule} results={tabResults} ran={ran} />
       <div className="flex shrink-0 items-stretch border-b border-border bg-background" data-slot="schedule-ribbon" role="toolbar" aria-label="The scenario's ribbon">
-        <div className="flex min-h-[4.75rem] min-w-0 items-stretch overflow-x-auto px-1" data-slot="schedule-ribbon-row">
+        <div ref={ribbonRow} className="ribbon-fit flex min-h-[4.75rem] min-w-0 items-stretch overflow-x-auto px-1" data-slot="schedule-ribbon-row">
           <ScenariosGroup schedule={schedule} form={form} onForm={setForm} say={setSaid} />
           {/* The open scenario's Run group and its tab's own groups (units, path, output), put here by its page. */}
           <div ref={setRibbonAt} className="flex items-stretch" data-slot="schedule-ribbon-scenario">
@@ -346,7 +347,7 @@ function ScheduleTabs({ schedule, results, ran }: { schedule: ObjectSummary | nu
   const lines = schedule && check?.id === schedule.id ? check.lines : [];
   const on = schedule && focus.kind === 'part' ? tabOfPart(focus.part) : null;
   return (
-    <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto bg-card px-2 pt-1" role="tablist" aria-label="The scenario's parts" data-slot="schedule-tabs" data-on={on ?? ''}>
+    <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto overflow-y-hidden bg-card px-2 pt-1" role="tablist" aria-label="The scenario's parts" data-slot="schedule-tabs" data-on={on ?? ''}>
       {SCHEDULE_TABS.map((t) => {
         const m = schedule ? tabMark(t.id, lines, results, ran, blend?.id === schedule.id ? blend : null, trucks?.id === schedule.id ? trucks : null, cases?.id === schedule.id ? cases : null, run?.id === schedule.id ? run : null) : { mark: '' as const, words: '', tip: '' };
         const lit = t.id === on;
@@ -402,7 +403,7 @@ function ScenariosGroup({ schedule, form, onForm, say }: { schedule: ObjectSumma
   };
   const open = schedule ? ` ${schedule.name}` : '';
   return (
-    <RibbonGroup name="Scenarios" slot="schedule-scenarios-group">
+    <RibbonGroup name="Scenarios" slot="schedule-scenarios-group" folds>
       <RibbonRow>
         <RibbonButton icon={<Plus />} pressed={asked('new')} onClick={() => toggle('new')} title="A new scenario digging from a table, its own parts made empty, the site calendar shared" slot="schedule-new-open">
           New

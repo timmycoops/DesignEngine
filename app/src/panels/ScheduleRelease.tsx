@@ -13,6 +13,7 @@ import { play, PLAY_LOOKS, setPlayLook, setPlaySpeed, WHEN_RAMP } from '@/viewpo
 import { useWorkspace } from '@/workspace/context';
 import { useNameFills } from './ColourThis';
 import { inView } from './colourSums';
+import { numbered } from './format';
 import { doneBefore, lineAdds, lineGaps, placesOf, standing, stepBars } from './releaseSteps';
 
 const n = (x: number) => x.toLocaleString('en-AU');
@@ -234,12 +235,12 @@ export function ReleasePanel({ onSwitchOff }: { onSwitchOff: ((rows: number[]) =
               {view.needed < view.made && ' The rest are covered by others, so a run leaves them out and no task moves.'}
             </div>
             <div className="mt-0.5 text-muted-foreground">
-              {n(view.tasks)} tasks in {n(view.steps)} steps.
-              {view.stopped > 0 && ` On ${n(view.stopped)} tasks the search for covered links was cut short, so a few more may be kept than are needed.`}
+              {numbered(view.tasks, 'task')} in {numbered(view.steps, 'step')}.
+              {view.stopped > 0 && ` On ${numbered(view.stopped, 'task')} the search for covered links was cut short, so a few more may be kept than are needed.`}
             </div>
             {off.length > 0 && stepsAll !== null && (
               <div className="mt-0.5 font-medium" data-slot="release-tried">
-                {stepsAll === view.steps ? `${n(view.steps)} steps, the same as with every line` : `${n(stepsAll)} steps with every line, ${n(view.steps)} now`}
+                {stepsAll === view.steps ? `${numbered(view.steps, 'step')}, the same as with every line` : `${numbered(stepsAll, 'step')} with every line, ${n(view.steps)} now`}
               </div>
             )}
           </div>

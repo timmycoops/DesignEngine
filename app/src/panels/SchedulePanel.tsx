@@ -38,7 +38,7 @@ import { NamedRanges, type PathEdit, type PathShown, unitLines, UnitPath, usePat
 import { AcrossUnits, PitBar } from './SchedulePit';
 import { coverBars, pitLabels } from './pitPaint';
 import { nextLine } from './pathLines';
-import { fmt } from './format';
+import { fmt, numbered } from './format';
 import { NOT_YET, useNameFills } from './ColourThis';
 import { inView } from './colourSums';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
@@ -338,8 +338,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           const paint = new Map(keep.map(([id, k]) => [id, k < 0 ? WANTS_NAME : colourAt(k)]));
           setReachIds(keep.map(([id]) => id));
           viewportNow()?.showReach({ levelOf: new Map(keep.map(([id]) => [id, 2])), colour: colourAt(0), paint, flat: keep.length > 0 });
-          const what = one >= 0 ? `${r.names[one]} on the pit` : `${r.names.length} shared name${r.names.length === 1 ? '' : 's'} on the pit: ${r.leaves[0].toLocaleString()} leaves named`;
-          sayReach(ok(`${what}${r.leaves[1] ? `; ${r.leaves[1].toLocaleString()} leaves want a name, in red` : ''}`));
+          const what = one >= 0 ? `${r.names[one]} on the pit` : `${r.names.length} shared name${r.names.length === 1 ? '' : 's'} on the pit: ${numbered(r.leaves[0], 'leaf', 'leaves')} named`;
+          sayReach(ok(`${what}${r.leaves[1] ? `; ${numbered(r.leaves[1], 'leaf wants', 'leaves want')} a name, in red` : ''}`));
         })
         .catch((e) => {
           if (!live) return;
@@ -652,7 +652,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
               >
                 {tbl.name}
               </TextButton>{' '}
-              · {tbl.levels.join(' › ') || 'no levels'} · {tbl.rows.toLocaleString()} rows · results on {view.layer}
+              · {tbl.levels.join(' › ') || 'no levels'} · {numbered(tbl.rows, 'row')} · results on {view.layer}
             </>
           ) : (
             'no table picked yet: pick it in its Settings'
@@ -795,7 +795,7 @@ function CoverBars({ view, units }: { view: ScheduleSetupView; units: UnitOf[] }
         <div key={b.process} className="flex flex-col gap-0.5" data-slot="cover-bars-process" data-process={b.process} data-units={b.units.length}>
           <div>
             <span className="font-semibold">What the paths cover: {b.process}</span>
-            <span className="text-muted-foreground"> · {b.units.reduce((n, u) => n + u.tasks, 0).toLocaleString()} tasks on the paths</span>
+            <span className="text-muted-foreground"> · {numbered(b.units.reduce((n, u) => n + u.tasks, 0), 'task')} on the paths</span>
           </div>
           {b.units.map((u) => {
             const on = r?.asked?.unit !== undefined && same(r.asked.unit, u.unit);
@@ -1540,7 +1540,7 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
   const t = view.tables.find((x) => x.part === 'dependencies');
   const [picked, setPick] = usePicked(t?.rows.length ?? 0);
   const [kind, setKind] = useState('all');
-  const counted = (r: (typeof view.rules)[number]) => (!r.on ? 'off' : r.rule === 'hold' ? `${r.links} held` : r.rule === 'blast unit' ? `${r.links} units` : r.needed < r.links ? `${r.links.toLocaleString()}, ${r.needed.toLocaleString()} needed` : `${r.links}`);
+  const counted = (r: (typeof view.rules)[number]) => (!r.on ? 'off' : r.rule === 'hold' ? `${r.links} held` : r.rule === 'blast unit' ? numbered(r.links, 'unit') : r.needed < r.links ? `${r.links.toLocaleString()}, ${r.needed.toLocaleString()} needed` : `${r.links}`);
   if (!t) {
     const make = async () => {
       const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'dependencies' });
@@ -2005,10 +2005,10 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
                     <span className="text-destructive">No how yet: range, inside, every, length, split lines, field or parameter.</span>
                   )}
                 </p>
-                <p data-slot="group-leaves">{plan ? `This row puts ${(plan.row_leaves[picked ?? 0] ?? 0).toLocaleString()} leaves in a group.` : 'Counting its leaves…'}</p>
+                <p data-slot="group-leaves">{plan ? `This row puts ${numbered(plan.row_leaves[picked ?? 0] ?? 0, 'leaf', 'leaves')} in a group.` : 'Counting its leaves…'}</p>
                 {made && (
                   <p data-slot="group-grouping" data-groups={made.groups.length}>
-                    {made.name}: {made.counts[0].toLocaleString()} group{made.counts[0] === 1 ? '' : 's'} on {made.counts[1].toLocaleString()} leaves
+                    {made.name}: {made.counts[0].toLocaleString()} group{made.counts[0] === 1 ? '' : 's'} on {numbered(made.counts[1], 'leaf', 'leaves')}
                     {made.counts[2] ? `, ${made.counts[2].toLocaleString()} left to their block` : ''}
                     {made.groups.length && made.groups.length <= 12 ? ` (${made.groups.join(', ')})` : ''}.
                   </p>
@@ -2371,7 +2371,7 @@ function InputPage({ view, edit, role, id, ribbonSlot, blend }: { view: Schedule
       deposit ? (
         <div className="flex flex-col gap-2" data-slot="input-deposit" data-rows={deposit.rows}>
           <p>
-            {deposit.levels.join(' › ') || 'No levels'} · {deposit.rows.toLocaleString()} rows · {deposit.numbers.length} fields of numbers · {deposit.words.length} of words
+            {deposit.levels.join(' › ') || 'No levels'} · {numbered(deposit.rows, 'row')} · {numbered(deposit.numbers.length, 'field')} of numbers · {deposit.words.length} of words
           </p>
           <table className="w-full max-w-xl text-xs">
             <thead>
@@ -2497,7 +2497,7 @@ function CalendarsCard({ view, edit, ribbonSlot }: { view: ScheduleSetupView; ed
   const users = (c: string) => unitsOf(view).filter((u) => same(u.calendar, c)).map((u) => u.name);
   return (
     <div className="flex flex-col gap-1" data-slot="calendars-body">
-      <p className="text-muted-foreground">{`${t.rows.length} rows, ${names.length} calendar${names.length === 1 ? '' : 's'}. A row a calendar a date, as many dates as wanted: each holds from its date to the next of its calendar. A unit names its calendar.`}</p>
+      <p className="text-muted-foreground">{`${numbered(t.rows.length, 'row')}, ${numbered(names.length, 'calendar')}. A row a calendar a date, as many dates as wanted: each holds from its date to the next of its calendar. A unit names its calendar.`}</p>
       {ribbonSlot &&
         createPortal(
           <>
