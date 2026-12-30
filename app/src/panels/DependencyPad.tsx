@@ -432,7 +432,7 @@ function madeSaid(r: RuleLinksView, by: string): LineSaid[] {
   return [
     count,
     ...(gaps ? [{ words: `${n(gaps)} gap${gaps === 1 ? '' : 's'} filled`, tone: 'said', title: lineGaps(r.gaps).join('; ') } as LineSaid] : []),
-    ...(r.gaps.unplaced ? [{ words: `${n(r.gaps.unplaced)} passed over`, tone: 'bad', title: lineGaps({ ...r.gaps, up: 0, down: 0, groups: 0 }).join('; ') } as LineSaid] : []),
+    ...(r.gaps.unplaced ? [{ words: `${n(r.gaps.unplaced)} passed over`, tone: 'bad', title: lineGaps({ ...r.gaps, up: 0, down: 0, groups: 0, ramp: 0 }).join('; ') } as LineSaid] : []),
   ];
 }
 

@@ -112,7 +112,8 @@ pub struct ReleaseWhyView {
 }
 
 fn makes_links(rule: &Rule) -> bool {
-    !matches!(rule.kind, RuleKind::Hold | RuleKind::BlastUnit)
+    // A rolling ramp's other half is what it leaves the other rules out of, so it's tried by switching its line off.
+    !matches!(rule.kind, RuleKind::Hold | RuleKind::BlastUnit | RuleKind::RollingRamp)
 }
 
 /// A rule in a planner's words.
@@ -134,6 +135,7 @@ fn says(rule: &Rule, levels: &[String]) -> String {
         RuleKind::BlastUnit => format!("Blasted together: {}, by {}", if rule.group.is_empty() { "a block" } else { group }, if rule.horizon.is_empty() { "seam" } else { &rule.horizon }),
         RuleKind::Hold => format!("Held back: {}", if rule.when.is_empty() { "everything".into() } else { filter(&rule.when) }),
         RuleKind::Link => format!("{} before {}", filter(&rule.from), filter(&rule.to)),
+        RuleKind::RollingRamp => format!("{}: what it leaves standing in each strip waits for the next strip dug down to there", rule.name),
         RuleKind::Before => format!("{} finished before {} starts", place(&rule.from, if rule.from_processes.is_empty() { &rule.processes } else { &rule.from_processes }), place(&rule.to, if rule.to_processes.is_empty() { &rule.processes } else { &rule.to_processes })),
     };
     if !rule.within.is_empty() {

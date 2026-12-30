@@ -1121,12 +1121,14 @@ export interface RuleLinksView {
 }
 
 /** What a dependency filled in for (0134): blocks without the seam or bench it finishes, those without the one that waits,
- * times a strip hadn't the group, and blocks passed over as nothing says what is above or below there. */
+ * times a strip hadn't the group, blocks passed over as nothing says what is above or below there, and pieces of ramp
+ * ground it leaves to a rolling ramp (0142). */
 export interface RuleGaps {
   up: number;
   down: number;
   groups: number;
   unplaced: number;
+  ramp: number;
 }
 
 export const scheduleSetup = (schedule: string) => invoke<ScheduleSetupView>('schedule_setup', { schedule });

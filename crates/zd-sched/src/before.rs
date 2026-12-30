@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use zd_core::{AttrValue, ColumnValues, list_fits};
 
-use crate::deps::{Lag, Rule, RuleKind};
+use crate::deps::{Lag, Rule};
 use crate::groups::{Grouping, Groups};
 use crate::names::{Horizon, Levels, Stand, ends_of};
 use crate::sets::{RuleSet, Sets, few_words};
@@ -36,6 +36,8 @@ pub struct Gaps {
     pub down: usize,
     pub groups: usize,
     pub unplaced: usize,
+    /// Pieces of ramp ground it leaves out, as a rolling ramp says when they go (0142).
+    pub ramp: usize,
 }
 
 /// The leaves finished first, and those that wait for them.
@@ -640,7 +642,7 @@ impl Numbers {
 /// follow, as the other rules hold them inside their places. Rules `off` hold nothing. Refused where a rule would still
 /// make more than [`MOST_LINKS`].
 pub(crate) fn tied<'w>(ties: &[Tie], rules: &[Rule], off: &[usize], tasks: usize, waits: &dyn Fn(usize) -> &'w [Wait], said: &dyn Fn(usize) -> String) -> Result<Vec<(usize, Wait)>, String> {
-    let holds = |w: &Wait| rules[w.rule].kind != RuleKind::Before && !off.contains(&w.rule) && !matches!(w.lag, Lag::Share(s) if s < 1.0);
+    let holds = |w: &Wait| !rules[w.rule].kind.ties() && !off.contains(&w.rule) && !matches!(w.lag, Lag::Share(s) if s < 1.0);
     let mut out: Vec<(usize, Wait)> = Vec::new();
     let mut made = vec![0usize; rules.len()];
     // Which tie a task was last marked by, on each side, and whether another covers it there.
@@ -676,11 +678,11 @@ pub(crate) fn tied<'w>(ties: &[Tie], rules: &[Rule], off: &[usize], tasks: usize
 /// A plan's tasks with some rules left out to try. The rules of places are linked again, as what one leaves out another
 /// may have been holding; the plan's own tasks serve where there are none.
 pub fn tasks_without(plan: &Plan, off: &[usize]) -> Result<Option<Vec<Task>>, String> {
-    if plan.ties.iter().all(|t| off.contains(&t.rule)) || off.iter().all(|&i| plan.rules[i].kind == RuleKind::Before) {
+    if plan.ties.iter().all(|t| off.contains(&t.rule)) || off.iter().all(|&i| plan.rules[i].kind.ties()) {
         return Ok(None);
     }
     let mut tasks = plan.tasks.clone();
-    tasks.iter_mut().for_each(|t| t.waits_on.retain(|w| plan.rules[w.rule].kind != RuleKind::Before));
+    tasks.iter_mut().for_each(|t| t.waits_on.retain(|w| !plan.rules[w.rule].kind.ties()));
     let links = tied(&plan.ties, &plan.rules, off, tasks.len(), &|t| tasks[t].waits_on.as_slice(), &|i| plan.rules[i].name.clone())?;
     let mut touched: BTreeSet<usize> = BTreeSet::new();
     for (t, w) in links {

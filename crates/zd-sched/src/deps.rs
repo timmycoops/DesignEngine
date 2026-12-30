@@ -28,8 +28,12 @@
 //!   strips counted on from the first place's (`strip: +1`), down to a seam (`seam: to Upper`), the gaps filled
 //!   ([`crate::before`]). Finished is waste dug and coal mined, unless `processes` (or `process:` in a place) names others.
 //!
-//! Two more columns, there only once a row uses them ([`LINE_COLUMNS`]): `set`, the set of pits the rule is for (none is
-//! every pit, [`crate::sets`]), and `note`, the planner's own words, which nothing reads.
+//! - **rolling ramp**: a ramp named `ramp` that goes down as `down` says, kept in the pit and moved on strip by strip
+//!   (0142): what it leaves standing waits for the next strip's own digging ([`crate::ramps`]).
+//!
+//! More columns, there only once a row uses them ([`LINE_COLUMNS`]): `set`, the set of pits the rule is for (none is
+//! every pit, [`crate::sets`]), `note`, the planner's own words, which nothing reads, and a rolling ramp's `ramp` and
+//! `down`.
 
 use std::collections::BTreeMap;
 
@@ -38,6 +42,7 @@ use zd_core::Table;
 
 use crate::inputs::{date, optional, words, yes};
 use crate::params::ParamRef;
+use crate::ramps::Down;
 
 /// What a rule does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,10 +55,11 @@ pub enum RuleKind {
     Hold,
     Link,
     Before,
+    RollingRamp,
 }
 
 impl RuleKind {
-    pub const ALL: [RuleKind; 8] = [RuleKind::ProcessOrder, RuleKind::DownTheStack, RuleKind::AlongTheStrip, RuleKind::AcrossStrips, RuleKind::BlastUnit, RuleKind::Hold, RuleKind::Link, RuleKind::Before];
+    pub const ALL: [RuleKind; 9] = [RuleKind::ProcessOrder, RuleKind::DownTheStack, RuleKind::AlongTheStrip, RuleKind::AcrossStrips, RuleKind::BlastUnit, RuleKind::Hold, RuleKind::Link, RuleKind::Before, RuleKind::RollingRamp];
 
     /// As the table's `rule` column says it.
     pub fn words(self) -> &'static str {
@@ -66,7 +72,13 @@ impl RuleKind {
             RuleKind::Hold => "hold",
             RuleKind::Link => "link",
             RuleKind::Before => "before",
+            RuleKind::RollingRamp => "rolling ramp",
         }
+    }
+
+    /// Whether its links are made from places tied whole to one another ([`crate::before::Tie`]).
+    pub fn ties(self) -> bool {
+        matches!(self, RuleKind::Before | RuleKind::RollingRamp)
     }
 
     fn read(word: &str) -> Option<RuleKind> {
@@ -206,10 +218,12 @@ pub struct Rule {
     /// The processes of each place of a before, where the place names them itself.
     pub from_processes: Vec<String>,
     pub to_processes: Vec<String>,
+    /// The way a rolling ramp goes down.
+    pub down: Option<Down>,
 }
 
 impl Rule {
-    fn new(kind: RuleKind) -> Rule {
+    pub(crate) fn new(kind: RuleKind) -> Rule {
         Rule {
             row: None,
             kind,
@@ -232,6 +246,7 @@ impl Rule {
             set: String::new(),
             from_processes: Vec::new(),
             to_processes: Vec::new(),
+            down: None,
         }
     }
 
@@ -250,8 +265,8 @@ pub fn default_rules() -> Vec<Rule> {
 /// The columns a new dependencies table is made with, and its three rows.
 pub const COLUMNS: [&str; 13] = ["rule", "on", "processes", "where", "group", "horizon", "order", "within", "at", "lag", "until", "from", "to"];
 
-/// The columns a dependencies table has only once a row uses them (0134).
-pub const LINE_COLUMNS: [&str; 2] = ["set", "note"];
+/// The columns a dependencies table has only once a row uses them (0134, 0142).
+pub const LINE_COLUMNS: [&str; 4] = ["set", "note", "ramp", "down"];
 
 fn filter(word: &str, what: &str) -> Result<BTreeMap<String, String>, String> {
     zd_core::filter_from_words(word).map_err(|e| format!("{what}: {e}"))
@@ -269,8 +284,8 @@ fn take_processes(place: &mut BTreeMap<String, String>) -> Vec<String> {
 pub fn rules_from_table(table: &Table) -> Result<Vec<Rule>, String> {
     let col = |name: &str| optional(table, name).map(words).unwrap_or_else(|| vec![String::new(); table.rows()]);
     let kinds = optional(table, "rule").map(words).ok_or("the dependencies table has no rule column")?;
-    let [on, processes, wh, group, horizon, order, within, at, lag, until, from, to, set] =
-        ["on", "processes", "where", "group", "horizon", "order", "within", "at", "lag", "until", "from", "to", "set"].map(col);
+    let [on, processes, wh, group, horizon, order, within, at, lag, until, from, to, set, ramp, down] =
+        ["on", "processes", "where", "group", "horizon", "order", "within", "at", "lag", "until", "from", "to", "set", "ramp", "down"].map(col);
     let mut rules: Vec<Rule> = Vec::with_capacity(kinds.len());
     for (r, kind) in kinds.iter().enumerate() {
         let row = r + 1;
@@ -310,6 +325,16 @@ pub fn rules_from_table(table: &Table) -> Result<Vec<Rule>, String> {
         rule.to = filter(&to[r], "to").map_err(say)?;
         rule.set = set[r].clone();
         match kind {
+            RuleKind::RollingRamp => {
+                if ramp[r].is_empty() {
+                    return Err(say("give the rolling ramp a name in ramp, like West".into()));
+                }
+                rule.name = format!("rolling ramp {}", ramp[r]);
+                rule.down = Some(Down::read(&down[r]).map_err(|e| say(format!("{}: {e}", rule.name)))?);
+                if matches!(rule.lag, Lag::Share(_)) {
+                    return Err(say("ramp ground waits until the next strip is dug, so its lag is days or h, not a share".into()));
+                }
+            }
             RuleKind::Hold if rule.until.is_none() && rule.until_param.is_none() => return Err(say("a hold needs a date in until".into())),
             RuleKind::Link if rule.from.is_empty() || rule.to.is_empty() => return Err(say("a link needs the leaves it's from and to, like strip: 2; block: B3".into())),
             RuleKind::Before if rule.from.is_empty() || rule.to.is_empty() => return Err(say("a before needs the place that's finished in from and the one that waits in to, like strip: 1; seam: Seam 2".into())),
@@ -324,13 +349,13 @@ pub fn rules_from_table(table: &Table) -> Result<Vec<Rule>, String> {
         rules.push(rule);
     }
     // Two rows of one rule are told apart by their rows.
-    let mut seen: BTreeMap<RuleKind, usize> = BTreeMap::new();
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for r in &rules {
-        *seen.entry(r.kind).or_default() += 1;
+        *seen.entry(r.name.to_lowercase()).or_default() += 1;
     }
     for r in &mut rules {
-        if seen[&r.kind] > 1 {
-            r.name = format!("{}, row {}", r.kind.words(), r.row.expect("read from a row"));
+        if seen[&r.name.to_lowercase()] > 1 {
+            r.name = format!("{}, row {}", r.name, r.row.expect("read from a row"));
         }
     }
     Ok(rules)

@@ -1153,11 +1153,13 @@ pub struct GapsView {
     pub groups: usize,
     /// Blocks passed over: nothing says what's above or below there.
     pub unplaced: usize,
+    /// Pieces of ramp ground it leaves out (0142).
+    pub ramp: usize,
 }
 
 impl From<zd_sched::Gaps> for GapsView {
     fn from(g: zd_sched::Gaps) -> GapsView {
-        GapsView { up: g.up, down: g.down, groups: g.groups, unplaced: g.unplaced }
+        GapsView { up: g.up, down: g.down, groups: g.groups, unplaced: g.unplaced, ramp: g.ramp }
     }
 }
 
@@ -1572,7 +1574,7 @@ pub fn schedule_rule_reach(held: &SetupCache, project: &Project, id: ObjectId, r
             }
         }
         // Both places whole: its links are only from the last of one to the first of the other.
-        RuleKind::Before => {
+        RuleKind::Before | RuleKind::RollingRamp => {
             for tie in plan.ties.iter().filter(|t| t.rule == i) {
                 tie.to.iter().for_each(|&t| mark(&plan.tasks[t as usize], 2));
                 tie.from.iter().for_each(|&t| mark(&plan.tasks[t as usize], 1));

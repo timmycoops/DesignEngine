@@ -9,7 +9,8 @@ paths:
 
 `zd-sched` works a schedule out from tables; `builtin/schedule*.rs` are its commands and views. Decisions 0100 (the
 scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario owns its parts), 0131 and 0133 (paths), 0134
-(release logic), 0135 (the coal blender), 0136 (trucks), 0137 (cases and levers), 0138 (reports), 0139 (dumps and hauls).
+(release logic), 0135 (the coal blender), 0136 (trucks), 0137 (cases and levers), 0138 (reports), 0139 (dumps and hauls),
+0142 (rolling ramps).
 
 - **Dependencies are never bypassed.** A path, a stay, a claim or a sort only chooses among released tasks.
 - **Release logic** (`zd_sched::release`, 0134) is made with the tasks: each one's step before any equipment, and the links
@@ -22,6 +23,9 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   leaves another rule out makes them again (`tasks_without`), and anything that shows what a line reaches reads the ties,
   not the links. `Ground` is the one place that pairs strips and fills gaps, for `across strips` too: up for what must be
   finished, down for what waits, the nearest group, each counted in `Gaps` and said on the line.
+- **Rolling ramps** (`ramps.rs`, `way_out.rs`, 0142): pieces of the reserves left standing by a `rolling ramp` line, worked out before
+  the tasks. Ramp ground goes by its ramp alone, so a rule that links leaves leaves it out and counts it in `Gaps.ramp`; a
+  piece that stays has no task. A ramp's links are ties, as `before`'s are. A way out is looked for, never enforced.
 - **What is above what** goes by the table's order where the pit has the seam named somewhere, else by the Names table's
   order top down (`names.rs`), else the table's.
 - **Sets and shared names** (`sets.rs`, `names.rs`) are parts of the scenario, as its groups are. A rule's `set` keeps it
