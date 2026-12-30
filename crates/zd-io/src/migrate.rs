@@ -23,7 +23,7 @@ mod setup_from_the_log;
 mod trucks_shared_evenly;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 22;
+pub const ZDP_VERSION: u32 = 23;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -141,6 +141,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         from: 21,
         what: "A unit's path may have a deadhead between its lines (decision 0141): an older build would refuse the path.",
+        rewrite: None,
+    },
+    Migration {
+        from: 22,
+        what: "Solids may be coloured by the strip ratio left at a date (decision 0140): an older build would refuse the colouring.",
         rewrite: None,
     },
 ];

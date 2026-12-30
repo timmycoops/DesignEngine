@@ -26,6 +26,7 @@ import { ColourLegends } from './ColourLegends';
 import { useColourThis, useNameFills } from './ColourThis';
 import { inView } from './colourSums';
 import { LayersPanel } from './LayersPanel';
+import { dateWords } from './minedOut';
 import { finishMoved } from './runAgain';
 import { MakeGroups, PeriodNames, ShowGroup, useLiveGround } from './ScheduleGround';
 import { PickedAside, ScheduleReports } from './ScheduleReports';
@@ -555,7 +556,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
       play.now.value = time.current;
       dateAt = fixed.origin + time.current * 3_600_000;
       setNow((n) => ({ ...n, t: time.current }));
-      publishDate(time.current);
+      publishDate(time.current, time.current > 0 ? dateWords(results.start, time.current) : '');
     },
     [fixed],
   );
@@ -637,7 +638,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
       frames++;
       if (at - since >= 250) {
         setNow({ t: time.current, fps: (frames * 1000) / (at - since) });
-        publishDate(time.current);
+        publishDate(time.current, time.current > 0 ? dateWords(results.start, time.current) : '');
         frames = 0;
         since = at;
       }

@@ -406,13 +406,14 @@ export interface Display {
 /** A colour as sRGB bytes. */
 export type Rgb = [number, number, number];
 export type Material = 'coal' | 'waste';
-export type RunField = 'digger' | 'truck_fleet' | 'date_dug' | 'date_started' | 'period' | 'process' | 'state' | 'went_to' | 'came_from' | 'rate' | 'rate_share' | 'cycle_time' | 'cycle_from' | 'trucks_wanted' | 'truck_wait' | 'tip_wait' | 'cost_bcm' | 'cost_tonne';
+export type RunField = 'digger' | 'truck_fleet' | 'date_dug' | 'date_started' | 'period' | 'process' | 'state' | 'went_to' | 'came_from' | 'rate' | 'rate_share' | 'cycle_time' | 'cycle_from' | 'trucks_wanted' | 'truck_wait' | 'tip_wait' | 'cost_bcm' | 'cost_tonne' | 'ratio_left';
 
 /** Where a colouring reads each solid's value (`colours.rs`): on the solid, a table's field, a run, or a grouping. */
 export type ColourBy =
   | { from: 'solid'; name: string }
   | { from: 'field'; table: string; column: string; block?: boolean }
-  | { from: 'run'; schedule: string; what: RunField; level?: string }
+  /** `date` is for the strip ratio left: a day is its end, `2027-03-31`, or a time on it; none, before anything is dug. */
+  | { from: 'run'; schedule: string; what: RunField; level?: string; date?: string }
   | { from: 'grouping'; schedule: string; name: string };
 
 /** One line of what's coloured by what; the nearest a solid counts. No `on`, every solid; no `by`, its layer's colour. */

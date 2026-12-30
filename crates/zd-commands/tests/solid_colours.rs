@@ -427,7 +427,7 @@ const EVERY: [&str; 7] = ["P1", "P2", "P3", "D1", "D2", "D3", "Loose"];
 #[test]
 fn a_run_says_of_the_pit_and_the_dump_what_it_did_with_them() {
     let (mut s, id) = dug();
-    let by = |what, level: &str| ColourBy::Run { schedule: id, what, level: level.into() };
+    let by = |what, level: &str| ColourBy::Run { schedule: id, what, level: level.into(), date: String::new() };
     assert!(solid_values(s.setups(), s.project(), &by(RunField::Digger, "")).unwrap_err().contains("Base hasn't been run"));
     s.run("schedule.run", json!({ "schedule": id })).unwrap();
 
@@ -470,7 +470,7 @@ fn what_had_nowhere_to_tip_is_told_from_what_just_wasnt_dug() {
     let d = named(&s, "Spoil");
     rows(&mut s, d, &["Strip", "Lift", "room"], &[&["S1", "L1", "100000"], &["S1", "L2", "50000"], &["S2", "L1", "0"]]);
     s.run("schedule.run", json!({ "schedule": id })).unwrap();
-    let state = ColourBy::Run { schedule: id, what: RunField::State, level: String::new() };
+    let state = ColourBy::Run { schedule: id, what: RunField::State, level: String::new(), date: String::new() };
     let got = read(&s, &state, &EVERY[..3]);
     assert_eq!(got, ["Dug", "Nowhere to tip", "Nowhere to tip"], "150,000 m³ takes S1's 125,000 and 25,000 of S2's");
     s.set_colouring(all(state)).unwrap();
@@ -499,7 +499,7 @@ fn a_dump_solid_is_the_dumps_where_the_pit_has_its_strips_and_blocks_too() {
     rows(&mut s, tips, &["process", "where", "dumps", "from", "to", "pick", "swell", "note"], &[&["Waste dig"]]);
     solids(&mut s, &[("P1", "Pit", 10.0, "strip=S1, block=B1"), ("P2", "Pit", 10.0, "strip=S2, block=B1"), ("D1", "Dump", 10.0, "strip=S1, block=B1, lift=L1"), ("D2", "Dump", 10.0, "strip=S1, block=B1, lift=L2")]);
     s.run("schedule.run", json!({ "schedule": id })).unwrap();
-    let got = |what, level: &str| read(&s, &ColourBy::Run { schedule: id, what, level: level.into() }, &["P1", "P2", "D1", "D2"]);
+    let got = |what, level: &str| read(&s, &ColourBy::Run { schedule: id, what, level: level.into(), date: String::new() }, &["P1", "P2", "D1", "D2"]);
     assert_eq!(got(RunField::State, ""), ["Dug", "Dug", "Full", "Part full"], "each strip's 90,000 BCM is 112,500 m³");
     assert_eq!(got(RunField::CameFrom, "Strip"), ["S1", "S2", "S1", "S2"]);
 }
@@ -528,7 +528,7 @@ fn trucks_and_costs_are_on_the_coal_or_the_waste_they_moved() {
     rows(&mut s, tips, &["process", "where", "dumps", "from", "to", "pick", "swell", "note"], &[&["Prestrip", "strip: S1", "strip: S1", "", "", "", "1.25"], &["Prestrip", "strip: S2", "strip: S2", "", "", "", "1.25"]]);
     solids(&mut s, &[("W1", "Pit", 10.0, "strip=S1, block=B1, material=waste"), ("C1", "Pit", 10.0, "strip=S1, block=B1, material=coal"), ("Tip", "Dump", 10.0, "strip=S2")]);
     s.run("schedule.run", json!({ "schedule": id })).unwrap();
-    let got = |what| read(&s, &ColourBy::Run { schedule: id, what, level: String::new() }, &["W1", "C1", "Tip"]);
+    let got = |what| read(&s, &ColourBy::Run { schedule: id, what, level: String::new(), date: String::new() }, &["W1", "C1", "Tip"]);
     assert_eq!(got(RunField::CostBcm)[..2], ["3.522", ""]);
     assert_eq!(got(RunField::CostTonne)[..2], ["", "1.55"]);
     assert_eq!(got(RunField::Digger)[..2], ["EX1", "LD1"]);
@@ -539,6 +539,112 @@ fn trucks_and_costs_are_on_the_coal_or_the_waste_they_moved() {
     // Dug out by hour 90 of a run from 29 January: 1 February at 18:00, in the default's shift from 06:00.
     assert_eq!(got(RunField::DateDug)[0], "2027-02-01");
     assert_eq!(got(RunField::Period)[0], "2027-02-01 06:00");
+}
+
+/// Strip 1's block 1 has 30,000 BCM and 5,000 t in each of two seams, its block 2 40,000 BCM and 10,000 t, and strip 2's block
+/// 20,000 BCM and no coal. EX1 digs waste at 1,000 BCM/h, a seam along the strip at a time: seam U of block 1 to 30 h and of block 2 to
+/// 70 h, seam L to 100 h, strip 2 to 120 h. LD1 digs coal at 500 t/h behind it: 30 to 40 h, 70 to 90 h, 100 to 110 h.
+fn coal_under_waste(hours: &str) -> (Session, ObjectId) {
+    let mut s = session();
+    let t = import(&mut s, "Reserves", "Strip,Block,Seam,waste (bcm),coal (t)\nS1,B1,U,30000,5000\nS1,B1,L,30000,5000\nS1,B2,U,40000,10000\nS2,B1,U,20000,\n");
+    levels(&mut s, t, &["Strip", "Block", "Seam"]);
+    let processes = import(&mut s, "Processes", "process,field,order,digs\nPrestrip,waste,1,yes\nCoal,coal,2,yes\n");
+    let rates = import(&mut s, "Rates", "unit,process,rate\nEX1,Prestrip,1000\nLD1,Coal,500\n");
+    let equipment = import(&mut s, "Equipment", "unit,calendar\nEX1,Site\nLD1,Site\n");
+    let calendars = import(&mut s, "Calendars", &format!("calendar,from,hours\n{hours}"));
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Base");
+    solids(&mut s, &[
+        ("1U waste", "Pit", 10.0, "strip=S1, block=B1, seam=U, material=waste"),
+        ("1L coal", "Pit", 10.0, "strip=S1, block=B1, seam=L, material=coal"),
+        ("2U coal", "Pit", 10.0, "strip=S1, block=B2, seam=U, material=coal"),
+        ("3U waste", "Pit", 10.0, "strip=S2, block=B1, seam=U, material=waste"),
+        ("Loose", "Pit", 10.0, "strip=S9, block=B1, seam=U, material=waste"),
+    ]);
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    (s, id)
+}
+
+const IN_BLOCKS: [&str; 5] = ["1U waste", "1L coal", "2U coal", "3U waste", "Loose"];
+
+fn left_at(schedule: ObjectId, date: &str) -> ColourBy {
+    ColourBy::Run { schedule, what: RunField::RatioLeft, level: String::new(), date: date.into() }
+}
+
+/// Each block's waste left over its coal left, to a thousandth. Infinity reads blank here: the legend has it, below.
+#[test]
+fn the_strip_ratio_left_at_a_date_is_of_what_isnt_dug_yet() {
+    let (s, id) = coal_under_waste("Site,2027-01-01,24\n");
+    let dug = ColourBy::Run { schedule: id, what: RunField::DateDug, level: String::new(), date: String::new() };
+    assert_eq!(read(&s, &dug, &IN_BLOCKS), ["2027-01-02", "2027-01-05", "2027-01-04", "2027-01-05", ""], "at 30, 110, 90 and 120 h");
+    let at = |date: &str| read(&s, &left_at(id, date), &IN_BLOCKS);
+    assert_eq!(at(""), ["6", "6", "4", "", ""], "before anything is dug: 60,000 over 10,000, and 40,000 over 10,000");
+    assert_eq!(at("2027-01-02"), ["6", "6", "2.2", "", ""], "at 48 h: seam L's 30,000 over 5,000 in block 1, 22,000 over 10,000 in block 2");
+    assert_eq!(at("2027-01-03"), ["5.6", "5.6", "0", "", ""], "at 72 h: 28,000 over 5,000, and no waste over block 2's last 9,000 t");
+    assert_eq!(at("2027-01-05 12:00"), ["0", "0", "", "", ""], "at 108 h: 1,000 t of block 1 left, and block 2 dug out");
+    assert_eq!(at("2027-01-09"), ["", "", "", "", ""], "past the end, all dug");
+    let refused = |date: &str| solid_values(s.setups(), s.project(), &left_at(id, date)).unwrap_err();
+    assert!(refused("March").contains("isn't a date like 2027-03-31"));
+    assert!(refused("2026-12-01").contains("before the schedule starts, 2027-01-01"));
+}
+
+/// Six operating hours on the first day and 24 after: seam U's waste, 30 operating hours, has a fifth dug by midnight, not the half its 48
+/// clock hours would say.
+#[test]
+fn a_task_under_way_counts_by_its_diggers_hours() {
+    let (s, id) = coal_under_waste("Site,2027-01-01,6\nSite,2027-01-02,24\n");
+    assert_eq!(read(&s, &left_at(id, "2027-01-01"), &IN_BLOCKS[..1]), ["5.4"], "54,000 BCM over 10,000 t");
+}
+
+#[test]
+fn waste_with_no_coal_left_is_a_row_of_its_own() {
+    let (mut s, id) = coal_under_waste("Site,2027-01-01,24\n");
+    s.set_colouring(all(left_at(id, "2027-01-02"))).unwrap();
+    s.set_legend(FieldLegend { cuts: vec![3.0], ..FieldLegend::new("Strip ratio left") }).unwrap();
+    let c = s.solid_colours();
+    let l = legend(&c, "Strip ratio left");
+    let said = |l: &LegendView| -> Vec<(String, usize)> { l.rows.iter().map(|r| (r.label.clone(), r.solids)).collect() };
+    let want = [("Under 3", 1), ("3 and over", 2), ("No coal left", 1), ("No value", 1)].map(|(w, n)| (w.to_string(), n));
+    assert_eq!((l.kind, l.unit.as_str(), said(l)), (LegendKind::Numbers, "bcm/t", want.to_vec()));
+    assert_eq!(on(&s, &c, "3U waste").key, RowKey::Word("No coal left".into()));
+    let chart = l.chart.clone().unwrap();
+    assert_eq!((chart.low, chart.high), (2.2, 6.0), "the chart is of the numbers");
+
+    // Its row is coloured and hidden as any other is.
+    s.set_legend(FieldLegend { cuts: vec![3.0], words: [("No coal left".to_string(), [1, 2, 3])].into(), ..FieldLegend::new("Strip ratio left") }).unwrap();
+    s.set_hidden_rows(vec![HiddenRow { field: "Strip ratio left".into(), row: RowKey::Word("No coal left".into()) }]);
+    let c = s.solid_colours();
+    assert_eq!((on(&s, &c, "3U waste").colour, on(&s, &c, "3U waste").hidden), (Some([1, 2, 3]), true));
+    s.set_hidden_rows(vec![]);
+    s.set_legend(FieldLegend { read_as: Some(ReadAs::Words), ..FieldLegend::new("Strip ratio left") }).unwrap();
+    let c = s.solid_colours();
+    assert_eq!(on(&s, &c, "3U waste").label, "No coal left", "a colour each");
+
+    // With coal left everywhere there's waste there's no such row, and a date that isn't one is said on the same legend.
+    s.set_legend(FieldLegend::new("Strip ratio left")).unwrap();
+    s.set_colouring(all(left_at(id, "2027-01-09"))).unwrap();
+    assert!(!legend(&s.solid_colours(), "Strip ratio left").rows.iter().any(|r| r.label == "No coal left"));
+    s.set_colouring(all(left_at(id, "soon"))).unwrap();
+    let c = s.solid_colours();
+    assert!(c.said[0].contains("isn't a date") && legend(&c, "Strip ratio left").rows.len() == 1);
+}
+
+/// A table whose last level is the block: each row is one, and neither a ratio nor a field added up by block is the whole strip's.
+#[test]
+fn a_table_of_blocks_has_a_ratio_a_block() {
+    let mut s = session();
+    let t = import(&mut s, "Reserves", "Strip,Block,waste (bcm),coal (t)\nS1,B1,60000,10000\nS1,B2,40000,10000\n");
+    levels(&mut s, t, &["Strip", "Block"]);
+    solids(&mut s, &[("B1", "Pit", 10.0, "strip=S1, block=B1"), ("B2", "Pit", 10.0, "strip=S1, block=B2")]);
+    let processes = import(&mut s, "Processes", "process,field,order,digs\nPrestrip,waste,1,yes\nCoal,coal,2,yes\n");
+    let rates = import(&mut s, "Rates", "unit,process,rate\nEX1,Prestrip,1000\nLD1,Coal,500\n");
+    let equipment = import(&mut s, "Equipment", "unit,calendar\nEX1,Site\nLD1,Site\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours\nSite,2027-01-01,24\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Base");
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    assert_eq!(read(&s, &left_at(id, ""), &["B1", "B2"]), ["6", "4"]);
+    assert_eq!(read(&s, &ColourBy::Field { table: t, column: "waste".into(), block: true }, &["B1", "B2"]), ["60000", "40000"]);
 }
 
 /// Volumes are kept between asks, and never past a solid that changes, comes or goes, or an undo of it.
@@ -565,12 +671,14 @@ fn time_a_recolour_of_a_large_mine() {
     use std::time::Instant;
     let mut s = session();
     let (strips, blocks, seams) = (285, 41, 12);
-    let mut csv = String::from("Strip,Block,Seam,ash (%),waste (bcm)\n");
+    let mut csv = String::from("Strip,Block,Seam,ash (%),waste (bcm),coal (t)\n");
     let mut made: Vec<(String, String, f64, String)> = Vec::new();
     for strip in 1..=strips {
         for b in 1..=blocks {
             for seam in 1..=seams {
-                csv.push_str(&format!("S{strip},B{b},M{seam},{}.5,5000\n", 5 + (strip * 7 + b * 3 + seam) % 30));
+                // Coal under every sixth seam, for a strip ratio.
+                let coal = if seam % 6 == 0 { "9000" } else { "" };
+                csv.push_str(&format!("S{strip},B{b},M{seam},{}.5,5000,{coal}\n", 5 + (strip * 7 + b * 3 + seam) % 30));
                 made.push((format!("S{strip}_B{b}_M{seam}"), "Blocks".into(), 10.0, format!("strip=S{strip}, block=B{b}, seam=M{seam}, material=waste, ash={}.5", 5 + (strip + b) % 30)));
             }
         }
@@ -578,17 +686,17 @@ fn time_a_recolour_of_a_large_mine() {
     s.run("test.solids", json!(made)).unwrap();
     let t = import(&mut s, "Reserves", &csv);
     levels(&mut s, t, &["Strip", "Block", "Seam"]);
-    let processes = import(&mut s, "Processes", "process,field,order,digs\nWaste dig,waste,1,yes\n");
+    let processes = import(&mut s, "Processes", "process,field,order,digs\nWaste dig,waste,1,yes\nCoal,coal,2,yes\n");
     let units: Vec<String> = (1..=8).map(|u| format!("EX{u}")).collect();
-    let rates = import(&mut s, "Rates", &format!("unit,process,rate\n{}", units.iter().map(|u| format!("{u},Waste dig,2000\n")).collect::<String>()));
+    let rates = import(&mut s, "Rates", &format!("unit,process,rate\n{}", units.iter().map(|u| format!("{u},Waste dig,2000\n{u},Coal,2000\n")).collect::<String>()));
     let equipment = import(&mut s, "Equipment", &format!("unit,calendar\n{}", units.iter().map(|u| format!("{u},Site\n")).collect::<String>()));
     let calendars = import(&mut s, "Calendars", "calendar,from,hours\nSite,2027-01-01,24\n");
     s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
     let id = named(&s, "Base");
     s.run("schedule.run", json!({ "schedule": id })).unwrap();
     println!("{} solids", made.len());
-    let run = |what| ColourBy::Run { schedule: id, what, level: String::new() };
-    for (said, by) in [("seam on the solid", attribute("seam")), ("ash on the solid", attribute("ash")), ("ash in the table", field(t, "ash")), ("waste by block", ColourBy::Field { table: t, column: "waste".into(), block: true }), ("digger", run(RunField::Digger)), ("date dug", run(RunField::DateDug)), ("state", run(RunField::State)), ("period", run(RunField::Period))] {
+    let run = |what| ColourBy::Run { schedule: id, what, level: String::new(), date: String::new() };
+    for (said, by) in [("seam on the solid", attribute("seam")), ("ash on the solid", attribute("ash")), ("ash in the table", field(t, "ash")), ("waste by block", ColourBy::Field { table: t, column: "waste".into(), block: true }), ("digger", run(RunField::Digger)), ("date dug", run(RunField::DateDug)), ("state", run(RunField::State)), ("period", run(RunField::Period)), ("strip ratio left", left_at(id, "2027-03-31"))] {
         s.set_colouring(all(by)).unwrap();
         for turn in ["first", "again"] {
             let at = Instant::now();
@@ -653,7 +761,9 @@ fn a_scenario_lists_what_its_last_run_kept() {
     for label in ["Digger", "Date dug", "State", "Dump it went to", "Dump lift it went to", "Strip the waste came from"] {
         assert!(after.iter().any(|l| l == label), "no {label} in {after:?}");
     }
-    assert!(!after.iter().any(|l| l.contains("Truck") || l.contains("Cost")), "{after:?}");
+    assert!(!after.iter().any(|l| l.contains("Truck") || l.contains("Cost") || l.contains("ratio")), "it has no trucks, costs or coal: {after:?}");
+    let (s, _) = coal_under_waste("Site,2027-01-01,24\n");
+    assert!(has(&s).iter().any(|l| l == "Strip ratio left at a date"), "{:?}", has(&s));
     for c in colour_choices(s.setups(), s.project()).groups.into_iter().flat_map(|g| g.choices) {
         assert!(solid_values(s.setups(), s.project(), &c.by).is_ok(), "{} can't be read", c.label);
     }

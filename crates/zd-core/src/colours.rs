@@ -35,6 +35,10 @@ pub enum ColourBy {
         what: RunField,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         level: String,
+        /// When [`RunField::RatioLeft`] is read: a day, `2027-03-31`, is its end, or a time on it, `2027-03-31 14:30`;
+        /// blank, before anything is dug.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        date: String,
     },
     /// The group a scenario's grouping puts the solid's row in (Area).
     Grouping { schedule: ObjectId, name: String },
@@ -72,6 +76,8 @@ pub enum RunField {
     CostBcm,
     /// What moving it cost, a tonne of its coal.
     CostTonne,
+    /// Its block's waste not yet dug at a date over its coal not yet dug.
+    RatioLeft,
 }
 
 /// What a solid holds, by its `material`.

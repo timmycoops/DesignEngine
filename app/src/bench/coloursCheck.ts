@@ -6,12 +6,13 @@
 // Schedule side, the run let go for the colours and back. `--colours-on <project.zdp>` times it on a big project: counts
 // and timings only. With `--pictures <folder>`, stills.
 import type { DockviewApi } from 'dockview-react';
-import { type ColourChoice, colourChoices, nameColours, newProject, openProject, projectSummary, type ProjectSummary, runCommand, setColouring, setHiddenRows, solidColours, writePicture } from '../bridge';
+import { type ColourChoice, colourChoices, nameColours, newProject, openProject, projectSummary, type ProjectSummary, runCommand, setColouring, setHiddenRows, setLegend, solidColours, writePicture } from '../bridge';
 import type { SectionView } from '../viewport/section';
 import type { Viewport } from '../viewport/Viewport';
-import { pitInOwnColours } from '../workspace/colourSide';
+import { pitInOwnColours, showOwnColours } from '../workspace/colourSide';
 import { hexOf } from '../panels/colourSums';
 import { setLook } from '../panels/tableLook';
+import { dateInWords, goToHour } from '../workspace/scheduleDate';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { sideNow } from '../workspace/sideNow';
 import { openItem } from '../workspace/tablesSide';
@@ -256,6 +257,43 @@ export async function checkColours(viewport: Viewport, log: (line: string) => vo
   q<HTMLButtonElement>('[data-slot="stage-play-again"]')?.click();
   expect('and the run back', await until(() => side()?.dataset.solids === String(2 * COAL) && !q('[data-slot="stage-legends"]'), 20_000));
 
+  // The strip ratio left where Play is. EX1 now takes 100 h a block, and LD1 56 h behind it: at 252 h the first is dug out, the second has
+  // 2,000 t and no waste, the third 24,000 BCM over 28,000 t, and 37 are whole.
+  await show(await setColouring([]));
+  goToHour(252);
+  expect('Play is at noon on the eleventh day', await until(() => dateInWords() === '2027-01-11 12:00'), dateInWords());
+  await find('strip ratio left');
+  const LEFT = 'Strip ratio left';
+  const dateBox = () => q<HTMLInputElement>('[data-slot="colour-date"]');
+  expect("the strip ratio left starts at Play's date", (await until(() => !!legend(LEFT) && pitInOwnColours())) && dateBox()?.value === '2027-01-11 12:00', dateBox()?.value);
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await show(await setLegend({ field: LEFT, cuts: [0.2, 1] }));
+  expect('one block dug out, one with no waste, one part stripped and 37 whole, two solids each', await until(() => counts(LEFT).startsWith('Under 0.2:2 | 0.2 to 1:2 | 1 and over:74 | No value:2')), counts(LEFT));
+  await picture('colours-13-ratio-left');
+  const typeDate = async (date: string) => {
+    const box = dateBox();
+    if (!box) return;
+    setValue(box, date, 'input');
+    await wait(50);
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  };
+  await typeDate('31/01/2027');
+  expect("a date that isn't one is said, and nothing changes", (await until(() => !!legend(LEFT)?.textContent?.includes("isn't a date"))) && counts(LEFT).startsWith('Under 0.2:2 |'), legend(LEFT)?.textContent?.slice(0, 200));
+  await typeDate('2027-01-02');
+  expect('another typed: 48 h in, only the first block is part stripped', await until(() => counts(LEFT).startsWith('Under 0.2:0 | 0.2 to 1:2 | 1 and over:78')), counts(LEFT));
+  // Back to the run, Play moved on, and the colours on the pit again.
+  q<HTMLButtonElement>('[data-slot="stage-play-again"]')?.click();
+  await until(() => side()?.dataset.solids === String(2 * COAL) && !pitInOwnColours(), 20_000);
+  goToHour(480);
+  expect('Play moves on to the end of the twentieth day', await until(() => dateInWords() === '2027-01-20'), dateInWords());
+  showOwnColours(true);
+  await until(() => !!dateBox());
+  expect('the colours stay at their date', dateBox()?.value === '2027-01-02' && counts(LEFT).startsWith('Under 0.2:0 | 0.2 to 1:2 | 1 and over:78'), { date: dateBox()?.value, rows: counts(LEFT) });
+  q<HTMLButtonElement>('[data-slot="colour-date-play"]')?.click();
+  expect("till they're asked for Play's", await until(() => dateBox()?.value === '2027-01-20'), dateBox()?.value);
+  q<HTMLButtonElement>('[data-slot="stage-play-again"]')?.click();
+  await until(() => side()?.dataset.solids === String(2 * COAL) && !pitInOwnColours(), 20_000);
+
   await show(await setColouring([]));
   // The same colours everywhere (CO3): the units under the run, the Gantt's key and a table's cells, each its legend's, and
   // Colour solids by this from each.
@@ -374,6 +412,7 @@ export async function timeColours(path: string, viewport: Viewport, log: (line: 
     await one(`${g.title.slice(0, 12)} solid`, by('solid'));
     await one(`${g.title.slice(0, 12)} field`, by('field'));
     await one(`${g.title.slice(0, 12)} run`, by('run'));
+    await one(`${g.title.slice(0, 12)} ratio left`, g.choices.find((c) => c.by.from === 'run' && c.by.what === 'ratio_left'));
   }
   // Plain again at the end: what a frame rate read before anything was coloured is to be held against.
   await show(await setColouring([]));

@@ -5,6 +5,7 @@
 import type { PeriodKey } from '@/panels/schedulePeriods';
 
 let hour = 0;
+let words = '';
 let kind: PeriodKey = 'by month';
 const listeners = new Set<() => void>();
 let goer: ((hour: number) => void) | null = null;
@@ -15,6 +16,8 @@ const told = () => {
 
 /** The date, in clock hours from the schedule's start. */
 export const dateHour = () => hour;
+/** The date as a command takes it (`dateWords`), whichever scenario played last; blank at the start, or with none played. */
+export const dateInWords = () => words;
 /** The kind of period the reports go by. */
 export const periodKind = () => kind;
 export const onDate = (f: () => void) => {
@@ -24,10 +27,11 @@ export const onDate = (f: () => void) => {
   };
 };
 
-/** The timeline says where its clock is. */
-export function publishDate(at: number) {
-  if (at === hour) return;
+/** The timeline says where its clock is, in hours and as a date. */
+export function publishDate(at: number, said: string) {
+  if (at === hour && said === words) return;
   hour = at;
+  words = said;
   told();
 }
 

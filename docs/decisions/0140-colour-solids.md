@@ -61,7 +61,7 @@ the app used before didn't.
 | Ash, or any quality | the table's field |
 | Block strip ratio | the calculated ratio, added up by block |
 | Period dug | the run: Reporting period, Date dug |
-| Strip ratio left at a date | **to add**: a block's ratio is of the whole block, not what's left of it |
+| Strip ratio left at a date | the run: Strip ratio left at a date |
 | Rates that aren't the usual one | the run: Rate against the usual, in % |
 | Digger | the run: Digger |
 | Waste with no dump room | the run: State, Nowhere to tip |
@@ -171,3 +171,23 @@ the app used before didn't.
   a row hidden, and with none again, and holds the view and the play to what they were.
 
   Timing: six pictures of a 526-solid pit in a look, from picking it to the page with them in, 0.4 s; about 20 ms a picture, as without one.
+
+- **Strip ratio left at a date** (branch `colour/ratio-left`, agreed 2026-12-30), the last of Spry's twelve. `ColourBy::Run` has a `date`, and
+  `RunField::RatioLeft` reads it in `solid_values.rs`. File version 23, nothing rewritten: an older build would refuse the colouring.
+  - **Every solid of a block has its block's**: the waste its digging processes haven't dug by the date over the coal they haven't, on every
+    row of the block, with a solid or not. Each process counts by its own field, so waste two processes move counts twice, as it does
+    in the monthly figures. A task under way counts by its digger's operating hours, as a period's edge cuts it.
+  - **A block is the levels above the seam.** Where a table's last level is Block, with none under it, it's each row: Added up by block took the
+    whole strip there, and is put right with it.
+  - A block dug out has no value. Waste left with no coal left, or none there ever was, is a row of its own, No coal left, coloured and hidden as any row is.
+  - **The date** starts where Play is, and stays while it plays; the legend's box takes another, a day alone being its end as the mined-out ground's is.
+    Blank is before anything is dug. Play's date puts it where Play is again. All dates share one legend, so cut-offs and colours hold from one to the next.
+  - It's offered only where a run digs both coal and waste, and refused where either's processes are in different units.
+
+  Tests, by hand: three blocks of 6, 4 and no ratio at five dates; 5.4 after a first day of six operating hours, where clock hours would say 4.5; the
+  legend's rows with the word among them, coloured, hidden and read as words. On screen (`--bench --colours`): 40 blocks at Play's date, at one
+  typed and at one mistyped, each row counted by hand.
+
+  Timing, the 140,220 boxes of CO1 with coal under every sixth seam: 0.42 s, beside 0.38 to 0.40 s for a run's other results.
+
+  Known limit: on the Schedule side Play is off the pit while the planner's colours are on it, so to move the date with Play the run is shown again first.

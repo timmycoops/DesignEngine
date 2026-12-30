@@ -39,6 +39,27 @@ test("a field read by the block is the same field, and only its own legend's lin
   assert.ok(c.sameBy({ from: 'solid', name: 'Seam' }, { from: 'solid', name: 'seam' }));
 });
 
+test('the strip ratio left is one thing to colour by whatever its date, and only its own lines take a date', () => {
+  const left = { from: 'run', schedule: 's', what: 'ratio_left' };
+  const at = c.atDate(left, '2027-03-31');
+  assert.deepEqual(at, { ...left, date: '2027-03-31' });
+  assert.deepEqual(c.atDate(at, ''), left, 'blank is before anything is dug');
+  assert.equal(c.atDate(digger, '2027-03-31'), digger);
+  assert.ok(c.sameBy(at, left));
+  const rules = [{ material: 'coal', by: digger }, { material: 'waste', by: at }];
+  assert.deepEqual([c.dateOf(rules, [0]), c.dateOf(rules, [1]), c.dateOf([{ by: left }], [0])], [null, '2027-03-31', '']);
+  assert.deepEqual(c.linesAt(rules, [1], '2027-06-30 14:30'), [rules[0], { material: 'waste', by: { ...left, date: '2027-06-30 14:30' } }]);
+  assert.deepEqual(['', ' 2027-03-31 ', '2027-03-31  14:30'].map(c.readDate), [{ date: '' }, { date: '2027-03-31' }, { date: '2027-03-31 14:30' }]);
+  for (const bad of ['March', '2027-02-30', '2027-3-1', '2027-03-31 24:00', '31/03/2027']) assert.match(c.readDate(bad).why, /isn't a date/, bad);
+});
+
+test("a number's row that is a word can be given a colour, cut-offs or none", () => {
+  const over = row({ word: 'No coal left' });
+  const v = view('numbers', [row('under'), over, row('no_value')]);
+  assert.ok(c.canRecolour(v, over) && !c.canRecolour(v, v.rows[0]));
+  assert.deepEqual(c.withRowColour({ field: 'ash' }, v, over, [9, 9, 9]), { field: 'ash', words: { 'No coal left': [9, 9, 9] } });
+});
+
 test("something is coloured from where it's met: everything by it, or its own half where coal and waste are apart", () => {
   const apart = [{ material: 'coal', by: digger }, { material: 'waste', by: digger }, { on: 'L', by: digger }];
   assert.deepEqual(c.startBy(apart, ash, 'coal'), [{ material: 'coal', by: ash }, apart[1], apart[2]]);
