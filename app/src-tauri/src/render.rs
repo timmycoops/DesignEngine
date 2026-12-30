@@ -375,7 +375,7 @@ pub fn encode_grid_with(grid: &Grid, values: Option<&NodeValues<'_>>, origin: [f
 pub fn encode_levels(mesh: &TriMesh, origin: [f64; 3], header: Value) -> Vec<u8> {
     let start = Instant::now();
     let chunks = chunks_of_parts(&[Part { mesh, solid_of: None, shared: false }], worker_threads());
-    let jobs: Vec<LevelJob> = chunks.iter().map(|(m, c, _)| LevelJob { mesh: m, chunk: c, locked: None }).collect();
+    let jobs: Vec<LevelJob> = chunks.iter().map(|(m, c, _)| LevelJob { mesh: m, chunk: c, locked: None, cover: None }).collect();
     levels_buffer(&jobs, mesh.triangle_count(), origin, header, start)
 }
 
@@ -387,8 +387,10 @@ pub fn encode_solid_levels(meshes: &[Arc<TriMesh>], origin: [f64; 3], header: Va
     let start = Instant::now();
     let parts = split_shared_walls(meshes);
     let locked = creased_corners(&parts.outer);
+    // Faces against another solid are found here and not when the tile is first sent, so opening doesn't wait on it.
+    let cover = zd_geom::Cover::new(meshes);
     let chunks = chunks_of_parts(&[Part { mesh: &parts.outer, solid_of: None, shared: false }, Part { mesh: &parts.walls, solid_of: None, shared: true }], worker_threads());
-    let jobs: Vec<LevelJob> = chunks.iter().map(|(m, c, p)| LevelJob { mesh: m, chunk: c, locked: (*p == 0).then_some(locked.as_slice()) }).collect();
+    let jobs: Vec<LevelJob> = chunks.iter().map(|(m, c, p)| LevelJob { mesh: m, chunk: c, locked: (*p == 0).then_some(locked.as_slice()), cover: Some((&cover, &parts.outer_of)) }).collect();
     let mut buf_header = header;
     buf_header["walls_without_versions"] = chunks.iter().filter(|c| c.2 == 1).count().into();
     levels_buffer(&jobs, parts.outer.triangle_count() + parts.walls.triangle_count(), origin, buf_header, start)
@@ -432,13 +434,72 @@ struct LevelJob<'a> {
     chunk: &'a Chunk,
     /// Vertices of the whole part that mustn't move, by its vertex numbers; a surface's chunks lock only their border.
     locked: Option<&'a [bool]>,
+    /// The tile's solids, and which each vertex of the part is of: the faces against another are sent apart.
+    cover: Option<(&'a zd_geom::Cover, &'a [u32])>,
 }
+
+/// A chunk's versions, and apart from them those of its faces that lie against another solid, if it has any: each list
+/// then starts with its own faces whole.
+struct MadeLevels {
+    open: Vec<zd_geom::DisplayLevel>,
+    covered: Option<Vec<zd_geom::DisplayLevel>>,
+    ms: f64,
+}
+
+impl LevelJob<'_> {
+    fn make(&self, origin: [f64; 3]) -> MadeLevels {
+        let start = Instant::now();
+        let (mesh, chunk) = (self.mesh, self.chunk);
+        let positions: Vec<[f32; 3]> = chunk.vertices.iter().map(|&v| std::array::from_fn(|a| (mesh.vertices[v as usize][a] - origin[a]) as f32)).collect();
+        let indices: Vec<u32> = chunk.indices.iter().map(|&i| i as u32).collect();
+        let locks: Option<Vec<bool>> = self.locked.map(|l| chunk.vertices.iter().map(|&v| l[v as usize]).collect());
+        let done = |open, covered| MadeLevels { open, covered, ms: start.elapsed().as_secs_f64() * 1e3 };
+        if let Some((cover, of)) = self.cover {
+            let vertices: Vec<[f64; 3]> = chunk.vertices.iter().map(|&v| mesh.vertices[v as usize]).collect();
+            let of: Vec<u32> = chunk.vertices.iter().map(|&v| of[v as usize]).collect();
+            let triangles = indices.as_chunks::<3>().0;
+            let covered = cover.covered(&vertices, &of, triangles, &zd_geom::on_border(vertices.len(), &indices));
+            if covered.contains(&true) {
+                let side = |want: bool| {
+                    let whole: Vec<u32> = triangles.iter().zip(&covered).filter(|(_, c)| **c == want).flat_map(|(t, _)| *t).collect();
+                    versions_of_part(&positions, whole, locks.as_deref())
+                };
+                return done(side(false), Some(side(true)));
+            }
+        }
+        done(zd_geom::display_levels(&positions, &indices, locks.as_deref()).levels, None)
+    }
+}
+
+/// `whole` and its versions, made on its own vertices alone so an error isn't measured from the chunk's others.
+fn versions_of_part(positions: &[[f32; 3]], whole: Vec<u32>, locks: Option<&[bool]>) -> Vec<zd_geom::DisplayLevel> {
+    let (mut at, mut back) = (vec![u32::MAX; positions.len()], Vec::new());
+    let own: Vec<u32> = whole
+        .iter()
+        .map(|&v| {
+            if at[v as usize] == u32::MAX {
+                at[v as usize] = back.len() as u32;
+                back.push(v);
+            }
+            at[v as usize]
+        })
+        .collect();
+    let own_positions: Vec<[f32; 3]> = back.iter().map(|&v| positions[v as usize]).collect();
+    let own_locks: Option<Vec<bool>> = locks.map(|l| back.iter().map(|&v| l[v as usize]).collect());
+    let mut levels = zd_geom::display_levels(&own_positions, &own, own_locks.as_deref()).levels;
+    for level in &mut levels {
+        level.indices.iter_mut().for_each(|i| *i = back[*i as usize]);
+    }
+    levels.insert(0, zd_geom::DisplayLevel { indices: whole, error: 0.0 });
+    levels
+}
+
 
 fn levels_buffer(jobs: &[LevelJob], triangles: usize, origin: [f64; 3], header: Value, start: Instant) -> Vec<u8> {
     let threads = worker_threads();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let surface = jobs.iter().all(|j| j.locked.is_none());
-    let mut made: Vec<(usize, zd_geom::DisplayLevels)> = std::thread::scope(|scope| {
+    let mut made: Vec<(usize, MadeLevels)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads.min(jobs.len()).max(1))
             .map(|_| {
                 let next = &next;
@@ -448,14 +509,10 @@ fn levels_buffer(jobs: &[LevelJob], triangles: usize, origin: [f64; 3], header: 
                         let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(job) = jobs.get(k) else { return mine };
                         if !surface && job.locked.is_none() {
-                            mine.push((k, zd_geom::DisplayLevels { levels: Vec::new(), ms: 0.0 }));
+                            mine.push((k, MadeLevels { open: Vec::new(), covered: None, ms: 0.0 }));
                             continue;
                         }
-                        let (mesh, chunk) = (job.mesh, job.chunk);
-                        let positions: Vec<[f32; 3]> = chunk.vertices.iter().map(|&v| std::array::from_fn(|a| (mesh.vertices[v as usize][a] - origin[a]) as f32)).collect();
-                        let indices: Vec<u32> = chunk.indices.iter().map(|&i| i as u32).collect();
-                        let locks: Option<Vec<bool>> = job.locked.map(|l| chunk.vertices.iter().map(|&v| l[v as usize]).collect());
-                        mine.push((k, zd_geom::display_levels(&positions, &indices, locks.as_deref())));
+                        mine.push((k, job.make(origin)));
                     }
                 })
             })
@@ -464,23 +521,32 @@ fn levels_buffer(jobs: &[LevelJob], triangles: usize, origin: [f64; 3], header: 
     });
     made.sort_by_key(|(k, _)| *k);
 
-    let level_indices: usize = made.iter().flat_map(|(_, m)| &m.levels).map(|l| l.indices.len()).sum();
+    let level_indices: usize = made.iter().flat_map(|(_, m)| m.open.iter().chain(m.covered.iter().flatten())).map(|l| l.indices.len()).sum();
     let mut out = Vec::with_capacity(level_indices * 2 + 4096 + 160 * jobs.len());
     let mut meta = Vec::with_capacity(made.len());
     let mut index_start = 0;
-    let (mut coarsest, mut cpu_ms) = (0usize, 0.0);
+    let (mut coarsest, mut under, mut cpu_ms) = (0usize, 0usize, 0.0);
     for ((_, m), job) in made.iter().zip(jobs) {
-        let mut levels = Vec::with_capacity(m.levels.len());
-        for level in &m.levels {
-            for &i in &level.indices {
-                out.extend_from_slice(&(i as u16).to_le_bytes());
+        let mut write = |levels: &[zd_geom::DisplayLevel]| {
+            let mut said = Vec::with_capacity(levels.len());
+            for level in levels {
+                for &i in &level.indices {
+                    out.extend_from_slice(&(i as u16).to_le_bytes());
+                }
+                said.push(json!({ "index_start": index_start, "index_count": level.indices.len(), "error": level.error }));
+                index_start += level.indices.len();
             }
-            levels.push(json!({ "index_start": index_start, "index_count": level.indices.len(), "error": level.error }));
-            index_start += level.indices.len();
-        }
-        coarsest += m.levels.last().map_or(job.chunk.indices.len() / 3, |l| l.indices.len() / 3);
+            said
+        };
+        let levels = write(&m.open);
+        let covered = m.covered.as_deref().map(&mut write);
+        under += m.covered.as_ref().map_or(0, |c| c[0].indices.len() / 3);
+        coarsest += m.open.last().map_or(job.chunk.indices.len() / 3, |l| l.indices.len() / 3);
         cpu_ms += m.ms;
-        meta.push(json!({ "levels": levels }));
+        meta.push(match covered {
+            Some(covered) => json!({ "levels": levels, "covered": covered }),
+            None => json!({ "levels": levels }),
+        });
     }
     pad_to_4(&mut out);
     let mut header = header;
@@ -488,6 +554,7 @@ fn levels_buffer(jobs: &[LevelJob], triangles: usize, origin: [f64; 3], header: 
     header["chunks"] = meta.into();
     header["level_triangles"] = (level_indices / 3).into();
     header["coarsest_triangles"] = coarsest.into();
+    header["covered_triangles"] = under.into();
     if let Some(timings) = header.get_mut("timings").and_then(|t| t.as_object_mut()) {
         timings.insert("levels_cpu_ms".into(), cpu_ms.into());
     }
@@ -1270,6 +1337,7 @@ mod tests {
             }
         }
         let origin = [650_000.0, 7_450_000.0, 0.0];
+        let mut covered = 0;
         let (mut held, mut shared, mut coarsest, mut split_ms, mut levels_ms, mut cpu_ms) = (0usize, 0usize, 0usize, 0.0, 0.0, 0.0);
         for meshes in tiles.values() {
             let t = Instant::now();
@@ -1282,10 +1350,11 @@ mod tests {
             levels_ms += t.elapsed().as_secs_f64() * 1e3;
             let (header, _) = header_of(&buf);
             coarsest += header["coarsest_triangles"].as_u64().unwrap() as usize;
+            covered += header["covered_triangles"].as_u64().unwrap();
             cpu_ms += header["timings"]["levels_cpu_ms"].as_f64().unwrap();
         }
         println!(
-            "{} tiles, {held} triangles: {shared} shared ({:.1} %), split in {split_ms:.0} ms; versions in {levels_ms:.0} ms ({:.0} s of CPU); coarsest {coarsest} triangles with the shared walls left out",
+            "covered {covered}; {} tiles, {held} triangles: {shared} shared ({:.1} %), split in {split_ms:.0} ms; versions in {levels_ms:.0} ms ({:.0} s of CPU); coarsest {coarsest} triangles with the shared walls left out",
             tiles.len(),
             100.0 * shared as f64 / held as f64,
             cpu_ms / 1e3

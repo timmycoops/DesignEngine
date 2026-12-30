@@ -321,3 +321,9 @@ included; the Tables panel's head is its bar, the table picked first.
   (`docs/decisions/0097-fewer-triangles-drawn.md`). A tile of solids sends the walls two of them share as chunks marked
   `shared`, drawn only while one of the tile's solids is hidden or the layer is seen through; its versions lock every
   block edge, and a picked block's highlight uses the full chunks and the shared walls.
+  Faces against another solid (`covered`) are left out the same way, and as a schedule plays each piece has a time it opens and
+  a time it's gone (`viewport/playPieces.ts`): anything new that takes a solid away or cuts it must say so in
+  `Viewport.chooseDetail`, or there's a hole.
+- The pit's look (`viewport/pitLook.ts`, 0143): a solid's pixels carry its number in the picture's alpha, and one pass over the
+  picture draws the edges, so a material on solids keeps `tagSolids`' output node, and the scene is drawn through
+  `Viewport.draw`, never by the renderer itself. The north arrow and scale bar are `viewport/viewMarks.ts`, bottom right.

@@ -7,7 +7,7 @@
 // and timings only. With `--pictures <folder>`, stills.
 import * as THREE from 'three/webgpu';
 import type { DockviewApi } from 'dockview-react';
-import { type ColourChoice, colourChoices, nameColours, newProject, openProject, projectSummary, type ProjectSummary, runCommand, setColouring, setHiddenRows, setLegend, setObjectsVisible, solidColours, writePicture } from '../bridge';
+import { benchConfig, type ColourChoice, colourChoices, nameColours, newProject, openProject, projectSummary, type ProjectSummary, runCommand, setColouring, setHiddenRows, setLegend, setObjectsVisible, solidColours, writePicture } from '../bridge';
 import type { SectionView } from '../viewport/section';
 import type { Viewport } from '../viewport/Viewport';
 import { play } from '../viewport/schedulePlay';
@@ -19,6 +19,7 @@ import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { sideNow } from '../workspace/sideNow';
 import { openItem } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
+import { orbit } from './runChecks';
 import { frames as countFrames, setValue } from './sidePlayCheck';
 import { windowPicture } from './windowPicture';
 
@@ -379,6 +380,8 @@ export async function timeColours(path: string, viewport: Viewport, log: (line: 
   await show(await openProject(path));
   const opened = performance.now();
   const summary = await projectSummary();
+  // With `--pictures` a folder named for it, only what's left undrawn as it plays: the longest part, most often wanted alone.
+  if ((await benchConfig())?.pictures?.includes('buried')) return { buried: await buriedFaces(viewport, summary, show, log, dock) };
   const t = performance.now();
   const choices = await colourChoices();
   const out: Record<string, unknown> = { solids: summary.objects.filter((o) => o.kind === 'solid').length, choices: choices.groups.reduce((n, g) => n + g.choices.length, 0), choices_ms: Math.round(performance.now() - t) };
@@ -467,12 +470,13 @@ export async function timeColours(path: string, viewport: Viewport, log: (line: 
   await wait(2000);
   samples.push(await drawing('plain again'));
   out.fps_plain_after = samples[samples.length - 1].fps;
+  out.buried = await buriedFaces(viewport, summary, show, log, dock);
   out.same_picture = await outsidesOnly(viewport, summary, show, log);
   return out;
 }
 
 /** Milliseconds the card takes a draw: ten in a row with the view's own frames held, none waiting for the screen. */
-async function cardTime(viewport: Viewport): Promise<number> {
+export async function cardTime(viewport: Viewport): Promise<number> {
   const { queue } = (viewport.renderer.backend as unknown as { device: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device;
   viewport.holdFrames(20_000);
   for (let k = 0; k < 2; k++) viewport.draw();
@@ -526,4 +530,70 @@ async function outsidesOnly(viewport: Viewport, summary: ProjectSummary, show: S
   }
   await pixels(THREE.FrontSide);
   return views;
+}
+
+/**
+ * Faces against another solid are left out until one is hidden or dug, and a piece whose solids are all dug isn't drawn
+ * (decision 0097): the same views drawn with and without them, whole, part way in and close in, at four times through the
+ * run and with every seventh solid hidden. Counts the pixels that differ, by how much, and times an orbit at each.
+ */
+async function buriedFaces(viewport: Viewport, summary: ProjectSummary, show: Show, log: (line: string) => void, dock: () => DockviewApi | null) {
+  const canvas = document.querySelector<HTMLCanvasElement>('canvas.viewport-canvas')!;
+  const out: unknown[] = [];
+  const big = () => viewport.content.children.filter((g) => g.visible && (g.userData.triangles as number) >= 100_000);
+  await until(() => big().length > 0 && big().every((g) => g.userData.detail), 240_000);
+  const pixels = async (leaveOut: boolean) => {
+    viewport.leaveOutBuried = leaveOut;
+    for (let k = 0; k < 4; k++) await viewport.nextFrame();
+    viewport.draw();
+    const image = new Image();
+    image.src = canvas.toDataURL('image/png');
+    await image.decode();
+    const into = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height }).getContext('2d')!;
+    into.drawImage(image, 0, 0);
+    return { data: into.getImageData(0, 0, canvas.width, canvas.height).data, src: image.src, drawn: viewport.drawnTriangleCount };
+  };
+  const centre = viewport.bounds.getCenter(new THREE.Vector3());
+  const radius = viewport.bounds.getSize(new THREE.Vector3()).length() / 2;
+  const compare = async (what: string) => {
+    for (const [name, distance] of [['whole', 0], ['part way in', radius / 4], ['close in', 300]] as const) {
+      if (distance === 0) viewport.fitView();
+      else viewport.focusOn([centre.x, centre.y, centre.z], distance);
+      await wait(700);
+      const [whole, less] = [await pixels(false), await pixels(true)];
+      let [some, much] = [0, 0];
+      for (let k = 0; k < whole.data.length; k += 4) {
+        const d = Math.hypot(whole.data[k] - less.data[k], whole.data[k + 1] - less.data[k + 1], whole.data[k + 2] - less.data[k + 2]);
+        if (d > 24) some++;
+        if (d > 60) much++;
+      }
+      const file = `${what}-${name}`.replace(/[ %]+/g, '_');
+      await writePicture(`${file}-all`, whole.src);
+      await writePicture(`${file}-less`, less.src);
+      const card = await cardTime(viewport);
+      const f = await orbit(viewport, 3, distance === 0 ? viewport.rig.position.distanceTo(viewport.controls.target) : distance);
+      const at = { what, name, of: whole.data.length / 4, over_24: some, over_60: much, drawn_m: [whole.drawn, less.drawn].map((n) => Math.round(n / 1e5) / 10), card_ms: card, orbit_fps: Math.round(f.mean_fps * 10) / 10, worst_ms: Math.round(f.max_ms) };
+      out.push(at);
+      log(`buried: ${JSON.stringify(at)}`);
+    }
+  };
+  q<HTMLButtonElement>('[data-slot="side-switch"] [data-side="schedule"]')?.click();
+  await until(() => sideNow() === 'schedule', 10_000);
+  dock()?.getPanel('viewport')?.api.maximize();
+  await wait(9000);
+  for (const part of [0.05, 0.25, 0.5, 0.75]) {
+    goToHour((play.end.value as number) * part);
+    await wait(1200);
+    await compare(`run ${part * 100} %`);
+  }
+  q<HTMLButtonElement>('[data-slot="side-switch"] [data-side="design"]')?.click();
+  await until(() => sideNow() === 'design', 10_000);
+  dock()?.getPanel('viewport')?.api.maximize();
+  await wait(4000);
+  const solids = summary.objects.filter((o) => o.kind === 'solid').map((o) => o.id);
+  const hidden = solids.filter((_, k) => k % 7 === 0);
+  await show(await setObjectsVisible(hidden, false));
+  await compare('every seventh hidden');
+  await show(await setObjectsVisible(hidden, true));
+  return out;
 }

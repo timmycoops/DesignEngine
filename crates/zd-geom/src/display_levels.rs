@@ -78,7 +78,7 @@ pub fn display_levels(positions: &[[f32; 3]], indices: &[u32], locked: Option<&[
 }
 
 /// Which of `count` vertices are on the border of the triangles `indices` makes: an end of an edge only one triangle uses.
-fn on_border(count: usize, indices: &[u32]) -> Vec<bool> {
+pub fn on_border(count: usize, indices: &[u32]) -> Vec<bool> {
     let mut uses: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::with_capacity(indices.len());
     for t in indices.as_chunks::<3>().0 {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {

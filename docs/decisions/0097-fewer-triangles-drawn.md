@@ -233,6 +233,27 @@ seventh solid hidden.
 Tried and not kept: a plain solid's colour worked out at its corners too. It was slower (20 to 23 ms), and carried across flat,
 slower again.
 
+## Solids against each other (30 December, with 0143)
+
+A coal block's roof lies under the interburden's floor, the two triangulated differently, so the shared walls' test (the same
+triangle in both) misses it. On the large mine that's a third of the blocks' triangles, never seen while both are drawn.
+
+- **Found by asking.** `zd_geom::Cover` takes a point 2 cm out from each triangle and asks whether it's inside another solid of the tile:
+  at its middle, and near its corners and sides too where it meets a triangle left bare. A face partly covered stays drawn.
+- **When the versions are made**, not when the tile is first sent, so opening doesn't wait on it. A chunk's covered faces get
+  versions of their own (`covered` beside `levels`), and what's left gets its own.
+- **Drawn when they can show**: a solid of the tile hidden, the layer seen through, one unit alone, or a rising dump. As a schedule plays,
+  only for a piece that has, or touches, a solid begun by then (`viewport/playPieces.ts`).
+- **A piece whose solids are all dug isn't drawn**, in the looks that take a dug block away. The card used to work through them and
+  throw them away. Half way through a run, this and the last draw 19 M triangles against 69 M.
+- **Mined-out ground with the Progress look** takes dug blocks away too, so buried faces and shared walls show there now.
+
+| Test | Known answer | Tolerance |
+|---|---|---|
+| `a_roof_under_a_floor_split_otherwise_is_covered` (zd-geom) | 10 m cubes at mine grid coordinates, one on the other, split on the other diagonal: the roof's 2 and the floor's 2 covered; 10 cm apart, none; 4 m along, none | Exact |
+| `playPieces.test.mjs` | Five boxes by hand, and 400 against every pair: each opens at the soonest start touching it; a piece goes at its last finish, the shortest showing and the glow over | Exact |
+| `zd-app --bench --colours-on <project>` | The same views drawn with everything and with these left out, four times through a run and with every seventh solid hidden: see 0143 | — |
+
 ## Known limits
 
 - A version can hold a sliver standing on three locked border vertices: it adds an edge along the border, opens no crack.
@@ -241,7 +262,7 @@ slower again.
 - A surface or tile under 100,000 triangles gets no versions.
 - Walls two blocks share across a tile's edge (1 km squares by each block's middle) aren't found: they stay with the rest.
 - A far-off block keeps every corner of its edges, so a layer of many small blocks thins least.
-- Two layers of 140,220 blocks playing past half way still draw at 37 to 40 fps: started tiles show the walls blocks share.
+- Blocks hidden all across a big mine bring back every tile's buried faces and shared walls: every seventh hidden, 25 to 34 fps.
 - Drawing the large mine takes about 13 ms of the page's main thread a frame, for about 4,900 chunks in view whether
   drawn whole or coarser: the draw calls, not the triangles. While it draws, an ask of the shell waits about 50 ms. A
   turn and a wheel zoom now hold drawing for their pick (0044, 21 November); fewer, bigger chunks far off would cut the
