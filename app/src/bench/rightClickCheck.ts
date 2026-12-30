@@ -2,6 +2,7 @@
 // menu sorts the nodes across by it and puts them back, hides it and its folder's menu shows it again; a heading's menu
 // opens its balance; the tree's menu opens and Esc closes it; the tree walked by the arrow keys; a level's menu in the
 // Levels sheet. Prints counts and labels of menu lines only.
+import { tablePart } from './tablePart';
 import { closeSheet, lookOf, setLook } from '../panels/tableLook';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -107,7 +108,7 @@ export async function checkRightClick(table: string, within: string, expect: Exp
   expect('the down arrow goes to the next node in the tree', moved !== treeRow && moved?.getAttribute('role') === 'treeitem', { at: moved?.dataset.path?.split(' > ').length ?? null });
 
   // A level's menu in the Levels sheet.
-  panel()?.querySelector<HTMLElement>('[data-slot="open-levels"]')?.click();
+  tablePart(table, '[data-slot="open-levels"]')?.click();
   const level = await until(() => document.querySelector('[data-slot="table-sheet"] [data-slot="levels-table"] [data-level]'));
   const levelMenu = await rightClick(level);
   const levelLines = lines();

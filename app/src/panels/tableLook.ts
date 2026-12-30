@@ -48,8 +48,12 @@ export const onLook = (f: () => void) => {
   return () => void listeners.delete(f);
 };
 
+/** What each table was asked to show since the looks saved were last read, or their reading began (`looksReading`). */
+const askedSince = new Map<string, Partial<TableLook>>();
+
 export function setLook(table: string, change: Partial<TableLook>) {
   looks.set(table, { ...lookOf(table), ...change });
+  askedSince.set(table, { ...askedSince.get(table), ...change });
   notify();
 }
 
@@ -117,10 +121,18 @@ export function looksToKeep(): Record<string, Partial<TableLook>> {
   return out;
 }
 
-/** The looks saved with a project, in place of those there: another project opened starts from its own. */
-export function looksFrom(saved: unknown) {
+/** Another project's looks are about to be read: only what's asked from here on is kept over them. */
+export const looksReading = () => askedSince.clear();
+
+/**
+ * The looks saved with a project, in place of those there: another project opened starts from its own. What was asked of
+ * its tables while they were being read stays (a sheet opened from Design before the Tables side was shown).
+ */
+export function looksFrom(saved: unknown, has: (table: string) => boolean = () => true) {
   looks.clear();
   if (saved && typeof saved === 'object') for (const [table, look] of Object.entries(saved)) looks.set(table, lookRead(look));
+  for (const [table, change] of askedSince) if (has(table)) looks.set(table, { ...lookOf(table), ...change });
+  askedSince.clear();
   notify();
 }
 

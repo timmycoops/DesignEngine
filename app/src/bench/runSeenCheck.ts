@@ -2,6 +2,7 @@
 // assumptions' loss settings raised and saved, then Run from the ribbon: the line says what changed (ROM coal before →
 // after, the leaves changed, the balance), each changed number shows its difference under it, Changed only narrows the
 // tree and the columns, and Put it back takes the Run back. The setting is undone after. Prints counts only.
+import { tablePart } from './tablePart';
 import { objectDetails, type ProjectSummary, projectSummary, runCommand, undo } from '../bridge';
 import { runOf } from '../panels/tableRuns';
 
@@ -18,7 +19,7 @@ type Expect = (what: string, ok: boolean, detail?: unknown) => void;
 
 export async function checkRunSeen(table: string, within: string, summary: ProjectSummary, expect: Expect, picture: ((name: string) => Promise<void>) | null) {
   const panel = () => document.querySelector<HTMLElement>(within);
-  const q = (sel: string) => panel()?.querySelector<HTMLElement>(sel) ?? null;
+  const q = (sel: string) => tablePart(table, sel);
   const assumptions = summary.objects.find((o) => o.name === 'Reserves assumptions (Reserves Base)');
   if (!assumptions) return expect('run seen: the Base table has its assumptions', false);
   const details = await objectDetails(assumptions.id);
@@ -58,6 +59,9 @@ export async function checkRunSeen(table: string, within: string, summary: Proje
   // Changed only: no more columns than before, every one a changed leaf or above one.
   const columns = () => panel()?.querySelectorAll('[data-slot="reserves-breakdown"] th[data-node]').length ?? 0;
   const all = columns();
+  // It's on the Home row.
+  tablePart(table, '[data-ribbon-tab="home"]')?.click();
+  await until(() => q('[data-slot="changed-only"]'), 5_000);
   q('[data-slot="changed-only"]')?.click();
   await wait(800);
   const only = columns();

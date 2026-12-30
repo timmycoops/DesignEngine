@@ -11,6 +11,7 @@ import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
 import { openHome } from '../workspace/tablesSide';
 import { setLook } from '../panels/tableLook';
+import { pressSetup, tableParts } from './tablePart';
 import { windowPicture } from './windowPicture';
 import { checkRightClick } from './rightClickCheck';
 import { checkRunSeen } from './runSeenCheck';
@@ -49,7 +50,7 @@ const openFolder = async (folder: string) => {
 let within_panel = '';
 const tags = (kind: string) => document.querySelectorAll(`${within_panel} [data-slot="reserves-grid"] [data-tag="${kind}"]`).length;
 const said = (slot: string) => document.querySelector(`[data-slot="${slot}"]`)?.textContent ?? '';
-const button = (slot: string) => document.querySelector<HTMLButtonElement>(slot.startsWith('open-') ? `${within_panel} [data-slot="${slot}"]` : `[data-slot="${slot}"]`);
+const button = (slot: string) => document.querySelector<HTMLButtonElement>(`[data-slot="table-bar"] [data-slot="${slot}"]`) ?? document.querySelector<HTMLButtonElement>(`[data-slot="${slot}"]`);
 /** An engine call given `ms` to answer, so a stall says where it was instead of holding the run. */
 const within = <T,>(what: string, p: Promise<T>, ms = 30_000): Promise<T> =>
   Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error(`${what} gave no answer in ${ms / 1000} s`)), ms))]);
@@ -92,7 +93,7 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   const panel = await until(() => document.querySelector<HTMLElement>(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`));
   expect('Results shows the Base table', !!panel);
   within_panel = `[data-tool-panel="reserves-table"][data-table="${base.id}"]`;
-  [...(panel?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === 'Grid')?.click();
+  tableParts<HTMLButtonElement>(base.id, 'button').find((b) => b.textContent === 'Grid')?.click();
   // What came in, its source fields, is under Every field (Tim, 8 December: Main fields is in situ, ROM and scheduled).
   setLook(base.id, { fields: 'all' });
   const grid = await until(() => document.querySelector(`[data-table="${base.id}"] [data-slot="reserves-grid"] th[data-col]`));
@@ -102,7 +103,7 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   await picture?.('fields-1-headers');
 
   // Fields: a basis set on a tonnage that needs one.
-  button('open-fields')?.click();
+  await pressSetup(base.id, 'open-fields');
   const list = await until(() => document.querySelector('[data-slot="fields-list"] [data-field]'));
   expect('Fields opens on the table', !!list);
   const model = await within('table_model', tableModel(base.id));
@@ -126,7 +127,7 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   expect('undo takes the basis off', (await within('table_model', tableModel(base.id))).fields.find((f) => f.name === target)?.basis == null);
 
   // A weight that can't be one: a volume weighted by itself, so it no longer adds up.
-  button('open-fields')?.click();
+  await pressSetup(base.id, 'open-fields');
   await until(() => document.querySelector('[data-slot="fields-list"] [data-field]'));
   const volume = model.fields.find((f) => f.adds_up && /\\volume$/.test(f.name))?.name ?? '';
   await openFolder(volume.slice(0, volume.lastIndexOf('\\')));
@@ -143,7 +144,7 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   await closeDialog();
 
   // A fraction set, empty.
-  button('open-fields')?.click();
+  await pressSetup(base.id, 'open-fields');
   await until(() => document.querySelector('[data-slot="fields-list"] [data-field]'));
   [...document.querySelectorAll<HTMLButtonElement>('[data-slot="kit-sheet"] button')].find((b) => b.textContent?.includes('+ Fraction set'))?.click();
   await until(() => document.querySelector('[data-slot="fraction-set"]'));
@@ -158,7 +159,7 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   await within('undo', undo());
 
   // Levels: the blocks in another order, the grid following.
-  button('open-levels')?.click();
+  await pressSetup(base.id, 'open-levels');
   const levels = await until(() => document.querySelector('[data-slot="levels-list"] [data-level="block"]'));
   expect('Levels opens with the block level', !!levels);
   await picture?.('fields-4-levels');

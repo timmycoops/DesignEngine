@@ -10,9 +10,9 @@ import { closeSheet } from '../panels/tableLook';
 import { openHome, setTableView } from '../workspace/tablesSide';
 import { windowPicture } from './windowPicture';
 
-// The ▾ beside Run on the table in front (Tim, 8 December), the other tabs' tables mounted too.
+// The ▾ beside Run in the frame, the table in front's (0144).
 const frontSwitch = () => {
-  const bar = [...document.querySelectorAll<HTMLElement>('[data-slot="table-bar"]')].find((b) => b.getClientRects().length > 0);
+  const bar = document.querySelector<HTMLElement>('[data-slot="table-bar"]');
   return document.querySelector<HTMLElement>(`[data-slot="case-run"][data-case="${bar?.dataset.table}"] [data-slot="case-switch"]`);
 };
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -70,14 +70,13 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   expect('the tab opens at loss with the whole case', !!opened, { ms: Math.round(performance.now() - started), row: opened });
   const picked = document.querySelector('[data-tool-panel="case"] [data-slot="case-step"].bg-selection')?.getAttribute('data-step');
   expect('loss is the step picked', picked === 'loss', picked);
-  // The case is the table open, run from the one Run on its own ribbon (0121; Tim, 8 December: no second Run on the
-  // top row), no picker (0117, decision 4).
+  // The case is the table open, run from the one Run in the frame (0144), no picker (0117, decision 4).
   const barOf = document.querySelector<HTMLElement>('[data-slot="table-bar"]')?.dataset.table;
   const runs = document.querySelectorAll(`[data-slot="table-bar"][data-table="${base.id}"] [data-slot="table-run"]`).length;
   expect(
-    'the case is the table open, run from the one Run on its own ribbon, none on the top row, no picker (0117, decision 4)',
-    barOf === base.id && runs === 1 && !document.querySelector('[data-slot="ribbon"] [data-slot="case-run"]') && !document.querySelector('[data-slot="case-pick"]') && !document.querySelector('[data-tool-panel="case"] [data-slot="case-headline"]'),
-    { open: barOf, runs, top_row_run: !!document.querySelector('[data-slot="ribbon"] [data-slot="case-run"]') },
+    'the case is the table open, run from the one Run in the frame, no picker (0117, decision 4)',
+    barOf === base.id && runs === 1 && document.querySelectorAll('[data-slot="ribbon"] [data-slot="case-run"]').length === 1 && !document.querySelector('[data-slot="case-pick"]') && !document.querySelector('[data-tool-panel="case"] [data-slot="case-headline"]'),
+    { open: barOf, runs, in_the_frame: document.querySelectorAll('[data-slot="ribbon"] [data-slot="case-run"]').length },
   );
   expect('the band says no ground is made or lost', (document.querySelector('[data-slot="case-band"]')?.textContent ?? '').includes('Balanced'));
   expect('roof loss at 0.1 m is 166,169 m³', (opened?.[1] ?? '').includes('166,169'), opened?.[1]);
@@ -157,7 +156,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   // side's own window is picked in the view too. B3 is picked there first, then B5, and what Properties shows is read
   // before and after, as the two blocks may hold as many solids.
   const tablesPage = () => api.getPanel('tables')?.group.element.ownerDocument ?? null;
-  const popButton = () => [...(tablesPage()?.querySelectorAll<HTMLElement>('[data-slot="tables-pop"]') ?? [])].find((e) => e.getClientRects().length > 0) ?? null;
+  const popButton = () => [...(tablesPage()?.querySelectorAll<HTMLElement>('[data-slot="tables-pop"], [data-slot="ribbon-pop"]') ?? [])].find((e) => e.getClientRects().length > 0) ?? null;
   const properties = () => api.getPanel('properties')?.group.element.textContent ?? '';
   const mapBlock = (page: Document | null, name: string) => until(() => page?.querySelector<HTMLElement>(`[data-slot="map-block"][data-block="${name}"]`) ?? null, 10_000);
   popButton()?.click();
@@ -387,7 +386,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     return { ...results, failures };
   }
   const listRow = (name: string) => document.querySelector<HTMLElement>(`[data-slot="case-dataflow-row"][data-dataflow="${CSS.escape(name)}"]`);
-  // Each table's ▾ is on its own ribbon (Tim, 8 December), the other tabs' mounted too: Base's.
+  // The table in front's ▾, in the frame: Base's.
   const switcher = await until(() => document.querySelector<HTMLElement>(`[data-slot="case-run"][data-case="${base.id}"] [data-slot="case-switch"]`));
   const opened2 = async () => {
     if (!document.querySelector('[data-slot="case-dataflows"]')) switcher?.click();
@@ -400,7 +399,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   await picture?.('case-dataflows');
   document.querySelector<HTMLButtonElement>('[data-slot="case-run-stale"]')?.click();
   const ranSaid = await until(() => {
-    const t = document.querySelector('[data-slot="case-run-said"]')?.textContent ?? '';
+    const t = document.querySelector('[data-slot="table-foot"] [data-slot="reserves-said"]')?.textContent ?? '';
     return t.startsWith('Ran ') || t.startsWith('Nothing') ? t : null;
   }, 30_000);
   expect("Run runs the table, its row steps after final with it (one Run)", !!ranSaid && ranSaid.startsWith('Ran Reserves Base: the reserves dataflow, its row steps after final with it (Check haulage'), ranSaid);
@@ -568,7 +567,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
     const again = document.querySelector<HTMLElement>('[data-slot="case-dataflows"] [data-slot="case-run-all"]');
     return again?.textContent?.includes('Run again') && !document.querySelector('[data-slot="case-run-one"]') ? again : null;
   }, 5_000);
-  expect('Run is one Run: Run again, and no dataflow run alone', !!everyBlock && !document.querySelector('[data-slot="ribbon"] [data-slot="case-run"]'));
+  expect('Run is one Run: Run again, and no dataflow run alone', !!everyBlock && document.querySelectorAll('[data-slot="ribbon"] [data-slot="case-run"]').length === 1);
   await picture?.('case-setup-view');
   frontSwitch()?.click();
   // Done: back to the Dataflow sheet's steps, the reserves step with Settings… on it.

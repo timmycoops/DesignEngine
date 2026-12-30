@@ -16,6 +16,7 @@ import type { Viewport } from '../viewport/Viewport';
 import { openSheet, setLook } from '../panels/tableLook';
 import { openItem } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
+import { tablePart } from './tablePart';
 import { windowPicture } from './windowPicture';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -43,9 +44,8 @@ const said = () => q('[data-slot="analyse-said"]')?.textContent ?? '';
 const canvas = () => q<HTMLElement>('[data-slot="chart-canvas"]');
 /** The table's Analyse ribbon tab, then one of its buttons, clicked as a person would. */
 async function onAnalyse(table: string, slot: string) {
-  const within = `[data-tool-panel="reserves-table"][data-table="${table}"]`;
-  (await until(() => q(`${within} [data-ribbon-tab="analyse"]`), 15_000))?.click();
-  (await until(() => q(`${within} [data-slot="${slot}"]`), 10_000))?.click();
+  (await until(() => tablePart(table, '[data-ribbon-tab="analyse"]'), 15_000))?.click();
+  (await until(() => tablePart(table, `[data-slot="${slot}"]`), 10_000))?.click();
 }
 
 let lastHover = '';
@@ -156,8 +156,8 @@ export async function checkAnalyse(path: string, log: (line: string) => void, sh
 
   // On the grid: a view saved, the filter cleared, the view opened from the picker; Home in front, where they are.
   setLook(base.id, { show: 'grid' });
-  (await until(() => q(`[data-tool-panel="reserves-table"][data-table="${base.id}"] [data-ribbon-tab="home"]`), 10_000))?.click();
-  const grid = (sel: string) => q<HTMLElement>(`[data-tool-panel="reserves-table"][data-table="${base.id}"] ${sel}`);
+  (await until(() => tablePart(base.id, '[data-ribbon-tab="home"]'), 10_000))?.click();
+  const grid = (sel: string) => tablePart(base.id, sel);
   const filter = () => grid('input[aria-label="Filter the leaves"]') as HTMLInputElement | null;
   set(await until(filter, 15_000), 'strip: 1-2');
   (await until(() => grid('[data-slot="grid-save-view"]'), 10_000))?.click();
@@ -329,7 +329,7 @@ async function pivotSteps(table: string, expect: (what: string, ok: boolean, det
   q<HTMLElement>(`${within} [data-slot="reserves-node"][data-path=""]`)?.click();
 
   // Pressed again: Breakdown back.
-  q<HTMLElement>(`${within} [data-slot="analyse-pivot"]`)?.click();
+  tablePart(table, '[data-slot="analyse-pivot"]')?.click();
   const back = await until(() => (!pivot('') && q(`${within} [data-slot="reserves-breakdown"]`) ? true : null), 10_000);
   expect('Pivot table pressed again puts the Breakdown back', !!back);
 }

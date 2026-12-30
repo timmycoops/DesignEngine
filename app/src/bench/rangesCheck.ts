@@ -11,6 +11,7 @@ import type { Viewport } from '../viewport/Viewport';
 import { openSheet } from '../panels/tableLook';
 import { openItem, setTableView } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
+import { tablePart } from './tablePart';
 import { windowPicture } from './windowPicture';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -65,9 +66,8 @@ export async function checkRanges(path: string, log: (line: string) => void, sho
   // Base on its Ranges: none yet.
   showPanel(api, 'case');
   openItem('case', base.id);
-  const within = `[data-tool-panel="reserves-table"][data-table="${base.id}"]`;
-  (await until(() => q(`${within} [data-ribbon-tab="analyse"]`), 15_000))?.click();
-  (await until(() => q(`${within} [data-slot="ranges-open"]`), 10_000))?.click();
+  (await until(() => tablePart(base.id, '[data-ribbon-tab="analyse"]'), 15_000))?.click();
+  (await until(() => tablePart(base.id, '[data-slot="ranges-open"]'), 10_000))?.click();
   const view = await until(() => q('[data-slot="table-sheet"][data-sheet="ranges"] [data-slot="ranges-view"]'), 15_000);
   expect('Ranges is a sheet beside the table from Analyse, with no ranges yet', !!view && view.dataset.table === base.id && !q('[data-slot="range-row"]'));
 
@@ -96,7 +96,7 @@ export async function checkRanges(path: string, log: (line: string) => void, sho
   await picture?.('ranges-2-list');
 
   // Base's own grid, not another table's grid on the Design side.
-  const grid = (sel: string) => q<HTMLElement>(`[data-tool-panel="reserves-table"][data-table="${base.id}"] ${sel}`);
+  const grid = (sel: string) => tablePart(base.id, sel);
 
   // Show: the grid filtered by it, the view too.
   rangeRow('Check east')?.querySelector<HTMLElement>('[data-slot="range-show"]')?.click();

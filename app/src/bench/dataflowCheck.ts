@@ -7,6 +7,7 @@ import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
 import { calcTrace, concealed, objectDetails, objectsAttributes, openProject, projectSummary, type ProjectSummary, type ReservesNode, reservesBreakdown, reservesChanged, reservesColumn, reservesNodeOf, reservesRerunParams, reservesSolids, reservesStepGrid, reservesTree, recordsPreview, runCommand, solidsTable, tableGrid, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
+import { tablePart } from './tablePart';
 import { windowPicture } from './windowPicture';
 import { showPanel } from '../workspace/Workspace';
 import { setTableView } from '../workspace/tablesSide';
@@ -1031,7 +1032,7 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
   const table = summary.objects.find((o) => o.kind === 'table' && o.name === tableName);
   const revisionOf = async () => (await projectSummary()).objects.find((o) => o.id === table?.id)?.revision ?? 0;
   const ranFrom = await revisionOf();
-  const runButton = () => document.querySelector<HTMLButtonElement>(`[data-tool-panel="reserves-table"][data-table="${table?.id}"] [data-slot="table-bar"] [data-slot="table-run"]`);
+  const runButton = () => tablePart<HTMLButtonElement>(table?.id ?? '', '[data-slot="table-run"]');
   runButton()?.click();
   let ranTo = ranFrom;
   for (let k = 0; k < 600 && !(ranTo > ranFrom && runButton()?.disabled === false); k++) {

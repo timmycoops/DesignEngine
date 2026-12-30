@@ -14,6 +14,7 @@ import { tabOf, tablesDock } from '../panels/tableTabs';
 import { setTableView, tabsNow } from '../workspace/tablesSide';
 import { closeSheet, lookOf } from '../panels/tableLook';
 import { showPanel } from '../workspace/Workspace';
+import { pressSetup, tablePart, tableParts } from './tablePart';
 import { windowPicture } from './windowPicture';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -128,6 +129,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   await wait(1500);
   expect('a table whose recipe became its own as the project opened is up to date', !q(`[data-tool-panel="reserves-table"][data-table="${base.id}"] [data-slot="table-changed"]`), q('[data-slot="table-changed"]')?.textContent?.slice(0, 120));
   await picture?.('library-1-grid');
+  await ribbon('setup');
   viewButton('Parameters')?.click();
   const own = await until(() => {
     const o = [...document.querySelectorAll<HTMLElement>('[data-slot="own-objects"] [data-slot="own-object"]')];
@@ -182,7 +184,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   expect('the table owns a copy noting the item and its revision', !!fromLibrary && fromLibrary.owned && (fromLibrary.library_revision ?? 0) >= 1, { said: said().slice(0, 120), revision: fromLibrary?.library_revision });
 
   // Update from library: what would change, row by row.
-  await ribbon('home');
+  await ribbon('setup');
   viewButton('Parameters')?.click();
   const updateButton = await until(() => [...document.querySelectorAll<HTMLElement>('[data-slot="own-object"]')].find((o) => o.dataset.id === fromLibrary?.id)?.parentElement?.querySelector<HTMLElement>('[data-slot="own-object-update"]'), 15_000);
   updateButton?.click();
@@ -235,7 +237,8 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   // Tim, 8 December: no sheet opens with it; the empty table says how to fill it.
   const empty = await until(() => q('[data-slot="table-bar"]') && q('[data-tool-panel="reserves-table"] [data-slot="table-empty"]:not(.hidden *)'), 15_000);
   expect('a new table opens on itself, saying it is empty and how to fill it, no sheet beside it', !!empty && !q('[data-slot="table-sheet"]') && q('[data-slot="table-bar"]')?.dataset.view === 'table');
-  q('[data-slot="table-bar"] [data-slot="open-fields"]')?.click();
+  const made = q('[data-slot="table-bar"]')?.dataset.table ?? '';
+  await pressSetup(made, 'open-fields');
   (await until(() => q('[data-slot="sheet-add-field"]'), 10_000))?.click();
   await typeIn("The field's name", 'comment');
   pick(q<HTMLSelectElement>('select[aria-label="Numbers or words"]'), 'words');
@@ -245,7 +248,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   const field = await until(() => q('[data-slot="table-sheet"][data-sheet="fields"] [data-field="comment"]'), 10_000);
   const settings = await until(() => q('[data-slot="table-sheet"][data-sheet="fields"] [data-field-settings="comment"]'), 5_000);
   expect('+ Field in the Fields sheet lays out a field before any data, its settings open under it', !!field && (settings?.textContent ?? '').includes('entered'));
-  q('[data-slot="table-bar"] [data-slot="setup-inputs"]')?.click();
+  await pressSetup(made, 'setup-inputs');
   (await until(() => q('[data-slot="build-add-solids"]'), 10_000))?.click();
   const layerPick = await until(() => {
     const sel = q<HTMLSelectElement>('[data-slot="build-solids-form"] select[aria-label="The layer the blocks are on"]');
@@ -257,7 +260,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   const solidsIn = await until(() => (Number(q('[data-slot="build-input"][data-kind="solids"]')?.dataset.rows ?? 0) > 0 ? q('[data-slot="build-input"][data-kind="solids"]') : null), 60_000);
   const rowsIn = Number(solidsIn?.dataset.rows ?? 0);
   expect('+ From solids takes the 9 blocks in, a row a solid', rowsIn > 1000, { rows: rowsIn });
-  q('[data-slot="table-bar"] [data-slot="setup-dataflow"]')?.click();
+  await pressSetup(made, 'setup-dataflow');
   const noSteps = await until(() => q('[data-slot="table-sheet"][data-sheet="dataflow"] [data-slot="build-steps-empty"]'), 10_000);
   expect('its Dataflow sheet says it has no steps and what each + button adds', !!noSteps);
   q('[data-slot="build-add-interrogate"]')?.click();
@@ -268,7 +271,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   const undos = await undoMark();
   q('[data-slot="sheet-run"]')?.click();
   const ran = await until(() => {
-    const text = q('[data-slot="table-bar"]') && q(`[data-tool-panel="reserves-table"][data-table="${q('[data-slot="table-bar"]')?.dataset.table}"] [data-slot="reserves-said"]`)?.textContent || '';
+    const text = q('[data-slot="table-bar"]') && q('[data-slot="table-foot"] [data-slot="reserves-said"]')?.textContent || '';
     return text.startsWith('Ran Haul by strip') || text.includes('refused') ? text : null;
   }, 180_000);
   expect('Run runs Interrogate and reads its solids again, one undo', ran === 'Ran Haul by strip: Interrogate and reading its solids, one undo.' && (await undoMark()) === undos + 1, { said: ran?.slice(0, 160), undos: (await undoMark()) - undos });
@@ -307,9 +310,10 @@ async function checkTabs(path: string, base: string, other: string, show: Show, 
   // Each on its Grid, whatever mode the table last kept (Grid, Breakdown or Balance is kept with the project), chosen on
   // its ribbon's Home tab: the ribbon stays on the tab last used, Share for Base.
   for (const t of [base, other]) {
-    (await until(() => q(`[data-tool-panel="reserves-table"][data-table="${t}"] [data-ribbon-tab="home"]`), 15_000))?.click();
+    dock?.getPanel(tabOf(t))?.api.setActive();
+    (await until(() => tablePart(t, '[data-ribbon-tab="home"]'), 15_000))?.click();
     await wait(150);
-    const mode = await until(() => [...document.querySelectorAll<HTMLButtonElement>(`[data-tool-panel="reserves-table"][data-table="${t}"] button`)].find((b) => b.textContent?.trim() === 'Grid') ?? null, 15_000);
+    const mode = await until(() => tableParts<HTMLButtonElement>(t, 'button').find((b) => b.textContent?.trim() === 'Grid') ?? null, 15_000);
     mode?.click();
   }
   const grids = await until(() => {

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { columnsOnScreen, columnsShown, findNode, openedDownTo, openedTo } from '../src/panels/reservesTable.ts';
-import { LOOK, lookOf, lookRead, looksFrom, looksToKeep, lookToKeep, setLook } from '../src/panels/tableLook.ts';
+import { LOOK, lookOf, lookRead, looksFrom, looksReading, looksToKeep, lookToKeep, setLook } from '../src/panels/tableLook.ts';
 
 test('the total is the last column, or gone with the switch off', () => {
   // The engine sends the total first (depth 0), then the nodes.
@@ -73,9 +73,24 @@ test("each table keeps its own look, and another project's replace them", () => 
   assert.equal(lookOf('a').show, 'grid');
   assert.equal(lookOf('b').show, 'breakdown');
   assert.deepEqual(looksToKeep(), { a: { show: 'grid' }, b: { across: 'children', folded: ['Loss'] } });
+  looksReading();
   looksFrom({ d: { total: false } });
   assert.deepEqual(lookOf('a'), LOOK);
   assert.equal(lookOf('d').total, false);
+});
+
+test("a sheet opened while the project's looks are being read stays open, over what was kept", () => {
+  looksReading();
+  setLook('a', { sheet: 'dataflow' });
+  setLook('elsewhere', { sheet: 'fields' });
+  looksFrom({ a: { show: 'grid', sheet: 'levels' }, b: { show: 'balance' } }, (t) => t !== 'elsewhere');
+  assert.deepEqual(lookToKeep(lookOf('a')), { show: 'grid', sheet: 'dataflow' }, 'what was asked wins, the rest as kept');
+  assert.equal(lookOf('b').show, 'balance');
+  assert.deepEqual(lookOf('elsewhere'), LOOK, 'a table of another project is not carried in');
+  // Asked once: the next read starts from its own.
+  looksReading();
+  looksFrom(null);
+  assert.deepEqual(lookOf('a'), LOOK);
 });
 
 test('the open sheet and its width are kept with the project; a width out of reason is brought back in', () => {

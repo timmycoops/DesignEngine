@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { confirm, message, open, save } from '@tauri-apps/plugin-dialog';
 import type { DockviewApi } from 'dockview-react';
-import { cn } from 'cn';
 import { concealed,
   benchConfig,
   buildSnapIndex,
@@ -91,6 +90,7 @@ import { ALL_PANELS_KEY, isBeside, type PanelId, placeBeside, resetLayout, showP
 import { inUse, type Tool, type ToolAction, toolByKey, type ToolNeeds } from './tools';
 import { listenForChords } from './workspace/chords';
 import { FindCommand } from './workspace/FindCommand';
+import { FootLine } from './workspace/Frame';
 import { Ribbon, type StageId } from './workspace/Ribbon';
 import { keepStage, rememberSide, rememberStage, sideOf, stageOf } from './workspace/stage';
 import { nameOnOpen, openItem, setTableView } from './workspace/tablesSide';
@@ -1645,9 +1645,7 @@ export default function App() {
         </main>
 
         <footer className="flex shrink-0 items-center gap-3 border-t bg-card px-3 py-1 text-xs">
-          <span className={cn('min-w-0 flex-1 truncate', status.error ? 'text-destructive' : 'text-muted-foreground')} title={status.text}>
-            {status.text}
-          </span>
+          <FootLine status={status} />
           <RunGoing />
           {licenceWord && (
             <button

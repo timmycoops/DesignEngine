@@ -12,6 +12,7 @@ import { benchCsv } from '../panels/TableSetup';
 import type { Viewport } from '../viewport/Viewport';
 import { openItem, setTableView } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
+import { pressSetup } from './tablePart';
 import { windowPicture } from './windowPicture';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -56,7 +57,8 @@ export async function checkCsvMapping(path: string, log: (line: string) => void,
   openItem('case', id);
   setTableView('table');
   const bar = () => q(`[data-slot="table-bar"][data-table="${id}"]`);
-  (await until(() => bar()?.querySelector<HTMLElement>('[data-slot="setup-inputs"]'), 20_000))?.click();
+  await until(bar, 20_000);
+  await pressSetup(id, 'setup-inputs');
   const add = await until(() => q('[data-slot="build-add-csv"]'), 10_000);
   await wait(800);
   const errors: string[] = [];

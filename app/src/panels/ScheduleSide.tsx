@@ -21,6 +21,7 @@ import { casesLook, onCasesLook, setCasesLook } from '@/workspace/casesSheet';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { dependenciesSheet, onDependenciesSheet } from '@/workspace/releaseSheet';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
+import { FoldingRow } from '@/workspace/Frame';
 import { WhileShown } from '@/workspace/WhileShown';
 import { ColourLegends } from './ColourLegends';
 import { useColourThis, useNameFills } from './ColourThis';
@@ -36,7 +37,7 @@ import { ReleaseClock, ReleaseContext, ReleaseOf, useRelease } from './ScheduleR
 import { ScenarioTree, type TreeForm } from './ScenarioTree';
 import { deadheadsAt } from './scheduleNow';
 import { ranOf, runKeyOf, solidsKeyOf } from './scheduleRan';
-import { RibbonButton, RibbonGroup, RibbonRow, useRibbonFit } from './TableRibbon';
+import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { ViewBar, ViewToolsContext } from './ViewBar';
 
 /** How fast the clock runs: the whole schedule in a minute by default, or a month, a week or a day a second. */
@@ -235,7 +236,6 @@ export function ScheduleSidePanel() {
   const releaseHidden = releasing ? notShown(release.layers) : [];
   const hiddenLayers = releasing ? (releaseHidden.length === release.layers.length ? releaseHidden : []) : played && played.solids === 0 ? notShown(played.solidLayers) : [];
 
-  const ribbonRow = useRibbonFit();
   const hiddenByLegend = useMemo(() => objects.reduce((n, o) => n + (o.off_legend ? 1 : 0), 0), [objects]);
   const ran = !!schedule && !!ranOf(objects, schedule.name);
   // The tabs and the tree keep what the scenario's own run said while the release logic, Compare or a case has the solids.
@@ -246,17 +246,17 @@ export function ScheduleSidePanel() {
   return (
     <div className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0} data-page={page}>
       <ScheduleTabs schedule={schedule} results={tabResults} ran={ran} />
-      <div className="flex shrink-0 items-stretch border-b border-border bg-background" data-slot="schedule-ribbon" role="toolbar" aria-label="The scenario's ribbon">
-        <div ref={ribbonRow} className="ribbon-fit flex min-h-[4.75rem] min-w-0 items-stretch overflow-x-auto px-1" data-slot="schedule-ribbon-row">
+      <div className="relative z-10 flex h-10 shrink-0 items-center border-b border-border bg-background px-2" data-slot="schedule-ribbon" role="toolbar" aria-label="The scenario's ribbon">
+        <FoldingRow>
           <ScenariosGroup schedule={schedule} form={form} onForm={setForm} say={setSaid} />
           {/* The open scenario's Run group and its tab's own groups (units, path, output), put here by its page. */}
-          <div ref={setRibbonAt} className="flex items-stretch" data-slot="schedule-ribbon-scenario">
+          <div ref={setRibbonAt} className="contents" data-slot="schedule-ribbon-scenario">
             {!schedule && <span className="self-center px-2 text-muted-foreground">New makes a scenario; its own buttons come here.</span>}
           </div>
-          <div ref={setPlayRibbonAt} className="flex items-stretch" data-slot="schedule-ribbon-play" />
-        </div>
+          <div ref={setPlayRibbonAt} className="contents" data-slot="schedule-ribbon-play" />
+        </FoldingRow>
         {/* What was said gives way to the buttons, whole on hover. */}
-        <div className="ml-auto flex max-w-[40%] min-w-0 shrink-[1000] items-center gap-3 px-3">
+        <div className="ml-auto flex max-w-[30%] min-w-0 items-center gap-3 px-3">
           {said && (
             <div className="min-w-0" data-slot="schedule-side-said">
               <SaidLine said={said} oneLine inline />
@@ -404,7 +404,7 @@ function ScenariosGroup({ schedule, form, onForm, say }: { schedule: ObjectSumma
   };
   const open = schedule ? ` ${schedule.name}` : '';
   return (
-    <RibbonGroup name="Scenarios" slot="schedule-scenarios-group" folds>
+    <RibbonGroup name="Scenarios" slot="schedule-scenarios-group">
       <RibbonRow>
         <RibbonButton icon={<Plus />} pressed={asked('new')} onClick={() => toggle('new')} title="A new scenario digging from a table, its own parts made empty, the site calendar shared" slot="schedule-new-open">
           New
