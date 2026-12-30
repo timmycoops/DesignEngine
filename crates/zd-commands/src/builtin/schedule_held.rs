@@ -19,6 +19,8 @@ use zd_sched::roads::{Ground, RoadString, road_names};
 use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, ReleaseLogic, Stacks, StripGround, Task, TruckShare, release_logic, tasks_without};
 
 use super::in_parallel;
+use super::schedule_ramps::DugIn;
+use super::schedule_results::ScheduleResultsView;
 use super::schedule::{Given, columns_named, groups_in_plan, leaf_extents, params_for, plan_strings, structure_not_ready, work_out_setup, work_out_table};
 use crate::table_calc::{ParameterLookup, ReadById};
 
@@ -370,7 +372,7 @@ struct KeptLeaves {
 }
 
 /// The middle in plan of each row's solids, together where it has several: at the highest top, or the lowest floor.
-fn middles(solids: &[SolidLeaf], rows: usize, top: bool) -> Vec<Option<[f64; 3]>> {
+pub(super) fn middles(solids: &[SolidLeaf], rows: usize, top: bool) -> Vec<Option<[f64; 3]>> {
     let mut sums = vec![([0.0f64; 3], 0usize); rows];
     for s in solids {
         let (sum, n) = &mut sums[s.leaf];
@@ -428,12 +430,30 @@ struct Held {
     not_ready: Vec<(Arc<Table>, Vec<String>)>,
     /// The release logic last worked out with rules left out to try: of which plan, and which rules.
     released: Option<(Weak<Plan>, Vec<usize>, Released)>,
+    /// When each leaf is dug, last worked out: of which plan, and by which steps or run.
+    dug: Option<(Weak<Plan>, KeptDugIn, Arc<Vec<zd_sched::Dug>>)>,
     /// What a schedule's pits stack, last worked out: at which generation of the project, and for which schedule.
     stacks: Option<(u64, ObjectId, KeptStacks)>,
     /// How many bases have been made.
     made: usize,
     /// The solids last measured, as the survey had them.
     measured: Option<(Arc<Vec<Seen>>, Arc<Measured>)>,
+}
+
+/// What [`Held::dug`] was worked out by.
+enum KeptDugIn {
+    Steps(Vec<usize>),
+    Run(Weak<ScheduleResultsView>),
+}
+
+impl KeptDugIn {
+    fn is(&self, by: DugIn<'_>) -> bool {
+        match (self, by) {
+            (KeptDugIn::Steps(o), DugIn::Steps(off)) => o == off,
+            (KeptDugIn::Run(r), DugIn::Run(run)) => std::ptr::eq(r.as_ptr(), Arc::as_ptr(run)),
+            _ => false,
+        }
+    }
 }
 
 /// What each of a project's solids is, in its order: coal, waste or neither, and its volume of record.
@@ -863,6 +883,23 @@ impl SetupCache {
         let released = Released { logic, linked };
         lock(&self.held).released = Some((Arc::downgrade(plan), off.to_vec(), released.clone()));
         Ok(released)
+    }
+
+    /// When each leaf is dug by a plan's release logic or a run, kept as the way out is asked for step after step.
+    pub(super) fn dug(&self, plan: &Arc<Plan>, by: DugIn<'_>, make: impl FnOnce() -> Result<Vec<zd_sched::Dug>, String>) -> Result<Arc<Vec<zd_sched::Dug>>, String> {
+        if let Some((p, of, dug)) = &lock(&self.held).dug
+            && std::ptr::eq(p.as_ptr(), Arc::as_ptr(plan))
+            && of.is(by)
+        {
+            return Ok(dug.clone());
+        }
+        let dug = Arc::new(make()?);
+        let of = match by {
+            DugIn::Steps(off) => KeptDugIn::Steps(off.to_vec()),
+            DugIn::Run(run) => KeptDugIn::Run(Arc::downgrade(run)),
+        };
+        lock(&self.held).dug = Some((Arc::downgrade(plan), of, dug.clone()));
+        Ok(dug)
     }
 
     /// What a schedule's pits stack, kept while the project stays as it is: the Names page draws it, then the pit by it.

@@ -150,6 +150,8 @@ fn main() {
             commands::schedule_path_map,
             commands::schedule_release,
             commands::schedule_release_why,
+            commands::schedule_ramp_ground,
+            commands::schedule_way_out,
             commands::schedule_path_order,
             commands::schedule_loop,
             commands::schedule_name_stacks,

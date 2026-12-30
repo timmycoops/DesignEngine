@@ -360,7 +360,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
         // ties is mostly buried (0134, DP3).
         const loop = 'loop' in reach && !!reach.loop;
         if (loop || reach.ruleRow) {
-          const paint = new Map(r.ids.map((id, k) => [id, loop ? RULE_COLOURS.loop : r.level[k] === 1 ? RULE_COLOURS.first : RULE_COLOURS.waits]));
+          const paint = new Map(r.ids.map((id, k) => [id, loop ? RULE_COLOURS.loop : r.level[k] === 1 ? RULE_COLOURS.first : r.level[k] === 3 ? RULE_COLOURS.stays : RULE_COLOURS.waits]));
           const on = viewportNow()?.showReach({ levelOf, colour: RULE_COLOURS.waits, paint, flat: r.ids.length > 0 }) ?? 0;
           sayReach(ok(`${(dependenciesSheet() === 'lines' ? r.said.replace(/^dependencies row \d+ \(.*?\): /, '') : r.said)}${on < r.ids.length ? `; ${(r.ids.length - on).toLocaleString()} on layers not on show` : ''}`));
           return;
@@ -1480,6 +1480,7 @@ const RULES: readonly (readonly [string, string])[] = [
   ['along the strip', 'digging a block after the one before along its strip; group (a grouping or a field, else each block), order (1 to n, n to 1 or a list), within (order, any, or a grouping: Area), lag'],
   ['across strips', 'a group after the same group on the strip before, dug to the horizon at (a seam or bench); group, order, within (a grouping: Area keeps each strip waiting within its area), lag'],
   ['before', 'everything in from finished before anything in to starts, each a place (pit: North; strip: 1; seam: Upper); in to, strip: +1 is the next strip there is; a missing seam or bench is stood for by the next one; lag'],
+  ['rolling ramp', 'ground left standing in each strip for trucks, a bench deeper a block, until the next strip is dug down to there; ramp (its name), down (blocks 1 to 7; blocks 5 to 2, then back 3 to 5; from block 1 east, at 10 %), lag'],
   ['blast unit', 'the blocks blasted at once: group (the blast group field) by horizon (the blast horizon field); processes by blast unit are one task a unit'],
   ['hold', 'the leaves where keeps start no sooner than until (a date)'],
   ['link', 'the first tasks on the leaves to keeps after the last on the leaves from keeps; lag'],

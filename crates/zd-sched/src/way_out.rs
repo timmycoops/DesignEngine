@@ -7,6 +7,9 @@
 //! truck also gets between two floors no further apart than the ramp's grade over a block's length.
 //! Ground not dug yet is the surface, and the surface is the way out; so is the end of a strip a step below it.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use crate::ramps::{Ramps, Stack};
 
 /// When a leaf's digging starts and finishes, in any unit; none where it isn't dug.
@@ -27,6 +30,26 @@ struct Next {
     block: u32,
     step: i32,
     climb: f64,
+}
+
+/// A block as it stands at a moment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stop {
+    /// The piece its floor is on top of, or its last one where all of it is dug.
+    pub leaf: u32,
+    /// How high its floor is (m); not a number where the solids don't say.
+    pub floor: f64,
+}
+
+/// The ways out for trucks at a moment, in the pits with a ramp.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WaysOut {
+    /// Each piece being dug, the floor it's dug from and whether trucks have a way out of there.
+    pub digging: Vec<(u32, Stop, bool)>,
+    /// The way out from each of them, block to block toward the surface, a leg two of them share given once.
+    pub legs: Vec<[Stop; 2]>,
+    /// Where they leave a strip off its end: the block before the last where there's one, the last, and its top (m).
+    pub ends: Vec<(Option<Stop>, Stop, f64)>,
 }
 
 struct Pit<'a> {
@@ -114,6 +137,35 @@ impl<'a> Pit<'a> {
         false
     }
 
+    fn stop(&self, b: usize) -> Stop {
+        let gone = self.dug[b].iter().take_while(|d| **d).count();
+        let leaves = &self.blocks[b].leaves;
+        Stop { leaf: leaves[gone.min(leaves.len() - 1)], floor: self.floor[b].at }
+    }
+
+    /// The next block on each block's way out: itself where it's out, none where there's no way. The fewest blocks, and
+    /// along a strip or across on one bench before a way that's only near enough in height.
+    fn toward(&self) -> Vec<Option<u32>> {
+        const BY_HEIGHT: u32 = 1_000;
+        let mut on: Vec<Option<u32>> = (0..self.blocks.len()).map(|b| self.out(b).then_some(b as u32)).collect();
+        let mut far: Vec<u32> = on.iter().map(|o| if o.is_some() { 0 } else { u32::MAX }).collect();
+        let mut at: BinaryHeap<Reverse<(u32, u32)>> = (0..self.blocks.len() as u32).filter(|&b| on[b as usize].is_some()).map(|b| Reverse((0, b))).collect();
+        while let Some(Reverse((d, b))) = at.pop() {
+            if d > far[b as usize] {
+                continue;
+            }
+            for &to in &self.next[b as usize] {
+                let k = to.block as usize;
+                let d = d.saturating_add(if self.goes(b as usize, Next { climb: -1.0, ..to }) { 1 } else { BY_HEIGHT });
+                if d < far[k] && self.goes(b as usize, to) {
+                    (far[k], on[k]) = (d, Some(b));
+                    at.push(Reverse((d, to.block)));
+                }
+            }
+        }
+        on
+    }
+
     /// Every block with a way out, at once.
     fn ways(&self) -> Vec<bool> {
         let mut open: Vec<bool> = (0..self.blocks.len()).map(|b| self.out(b)).collect();
@@ -135,6 +187,46 @@ pub fn no_way_out(ramps: &Ramps, dug: &[Dug]) -> Vec<usize> {
     let mut all: Vec<(f64, usize)> = ramps.pits.iter().flat_map(|strips| pit_no_way_out(strips, dug)).collect();
     all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     all.into_iter().map(|x| x.1).collect()
+}
+
+/// The ways out at a moment, `at` in the unit of `dug`, from every piece being dug then. Only pits with a ramp are looked at.
+pub fn ways_out(ramps: &Ramps, dug: &[Dug], at: f64) -> WaysOut {
+    let mut out = WaysOut::default();
+    for strips in &ramps.pits {
+        let mut pit = Pit::new(strips);
+        let mut digging: Vec<(usize, u32)> = Vec::new();
+        for b in 0..pit.blocks.len() {
+            for i in 0..pit.blocks[b].leaves.len() {
+                let leaf = pit.blocks[b].leaves[i];
+                match dug[leaf as usize] {
+                    Some([_, end]) if end <= at => pit.dig(b, i),
+                    Some([start, _]) if start <= at => digging.push((b, leaf)),
+                    _ => {}
+                }
+            }
+        }
+        if digging.is_empty() {
+            continue;
+        }
+        let toward = pit.toward();
+        let mut been = vec![false; pit.blocks.len()];
+        for (from, leaf) in digging {
+            out.digging.push((leaf, pit.stop(from), toward[from].is_some()));
+            let mut b = from;
+            while let Some(next) = toward[b].map(|n| n as usize).filter(|_| !been[b]) {
+                been[b] = true;
+                if next != b {
+                    out.legs.push([pit.stop(b), pit.stop(next)]);
+                    b = next;
+                } else if pit.floor[b].top >= 0 {
+                    let last = pit.from.contains(&(b + 1));
+                    let before = if last { b.checked_sub(1).filter(|_| !pit.from.contains(&b)) } else { Some(b + 1) };
+                    out.ends.push((before.map(|x| pit.stop(x)), pit.stop(b), pit.blocks[b].floors[0]));
+                }
+            }
+        }
+    }
+    out
 }
 
 fn pit_no_way_out(strips: &[Vec<Stack>], dug: &[Dug]) -> Vec<(f64, usize)> {

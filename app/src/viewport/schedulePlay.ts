@@ -60,6 +60,8 @@ export const play = {
   flat: uniform(0),
   /** 1 while the mined-out topography is on show (SS6): dug blocks go in every look, since the ground shows what's dug. */
   ground: uniform(0),
+  /** 1 for ramp ground in its own colour while it stands (0142); 0 for a report's pictures. */
+  ramps: uniform(1),
   /** The colour a reach is shown in: strong where it's first, pale where it's after another. */
   reachColour: uniform(new THREE.Color(0x2563eb)),
 };
@@ -107,11 +109,21 @@ export const begunBy = (): number | null => (play.reach.value === 0 ? (play.now.
 /** The hour a snap, a click or a box takes the play to be at: none while dug blocks are still drawn, or nothing's dug. */
 export const goneBy = (): number | null => (play.reach.value === 0 && (play.ground.value === 1 || (play.hideDone.value === 1 && play.colourBy.value === 0)) ? (play.now.value as number) : null);
 
+/** A solid left standing as a ramp: the step or hour it's one from, and whether it's coal. */
+export interface RampGround {
+  from: number;
+  coal: boolean;
+}
+
 /** One solid's tasks by start, each with its unit. Two are on the GPU at a time: a third and later fold into the second,
  * or, played in steps (`PlayTable.stepTo`), take their turn. */
 export interface SolidTasks {
   tasks: PlayTask[];
 }
+
+/** Ground a rolling ramp leaves standing, and the coal in it (0142). */
+export const RAMP_COLOUR = 0xe79a3c;
+export const RAMP_COAL_COLOUR = 0x7a4a12;
 
 /** Added to a task's unit in the table where it doesn't dig: units are whole numbers, so the shader reads both. */
 const NO_DIG = 0.25;
@@ -197,6 +209,9 @@ export class PlayTable {
    * S6c), -1 dotted (a block with nothing to dig). */
   readonly reach: THREE.DataTexture;
   private readonly reachData: Float32Array;
+  /** Each solid's ramp ground (0142): the step or hour it's ramp from (-1 for none), and 1 for coal. None with no ramp here, so the shader
+   * carries nothing for it. */
+  ramp: THREE.DataTexture | null = null;
   /** Where a flat reach lays the rest: just under the layer's lowest point. */
   readonly floor = uniform(0);
   protected readonly ids: readonly string[];
@@ -330,6 +345,26 @@ export class PlayTable {
     return shown;
   }
 
+  /** Each solid's ramp ground by id, or none; whether the shader has to be put on again for it. */
+  setRamps(rampOf: ReadonlyMap<string, RampGround> | null): boolean {
+    const some = !!rampOf && this.ids.some((id) => rampOf.has(id));
+    const had = this.ramp !== null;
+    if (!some) {
+      this.ramp?.dispose();
+      this.ramp = null;
+      return had;
+    }
+    if (!this.ramp) this.ramp = floatTable(Math.max(1, Math.ceil(this.ids.length / WIDTH))).texture;
+    const data = this.ramp.image.data as Float32Array;
+    this.ids.forEach((id, k) => {
+      const r = rampOf!.get(id);
+      data[4 * k] = r ? r.from : -1;
+      data[4 * k + 1] = r?.coal ? 1 : 0;
+    });
+    this.ramp.needsUpdate = true;
+    return !had;
+  }
+
   /** The solid `unit` is shown digging at `now` on this layer (playMotion's `digging`); -1 for none. */
   digging(unit: number, now: number, minSpan: number): number {
     return this.unitTasks.digging(unit, now, minSpan);
@@ -443,8 +478,20 @@ export class PlayTable {
     const firstUnit = textureLoad(palette, ivec2(int(mix(unit.y, unit.x, dig1).mod(PLAY_UNITS)), int(0))).rgb;
     const field = mix(when, firstUnit, step(float(1.5), play.colourBy));
     const own = (before.colorNode ?? vec3(0.7, 0.7, 0.7)) as unknown as THREE.Node<'vec3'>;
-    const ahead = mix(own, vec3(0.8, 0.8, 0.8), play.greyAhead);
-    const lighter = mix(own, vec3(1, 1, 1), float(0.55));
+    let ahead: THREE.Node<'vec3'> = mix(own, vec3(0.8, 0.8, 0.8), play.greyAhead);
+    let lighter: THREE.Node<'vec3'> = mix(own, vec3(1, 1, 1), float(0.55));
+    if (this.ramp) {
+      // Left standing as a ramp from when its strip is started until it's dug itself.
+      const ramp = textureLoad(this.ramp, at);
+      const [ground, coal] = [RAMP_COLOUR, RAMP_COAL_COLOUR].map((h) => {
+        const k = new THREE.Color(h);
+        return vec3(k.r, k.g, k.b);
+      });
+      const colour = mix(ground, coal, ramp.y);
+      const stands = step(float(0), ramp.x).mul(step(ramp.x, now)).mul(play.ramps);
+      ahead = mix(ahead, colour, stands);
+      lighter = mix(lighter, colour, stands);
+    }
     let c = mix(ahead, lighter, between);
     c = mix(c, mix(workColour, own, play.ownWork), working);
     c = mix(c, ghost, done);
@@ -525,6 +572,7 @@ export class PlayTable {
     this.units.dispose();
     this.axes.dispose();
     this.reach.dispose();
+    this.ramp?.dispose();
   }
 }
 

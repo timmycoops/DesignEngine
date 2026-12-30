@@ -204,6 +204,15 @@ pub struct RampLine {
     pub filled: usize,
 }
 
+/// A strip's ramp ground and how long it stands, in the unit of the digging it's worked out from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Standing {
+    pub ground: Vec<u32>,
+    pub from: f64,
+    /// Without end where some of it stays.
+    pub until: f64,
+}
+
 /// A block of a pit with a ramp: its pieces that are dug, from the top down, and each one's place among the pit's.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Stack {
@@ -246,6 +255,19 @@ impl Ramps {
 
     pub fn keeps(&self, r: usize) -> bool {
         self.stays.get(r).copied().unwrap_or(false)
+    }
+
+    /// The strips with a ramp left standing by some digging, in the order they're dug in each pit: from when digging starts
+    /// on the strip to when the last of its ramp is dug.
+    pub fn standing(&self, dug: &[Dug]) -> Vec<Standing> {
+        let strip = |strip: &Vec<Stack>| {
+            let leaves = || strip.iter().flat_map(|b| b.leaves.iter().copied());
+            let ground: Vec<u32> = leaves().filter(|&r| self.holds(r as usize)).collect();
+            let from = leaves().filter_map(|r| dug[r as usize]).map(|d| d[0]).fold(f64::INFINITY, f64::min);
+            let until = ground.iter().map(|&r| dug[r as usize].map_or(f64::INFINITY, |d| d[1])).fold(f64::NEG_INFINITY, f64::max);
+            (!ground.is_empty() && from.is_finite()).then_some(Standing { ground, from, until })
+        };
+        self.pits.iter().flatten().filter_map(strip).collect()
     }
 
     /// For the check: a sentence a ramp, then what's left under the last ones and the blast units split.

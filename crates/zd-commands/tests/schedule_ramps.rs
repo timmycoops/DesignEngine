@@ -4,7 +4,9 @@
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{schedule_release, schedule_rule_reach, schedule_setup, schedule_setup_logged};
+use std::sync::Arc;
+
+use zd_commands::builtin::{DugIn, schedule_ramp_ground, schedule_release, schedule_release_why, schedule_results, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_way_out};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const DEPS: &str = "rule,ramp,down\ndown the stack,,\nrolling ramp,West,\"from block B1 east, at 10 %\"\n";
@@ -120,6 +122,57 @@ fn release_logic_and_the_pit_show_the_ramp_and_what_it_waits_for() {
     // Six pieces wait (strips 1 and 2) on what strips 2 and 3 dig: six pieces each, all down to a bench ramp ground is on.
     let reach = schedule_rule_reach(s.setups(), s.project(), id, 2).unwrap();
     assert_eq!(reach.leaves, [6, 12], "{}", reach.said);
+    // Strip 3's three have no strip after them: marked on their own, and picked, they say so.
+    assert_eq!(reach.level.iter().filter(|l| **l == 3).count(), 3);
+    assert!(reach.said.contains("6 leaves wait by it, on 12 more, and 3 stay with no strip after them"), "{}", reach.said);
+    let why = schedule_release_why(s.setups(), s.project(), id, named(&s, "3 1 2"), &[]).unwrap();
+    assert_eq!((why.len(), why[0].stays.as_deref()), (1, Some("rolling ramp West")));
+    assert!(schedule_release_why(s.setups(), s.project(), id, named(&s, "2 1 2"), &[]).unwrap().iter().all(|w| w.stays.is_none() && !w.waits.is_empty()));
+    // The line's figures: nine pieces in three strips, 10 m down each 100 m.
+    let v = schedule_setup_logged(s.setups(), s.project(), &[], id).unwrap();
+    let ramp = v.rules[1].ramp.as_ref().unwrap();
+    assert_eq!((ramp.strips, ramp.pieces, ramp.stays, ramp.on.as_str(), ramp.filled), (3, 9, 3, "S1", 0));
+    assert!((ramp.grade.unwrap() - 10.0).abs() < 1e-9 && (ramp.step.unwrap() - 10.0).abs() < 1e-9);
+    assert!(v.rules[0].ramp.is_none());
+}
+
+/// Step 3 by hand, in the project's coordinates (tolerance 1 mm). On strip 1 block 3's last bench is dug at RL -20: along
+/// to block 2, a bench up to block 1, and off that end to the surface a block on. Strip 1 is y 100 to 200.
+#[test]
+fn the_way_out_is_drawn_from_the_blocks_floors_by_step_and_by_the_run() {
+    let (mut s, id) = mine(true, DEPS);
+    let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-3);
+    let steps = DugIn::Steps(&[]);
+    let w = schedule_way_out(s.setups(), s.project(), id, steps, 2.0).unwrap().unwrap();
+    assert!(w.digging.iter().all(|d| d.1));
+    assert!(w.digging.iter().any(|d| near(d.0, [250.0, 150.0, -20.0])), "{:?}", w.digging);
+    for leg in [[[250.0, 150.0, -20.0], [150.0, 150.0, -20.0]], [[150.0, 150.0, -20.0], [50.0, 150.0, -10.0]], [[50.0, 150.0, -10.0], [-50.0, 150.0, 0.0]]] {
+        assert_eq!(w.legs.iter().filter(|l| near(l[0], leg[0]) && near(l[1], leg[1])).count(), 1, "{leg:?} in {:?}", w.legs);
+    }
+    // Ramp ground: three pieces a strip, each from its strip's first step; the last strip's has no end.
+    let g = schedule_ramp_ground(s.setups(), s.project(), id, steps).unwrap().unwrap();
+    assert_eq!((g.ids.len(), g.strips.len()), (9, 3));
+    assert_eq!(g.strips.iter().map(|x| (x.strip.as_str(), x.until.is_some())).collect::<Vec<_>>(), [("S1", true), ("S2", true), ("S3", false)]);
+
+    // By a run: one digger, 100 h a piece, so at each hour one block is dug, always with a way out.
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let run = Arc::new(schedule_results(s.project(), id).unwrap().unwrap());
+    let mut ways = 0;
+    for k in 0..24 {
+        let w = schedule_way_out(s.setups(), s.project(), id, DugIn::Run(&run), 100.0 * k as f64 + 50.0).unwrap().unwrap();
+        assert_eq!((w.digging.len(), w.digging[0].1), (1, true), "hour {}", 100 * k + 50);
+        ways += w.legs.len();
+    }
+    assert!(ways > 24);
+    assert_eq!(schedule_way_out(s.setups(), s.project(), id, DugIn::Run(&run), 2_400.0).unwrap().unwrap(), Default::default());
+    let g = schedule_ramp_ground(s.setups(), s.project(), id, DugIn::Run(&run)).unwrap().unwrap();
+    assert_eq!((g.ids.len(), g.strips[0].from), (9, 0.0));
+    // The last piece dug anywhere is the last of strip 2's ramp or of strip 3's own digging, so strip 1's ends before that.
+    assert!(g.strips[0].until.unwrap() < 2_400.0 && g.strips[2].until.is_none());
+    // No ramp, nothing to draw.
+    let (s, id) = mine(true, "rule\ndown the stack\n");
+    assert_eq!(schedule_way_out(s.setups(), s.project(), id, steps, 0.0).unwrap(), None);
+    assert_eq!(schedule_ramp_ground(s.setups(), s.project(), id, steps).unwrap(), None);
 }
 
 #[test]
@@ -178,6 +231,27 @@ fn timing_a_ramp_on_a_big_mine() {
         lines.push(json!({ "rule": "rolling ramp", "ramp": "West", "down": down }));
         s.run("schedule.set_dependencies", json!({ "schedule": id, "set": "", "lines": lines })).unwrap();
         check(&s, down);
+        // On the pit: the logic, the ramp ground, then the way out at steps right through it.
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+        let at = Instant::now();
+        match schedule_release(s.setups(), s.project(), id, &[], None) {
+            Err(e) => println!("  no logic{}", if words { format!(": {e}") } else { String::new() }),
+            Ok(v) => {
+                print!("  the logic {:.0} ms ({} steps)", ms(at), v.steps);
+                let at = Instant::now();
+                let g = schedule_ramp_ground(s.setups(), s.project(), id, DugIn::Steps(&[])).unwrap().unwrap();
+                println!(", ramp ground {:.0} ms ({} solids in {} strips)", ms(at), g.ids.len(), g.strips.len());
+                let (mut worst, mut most) = (0.0f64, [0, 0, 0]);
+                for k in 0..40 {
+                    let at = Instant::now();
+                    let w = schedule_way_out(s.setups(), s.project(), id, DugIn::Steps(&[]), (v.steps * k / 40) as f64).unwrap().unwrap();
+                    worst = worst.max(ms(at));
+                    let none = w.digging.iter().filter(|d| !d.1).count();
+                    most = [most[0].max(w.digging.len()), most[1].max(w.legs.len()), most[2].max(none)];
+                }
+                println!("  the way out at 40 steps: {worst:.0} ms at most; at most {} dug at once, {} legs, {} with no way out", most[0], most[1], most[2]);
+            }
+        }
         lines[2]["lag"] = json!("2 h");
         s.run("schedule.set_dependencies", json!({ "schedule": id, "set": "", "lines": lines })).unwrap();
         check(&s, "that ramp again, another line changed");

@@ -1140,6 +1140,31 @@ pub struct RuleLinksView {
     pub by: Vec<String>,
     /// The gaps it filled (0134): blocks without the seam it names, strips without the group.
     pub gaps: GapsView,
+    /// What a rolling ramp came to (0142).
+    pub ramp: Option<RampLineView>,
+}
+
+/// What a rolling ramp leaves standing and how steep it is, from the solids' own floors (0142).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RampLineView {
+    pub strips: usize,
+    pub pieces: usize,
+    /// Of the pieces, those with no strip after them to dig past, so they stay.
+    pub stays: usize,
+    /// The steepest it gets, in per cent, and the strip that's on; the tallest step from one block to the next (m). None
+    /// where the solids don't say.
+    pub grade: Option<f64>,
+    pub on: String,
+    pub step: Option<f64>,
+    /// Strips without a block it names, the nearest there standing for it.
+    pub filled: usize,
+}
+
+impl From<&zd_sched::RampLine> for RampLineView {
+    fn from(l: &zd_sched::RampLine) -> RampLineView {
+        let (grade, on) = l.grade.clone().map_or((None, String::new()), |(g, on)| (Some(g * 100.0), on));
+        RampLineView { strips: l.strips, pieces: l.pieces, stays: l.stays, grade, on, step: l.step, filled: l.filled }
+    }
 }
 
 /// What a dependency filled in for (0134).
@@ -1274,7 +1299,8 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
                 }
                 capacity = c.capacity.iter().map(|k| CapacityView { process: k.process.clone(), work: k.work, units: k.units.clone(), hours: k.hours }).collect();
                 unit_hours = c.unit_hours.iter().map(|(u, h)| UnitHoursView { unit: u.clone(), hours: *h }).collect();
-                rules = c.rules.iter().map(|r| RuleLinksView { row: r.row, rule: r.rule.into(), name: r.name.clone(), on: r.on, links: r.links, needed: r.needed, by: r.by.clone(), gaps: r.gaps.into() }).collect();
+                let ramp = |i: usize| c.plan.as_ref().and_then(|p| p.ramps.lines.iter().find(|l| l.rule == i)).map(RampLineView::from);
+                rules = c.rules.iter().enumerate().map(|(i, r)| RuleLinksView { row: r.row, rule: r.rule.into(), name: r.name.clone(), on: r.on, links: r.links, needed: r.needed, by: r.by.clone(), gaps: r.gaps.into(), ramp: ramp(i) }).collect();
             }
         }
     }
@@ -1524,7 +1550,7 @@ pub fn schedule_reach(held: &SetupCache, project: &Project, id: ObjectId, rates_
     Ok(out)
 }
 
-/// The table's solids at each leaf's level (2 strong, 1 pale, 0 not shown), matched to its leaves by their words as the
+/// The table's solids at each leaf's level (2 strong, 1 pale, 3 ramp ground that stays, 0 not shown), matched to its leaves by their words as the
 /// play matches them, and the leaves at each level; the words are the caller's.
 pub(super) fn reach_on_solids(held: &SetupCache, project: &Project, table_object: &Arc<Object>, t: &Table, plan: &zd_sched::Plan, level: &[u8]) -> ReachView {
     let leaves = [level.iter().filter(|&&l| l == 2).count(), level.iter().filter(|&&l| l == 1).count()];
@@ -1593,10 +1619,19 @@ pub fn schedule_rule_reach(held: &SetupCache, project: &Project, id: ObjectId, r
             }
         }
     }
+    // Ramp ground with no strip after it to dig past waits for nothing: it stays, and is its own (0142).
+    let mut stays = 0;
+    if rule.kind == RuleKind::RollingRamp {
+        for (r, l) in level.iter_mut().enumerate().filter(|(r, _)| plan.ramps.keeps(*r) && plan.ramps.lines[plan.ramps.line[*r] as usize].rule == i) {
+            debug_assert!(plan.ramps.holds(r));
+            (*l, stays) = (3, stays + 1);
+        }
+    }
     let mut out = reach_on_solids(held, project, table_object, &t, plan, &level);
     let [waiting, waited] = out.leaves;
     out.said = match rule.kind {
-        _ if waiting == 0 => format!("{named} links nothing on {}", table_object.name),
+        _ if waiting == 0 && stays == 0 => format!("{named} links nothing on {}", table_object.name),
+        _ if stays > 0 => format!("{named}: {waiting} leaves wait by it, on {waited} more, and {stays} stay with no strip after them; {} solids shown", out.ids.len()),
         RuleKind::Hold => format!("{named}: holds {waiting} leaves back; {} solids shown", out.ids.len()),
         RuleKind::BlastUnit => format!("{named}: {waiting} leaves blasted with others; {} solids shown", out.ids.len()),
         _ => format!("{named}: {waiting} leaves wait by it, on {waited} more; {} solids shown", out.ids.len()),

@@ -96,6 +96,7 @@ mod schedule_path_edits;
 mod schedule_path_pad;
 mod schedule_path_tasks;
 mod schedule_paths;
+mod schedule_ramps;
 mod schedule_release;
 mod schedule_report;
 mod schedule_report_cases;
@@ -214,7 +215,8 @@ pub use schedule_names::{
     SaveSortParams, schedule_name_uses,
 };
 pub use schedule_tree::{ScheduleTreeView, TreeInput, TreePart, TreeScenario, schedule_tree};
-pub use schedule_setup::{BringUpResults, BringUpResultsParams, results_older, CapacityView, CheckLineView, CopySchedule, CopyScheduleParams, MakePart, MakePartParams, NewSchedule, NewScheduleParams, OwnParts, OwnPartsParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, DiggerView, ParamColumnView, ParamTableView, ReachView, ResultTableView, RuleLinksView, UnitHoursView, owns_too_little, rows_written, schedule_diggers, schedule_reach, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_table_state};
+pub use schedule_ramps::{DugIn, RampGroundView, StripRampView, WayOutView, schedule_ramp_ground, schedule_way_out};
+pub use schedule_setup::{BringUpResults, BringUpResultsParams, results_older, CapacityView, CheckLineView, CopySchedule, CopyScheduleParams, MakePart, MakePartParams, NewSchedule, NewScheduleParams, OwnParts, OwnPartsParams, SETUP_PARTS, ScheduleSetupView, ScheduledField, ScheduledView, SetRows, SetRowsParams, SetSchedule, SetScheduleParams, SetupColumnView, SetupPartView, SetupTableView, DiggerView, ParamColumnView, ParamTableView, RampLineView, ReachView, ResultTableView, RuleLinksView, UnitHoursView, owns_too_little, rows_written, schedule_diggers, schedule_reach, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_table_state};
 pub use schedule_trace::{LeafProcessView, LeafTraceView, PeriodLeafView, PeriodTraceView, TraceCheckView, TraceSolidView, TraceCache, TraceTaskView, schedule_leaf_trace, schedule_period_trace};
 pub use brief::{BriefAsk, BriefFor, ScriptKind, brief};
 pub use script_try::{Tried, check_script, try_script};
