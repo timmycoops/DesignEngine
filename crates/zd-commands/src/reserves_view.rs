@@ -188,7 +188,7 @@ pub struct TableModelView {
     /// How many rows hold each level's positions, in order: 0 an empty node, a position named before the design (0119).
     pub rows_at: Vec<Vec<usize>>,
     /// The first row holding each level's positions, in order; none for an empty node. Levels… orders a list as the data
-    /// brings them by it (0119).
+    /// brings them by it (0119). For a seam, its place down the blocks instead, as the first strip needn't have them all.
     pub first_at: Vec<Vec<Option<usize>>>,
     pub words: Vec<String>,
     pub fields: Vec<FieldView>,
@@ -228,7 +228,8 @@ pub fn table_model(project: &zd_core::Project, table: &Table) -> TableModelView 
     let words = table.columns.iter().filter(|c| !c.name.contains('\\') && !kept.is_level(&c.name) && matches!(c.values, ColumnValues::Text(_))).map(|c| c.name.clone()).collect();
     let level_words = kept.level_words();
     let rows_at = kept.levels.iter().zip(&level_words).map(|(l, w)| l.positions.iter().map(|p| w.iter().filter(|x| *x == p).count()).collect()).collect();
-    let first_at = kept.levels.iter().zip(&level_words).map(|(l, w)| l.positions.iter().map(|p| w.iter().position(|x| x == p)).collect()).collect();
+    let seams = kept.seams_as_the_blocks_list_them();
+    let first_at = kept.levels.iter().zip(&level_words).zip(&seams).map(|((l, w), s)| l.positions.iter().map(|p| if s.is_empty() { w.iter().position(|x| x == p) } else { s.iter().position(|x| x == p) }).collect()).collect();
     let defaults_from = table.reserves_step().map(|step| {
         let dataflow = project.object(step.dataflow).map_or_else(|| "its reserves dataflow".to_string(), |o| o.name.clone());
         let written = kept.levels.iter().filter(|l| table.column(&l.name).is_none_or(|c| c.kind.is_plain_written())).map(|l| l.name.clone()).collect();

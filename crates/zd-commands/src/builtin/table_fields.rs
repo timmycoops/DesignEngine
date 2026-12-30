@@ -41,7 +41,7 @@ impl Command for SetTableLevels {
             name: Self::NAME,
             summary: "Set a table's levels, top down, and each level's positions in order (strips 1 to 10, benches top down, a site's own order)",
             inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
-            params: vec![Field::new("levels", FieldType::Text, "The levels, top down: each {name, positions, fixed, default}; a word not listed is added at the end in order, a default word kept unless given")],
+            params: vec![Field::new("levels", FieldType::Text, "The levels, top down: each {name, positions, fixed, default}; a word not listed is added at the end in order, a seam where the blocks have it, a default word kept unless given")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The table, its levels kept")],
         }
     }
@@ -72,7 +72,7 @@ impl Command for SetTableLevels {
             ));
         }
         if !added.is_empty() {
-            said.push_str(&format!("; {} position{} not listed added at the end in order", added.len(), if added.len() == 1 { "" } else { "s" }));
+            said.push_str(&format!("; {} position{} not listed added in order", added.len(), if added.len() == 1 { "" } else { "s" }));
         }
         let fixed: Vec<String> = next.levels.iter().filter(|l| l.fixed).map(|l| format!("{} ({})", l.name, l.positions.len())).collect();
         if !fixed.is_empty() {

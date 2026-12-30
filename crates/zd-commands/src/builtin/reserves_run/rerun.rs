@@ -53,7 +53,7 @@ pub(super) fn into_table(out: &mut Outcome, project: &zd_core::Project, object: 
     }
     if !added.is_empty() {
         let words: Vec<String> = added.iter().map(|(level, w)| format!("{level} {w}")).collect();
-        out.notes.push(Note::info(format!("{}: new position{} added at the end of {} level{}: {}", object.name, plural(added.len()), if added.len() == 1 { "its" } else { "their" }, plural(added.len()), words.join(", "))));
+        out.notes.push(Note::info(format!("{}: new position{} added to {} level{}: {}", object.name, plural(added.len()), if added.len() == 1 { "its" } else { "their" }, plural(added.len()), words.join(", "))));
     }
     out.changes = vec![Change::Revise { id: object.id, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(merged))) }];
     let under = if p.only.is_empty() { "every block".to_string() } else { p.only.join(" › ") };

@@ -104,7 +104,8 @@ engine; 6 looks; 7 ready for the schedule, starting with a spike.
 The Build Plan's "Nodes and fields plan" sub-tab, all ten decisions agreed by Tim on 30 November ("Yes, all ten"):
 
 1. **Levels kept on the table**, each with its positions in order, edited in one place; a word a run or import brings
-   that isn't listed is added at the end in that level's order and said, never dropped.
+   that isn't listed is added at the end in that level's order and said, never dropped. *Amended 30 December 2026: a seam
+   goes where the blocks have it, not at the end; see "Seams in order down the pit" below.*
 2. **Unique node names; the key never changes.** A node's name is its `name` column, else its levels' words joined by
    `_` without the top levels every node shares (`3_B1_U`); its key is its name and its place in the levels. Two nodes
    of one name are refused, both named; a block renamed or cut again is removed and added.
@@ -272,3 +273,23 @@ eleven"; decision 3 as recommended, a library file with one in the project when 
   as solids on the design side before take-in, or kept as fields on the block's node. Workstream 5 says which for each
   built-in step.
 - Older projects open and convert (cases to tables, row dataflows to steps), and say what they converted.
+
+## Seams in order down the pit (30 December 2026)
+
+A seam level's list was the order its words were first met in. A first strip at the subcrop has only the overburden and the
+deep seams, so a deep seam was listed above the ones over it. Every rule that goes by the list was then wrong: down the stack
+released a lower seam first (OB, L, U where the block is OB, U, L). Tim, 30 December: "Yep fix the seam order next".
+
+- **The list is every block's own order put together** (`seams_down_the_blocks`): a seam goes under all those a block has above it.
+  Two seams no block orders stay as first met; where blocks disagree, the more blocks win.
+- **A seam a later run brings goes where the blocks have it** among those listed, not at the end. None already listed moves.
+- **A list already saved is never changed by itself.** The schedule's check says when one is wrong ("Seams in order down
+  the pit"), and doesn't stop a run. It speaks only where the list is exactly the order first met and the blocks have two of
+  its seams the other way, so one a planner has put in order, or a CSV whose rows aren't top down, isn't questioned.
+- **Levels…, As the data brings them** puts a seam list in the blocks' order, so a saved list is put right with it.
+
+Tests, by hand: a subcrop strip first, a new seam from a later run, seams no block orders, blocks that disagree, and the run
+digging OB, U, L (`tests/seam_order.rs`). 130,482 rows of 40 seams: 53 ms to make the lists, 20 to 45 ms to check one.
+
+Known limits: rows that aren't top down in their blocks still give a list that isn't; a list that grew over several runs the
+old way may not be told; an older file's lists (before file version 5) are brought up as they always were, then checked.
