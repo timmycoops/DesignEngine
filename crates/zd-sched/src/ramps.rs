@@ -71,7 +71,7 @@ impl StripGround {
             let [a, b] = e.map(|x| [x.1[0] / x.2, x.1[1] / x.2]);
             let (x, y) = (b[0] - a[0], b[1] - a[1]);
             let long = x.hypot(y);
-            (e[0].0 != e[1].0 && long > 0.0).then(|| [x / long, y / long])
+            (e[0].0 != e[1].0 && long > 0.0).then_some([x / long, y / long])
         };
         let ways: BTreeMap<&[usize], [f64; 2]> = ends.iter().filter_map(|(k, e)| Some((*k, way(e)?))).collect();
         // A strip of one block runs as the first of its pit that has more.
