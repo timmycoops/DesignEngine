@@ -3,7 +3,7 @@
 // tipping there, and stands in its own once nobody is. The part filled is shown as a part of its height, and no solid is
 // cut or written: it's held down where it's drawn. A solid has one stretch of its rise on the GPU at a time.
 import type * as THREE from 'three/webgpu';
-import { attribute, clamp, float, int, ivec2, max, min, mix, positionLocal, step, textureLoad, varying, vec3, vec4 } from 'three/tsl';
+import { attribute, clamp, float, int, ivec2, max, min, mix, positionLocal, step, textureLoad, varying, vec3 } from 'three/tsl';
 import { levelAt, type Rise, stretchAt } from './playMotion';
 import { play, PLAY_UNITS, PlayTable, type solidExtents, WIDTH } from './schedulePlay';
 import type { SolidFlags } from './solidFlags';
@@ -90,9 +90,8 @@ export class RisingTable extends PlayTable {
     // Tipping: a stretch that rises, under way.
     const tipping = step(rise.x, now).mul(float(1).sub(step(rise.y, now))).mul(step(float(1e-9), rise.w.sub(rise.z)));
     const unitColour = textureLoad(palette, ivec2(int(unit.x.mod(PLAY_UNITS)), int(0))).rgb;
-    const shown = varying(vec4(unitColour, tipping));
     const own = (before.colorNode ?? vec3(0.7, 0.7, 0.7)) as unknown as THREE.Node<'vec3'>;
-    material.colorNode = mix(own, shown.xyz, shown.w) as unknown as THREE.Node<'vec3'>;
+    material.colorNode = varying(mix(own, unitColour, tipping)) as unknown as THREE.Node<'vec3'>;
     // Held down to its level, never thinner than a slab, so it doesn't fight the ground under it for the pixels.
     const height = unit.w.sub(unit.z);
     const top = unit.z.add(max(level.mul(height), min(float(0.15), height)));

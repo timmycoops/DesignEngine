@@ -204,6 +204,35 @@ only. Against a build from before this decision's view changes (c691cbc), it's t
 Both are faster than `bench/RESULTS.md`'s 2026-10-30 figures (22.8 fps at 121 M), so this machine's card or driver has
 moved on since Phase 0. Nothing was made slower here.
 
+## Solids for less (30 December)
+
+The larger test mine, 282,049 solids (the same 140,220 blocks on two layers), drew at 30 to 40 frames a second. Three things cost
+the card time and showed nothing, and are gone:
+
+- **The insides of solids.** A solid is closed, so only its walls' outsides are drawn. Seen through, both are.
+- **RL bands on solids.** They were worked out at every pixel and dropped, as a layer's solids never show them (`colourByLayer`).
+- **Five colours a block while playing.** The play sent each pixel the states and colours to pick from. It now settles on one at
+  the block's corners and sends that. Most triangles are smaller than a pixel here, so what's sent from each corner counts.
+
+Both layers on show, everything in view at 1 px, 2,400 x 1,317 pixels, an RTX A1000 (`--colours-on`):
+
+| View | Card, a frame: before | After | On screen: before | After |
+|---|---|---|---|---|
+| Design, the plain mine, 43 M drawn | 28 ms | 18 ms | 40 fps | 60 fps |
+| Schedule, the run at its start, 44 M | 39 ms | 22 ms | 29 fps | 46 to 50 fps |
+| Schedule, half way, 64 M | 37 ms | 28 ms | 31 fps | 40 fps |
+| Schedule, three quarters, 73 M | 37 ms | 30 ms | 31 fps | 37 fps |
+
+One layer and its dumps playing (`--play`, 111,214 solids and 10,100 dumps): the whole schedule in a minute 52.5 to 59.8 fps,
+half way with the dumps 55.1 to 59.6, following the work 52.7 to 59.9.
+
+The pictures are the same: old build against new, at most 3 pixels of 3.2 M differ by more than 8 in 255, plain and at three
+dates of the run. Both sides drawn against outsides alone, none differ by more than 24 in five views, two of them with every
+seventh solid hidden.
+
+Tried and not kept: a plain solid's colour worked out at its corners too. It was slower (20 to 23 ms), and carried across flat,
+slower again.
+
 ## Known limits
 
 - A version can hold a sliver standing on three locked border vertices: it adds an edge along the border, opens no crack.
@@ -212,6 +241,7 @@ moved on since Phase 0. Nothing was made slower here.
 - A surface or tile under 100,000 triangles gets no versions.
 - Walls two blocks share across a tile's edge (1 km squares by each block's middle) aren't found: they stay with the rest.
 - A far-off block keeps every corner of its edges, so a layer of many small blocks thins least.
+- Two layers of 140,220 blocks playing past half way still draw at 37 to 40 fps: started tiles show the walls blocks share.
 - Drawing the large mine takes about 13 ms of the page's main thread a frame, for about 4,900 chunks in view whether
   drawn whole or coarser: the draw calls, not the triangles. While it draws, an ask of the shell waits about 50 ms. A
   turn and a wheel zoom now hold drawing for their pick (0044, 21 November); fewer, bigger chunks far off would cut the

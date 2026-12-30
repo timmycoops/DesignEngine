@@ -123,9 +123,10 @@ the app used before didn't.
 
   Timing on screen, from the change to the frame drawn (`--colours-on`): 141,829 solids 0.59 to 0.66 s, from 1.1 to 1.2 s before the above, at
   28 frames a second plain and coloured; 282,049 solids 0.8 to 1.5 s, and 1.6 to 2.0 s the first time by a table's field or a run. **Over the
-  half second aimed for**: what's left is the engine's 0.2 s, the trip there and back, and drawing the frames. The larger mine drew 20 to 22
-  frames a second when first opened and 10 to 11 once coloured, and still 11 with the colours off again, so that isn't the colours; why it falls
-  isn't known.
+  half second aimed for**: what's left is the engine's 0.2 s, the trip there and back, and drawing the frames. The larger mine was
+  read here as 20 to 22 frames a second when first opened, 10 to 11 once coloured and 11 with the colours off again. That wasn't the colours:
+  the first was read with most of the mine still loading, and `--colours-on` missed every other frame, so read half the true rate. Both are put
+  right, and the mine draws faster (0097, "Solids for less", 30 December).
 
 - **CO3, the same colours everywhere** (branch `colour/tables-gantt-charts`). `Session::name_colours` gives any list of names their legend's
   colours, read as a solid's value is, a new name taking the next colour and keeping it; in Python `name_colours(field, words)`. In the app

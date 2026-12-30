@@ -5,10 +5,12 @@
 // colour changed; a look saved and shown; a layer its own way; the run made old and run again with nobody asking; then the
 // Schedule side, the run let go for the colours and back. `--colours-on <project.zdp>` times it on a big project: counts
 // and timings only. With `--pictures <folder>`, stills.
+import * as THREE from 'three/webgpu';
 import type { DockviewApi } from 'dockview-react';
-import { type ColourChoice, colourChoices, nameColours, newProject, openProject, projectSummary, type ProjectSummary, runCommand, setColouring, setHiddenRows, setLegend, solidColours, writePicture } from '../bridge';
+import { type ColourChoice, colourChoices, nameColours, newProject, openProject, projectSummary, type ProjectSummary, runCommand, setColouring, setHiddenRows, setLegend, setObjectsVisible, solidColours, writePicture } from '../bridge';
 import type { SectionView } from '../viewport/section';
 import type { Viewport } from '../viewport/Viewport';
+import { play } from '../viewport/schedulePlay';
 import { pitInOwnColours, showOwnColours } from '../workspace/colourSide';
 import { hexOf } from '../panels/colourSums';
 import { setLook } from '../panels/tableLook';
@@ -17,7 +19,7 @@ import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { sideNow } from '../workspace/sideNow';
 import { openItem } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
-import { setValue } from './sidePlayCheck';
+import { frames as countFrames, setValue } from './sidePlayCheck';
 import { windowPicture } from './windowPicture';
 
 /** A test that asks the engine first, its last answer kept for `until`. */
@@ -373,19 +375,65 @@ export async function checkColours(viewport: Viewport, log: (line: string) => vo
 }
 
 /** How long a big project takes to colour, from the ask to the frame it's drawn in, and the frame rate with it on. */
-export async function timeColours(path: string, viewport: Viewport, log: (line: string) => void, show: Show) {
+export async function timeColours(path: string, viewport: Viewport, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, pictures: boolean) {
   await show(await openProject(path));
+  const opened = performance.now();
   const summary = await projectSummary();
-  await wait(2000);
   const t = performance.now();
   const choices = await colourChoices();
   const out: Record<string, unknown> = { solids: summary.objects.filter((o) => o.kind === 'solid').length, choices: choices.groups.reduce((n, g) => n + g.choices.length, 0), choices_ms: Math.round(performance.now() - t) };
-  const frames = async () => {
-    const from = performance.now();
-    for (let k = 0; k < 60; k++) await viewport.nextFrame();
-    return Math.round((60_000 / (performance.now() - from)) * 10) / 10;
+  // Frames counted as they start, over two seconds. Waiting on each to finish before looking for the next misses every
+  // other one once the card takes longer than a refresh, and read half the true rate.
+  const frames = async () => Math.round((await countFrames(viewport, 2)).mean_fps * 10) / 10;
+  // A big mine's drawing detail is still arriving when its frames start, so the rate before anything is coloured is only
+  // read once it's all there: sampled until then, with what's drawn.
+  const drawing = async (what: string) => {
+    let [shown, held, waiting, view] = [0, 0, 0, 0];
+    for (const g of viewport.content.children) {
+      if (g.visible && (g.userData.triangles as number) >= 100_000 && !g.userData.detail) waiting++;
+      for (const c of g.children) {
+        held++;
+        if (g.visible && c.visible) shown++;
+      }
+      if (g.visible) view++;
+    }
+    const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    const at = { what, s: Math.round((performance.now() - opened) / 1000), view: [viewport.renderer.domElement.width, viewport.renderer.domElement.height], fps: await frames(), drawn_m: Math.round(viewport.drawnTriangleCount / 1e5) / 10, groups: view, pieces: shown, held, waiting, heap_mb: Math.round((memory?.usedJSHeapSize ?? 0) / 1e6) };
+    log(`colours: ${JSON.stringify(at)}`);
+    return at;
   };
-  out.fps_plain = await frames();
+  const samples = [await drawing('opened')];
+  for (let k = 0; k < 40 && samples[samples.length - 1].waiting > 0; k++) {
+    await wait(2000);
+    samples.push(await drawing('loading'));
+  }
+  await wait(3000);
+  samples.push(await drawing('loaded'));
+  // Each side by itself: a project opens on the side it was left on, and on the Schedule side its run is on the pit, which
+  // costs the card more than the plain mine. `card_ms` is the card's own time a draw, not held to the screen's refresh.
+  const opensOn = sideNow();
+  for (const side of ['schedule', 'design'] as const) {
+    q<HTMLButtonElement>(`[data-slot="side-switch"] [data-side="${side}"]`)?.click();
+    await until(() => sideNow() === side, 10_000);
+    dock()?.getPanel('viewport')?.api.maximize();
+    await wait(9000);
+    const at = await drawing(`the ${side} side`);
+    const playing = viewport.content.children.filter((g) => g.visible && g.userData.playing).length;
+    samples.push({ ...at, playing, card_ms: [await cardTime(viewport), await cardTime(viewport), await cardTime(viewport)] } as typeof at);
+    // Part way through the run, dug, working and not started all on show; a still of each, the view the same each run.
+    for (const part of side === 'schedule' && playing > 0 ? [0.25, 0.5, 0.75] : [1]) {
+      viewport.fitView();
+      if (side === 'schedule') goToHour((play.end.value as number) * part);
+      await wait(1500);
+      const there = await drawing(side === 'schedule' ? `the run ${part * 100} % through` : 'the design side, whole');
+      samples.push({ ...there, card_ms: [await cardTime(viewport), await cardTime(viewport)] } as typeof there);
+      viewport.draw();
+      if (pictures) await writePicture(`rate-${side}-${part * 100}`, document.querySelector<HTMLCanvasElement>('canvas.viewport-canvas')!.toDataURL('image/png'));
+    }
+  }
+  if (opensOn !== sideNow()) q<HTMLButtonElement>(`[data-slot="side-switch"] [data-side="${opensOn}"]`)?.click();
+  out.samples = samples;
+  out.fps_plain = samples[samples.length - 1].fps;
   const one = async (what: string, c: ColourChoice | undefined) => {
     if (!c) return;
     const ms: number[] = [];
@@ -417,6 +465,65 @@ export async function timeColours(path: string, viewport: Viewport, log: (line: 
   // Plain again at the end: what a frame rate read before anything was coloured is to be held against.
   await show(await setColouring([]));
   await wait(2000);
-  out.fps_plain_after = await frames();
+  samples.push(await drawing('plain again'));
+  out.fps_plain_after = samples[samples.length - 1].fps;
+  out.same_picture = await outsidesOnly(viewport, summary, show, log);
   return out;
+}
+
+/** Milliseconds the card takes a draw: ten in a row with the view's own frames held, none waiting for the screen. */
+async function cardTime(viewport: Viewport): Promise<number> {
+  const { queue } = (viewport.renderer.backend as unknown as { device: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device;
+  viewport.holdFrames(20_000);
+  for (let k = 0; k < 2; k++) viewport.draw();
+  await queue.onSubmittedWorkDone();
+  const from = performance.now();
+  for (let k = 0; k < 10; k++) {
+    viewport.draw();
+    if (k % 3 === 2) await queue.onSubmittedWorkDone();
+  }
+  await queue.onSubmittedWorkDone();
+  const ms = (performance.now() - from) / 10;
+  viewport.holdFrames(0);
+  return Math.round(ms * 10) / 10;
+}
+
+/**
+ * Solids are drawn by their outsides alone (decision 0097): the same views drawn both ways, everything on show, part way
+ * in, close in, and with every seventh solid hidden so the holes are looked into. Counts the pixels that differ.
+ */
+async function outsidesOnly(viewport: Viewport, summary: ProjectSummary, show: Show, log: (line: string) => void) {
+  const canvas = document.querySelector<HTMLCanvasElement>('canvas.viewport-canvas')!;
+  const materials = viewport.content.children.filter((g) => g.userData.flags).map((g) => (g.children[0] as THREE.Mesh).material as THREE.Material);
+  const pixels = async (side: THREE.Side) => {
+    for (const m of materials) {
+      m.side = side;
+      m.needsUpdate = true;
+    }
+    for (let k = 0; k < 6; k++) await viewport.nextFrame();
+    viewport.draw();
+    const image = new Image();
+    image.src = canvas.toDataURL('image/png');
+    await image.decode();
+    const into = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height }).getContext('2d')!;
+    into.drawImage(image, 0, 0);
+    return into.getImageData(0, 0, canvas.width, canvas.height).data;
+  };
+  const centre = viewport.bounds.getCenter(new THREE.Vector3());
+  const radius = viewport.bounds.getSize(new THREE.Vector3()).length() / 2;
+  const solids = summary.objects.filter((o) => o.kind === 'solid').map((o) => o.id);
+  const views: Record<string, { pixels: number; differ: number }> = {};
+  for (const [name, distance, hide] of [['everything', 0, false], ['part way in', radius / 4, false], ['close in', 300, false], ['holes, part way in', radius / 4, true], ['holes, close in', 300, true]] as const) {
+    if (hide && !name.endsWith('close in')) await show(await setObjectsVisible(solids.filter((_, k) => k % 7 === 0), false));
+    if (distance === 0) viewport.fitView();
+    else viewport.focusOn([centre.x, centre.y, centre.z], distance);
+    await wait(1200);
+    const [outsides, both] = [await pixels(THREE.FrontSide), await pixels(THREE.DoubleSide)];
+    let differ = 0;
+    for (let k = 0; k < both.length; k += 4) if (Math.hypot(outsides[k] - both[k], outsides[k + 1] - both[k + 1], outsides[k + 2] - both[k + 2]) > 24) differ++;
+    views[name] = { pixels: both.length / 4, differ };
+    log(`colours: ${name}: ${differ} of ${both.length / 4} pixels differ drawn by outsides alone`);
+  }
+  await pixels(THREE.FrontSide);
+  return views;
 }

@@ -8,7 +8,7 @@ import { type DecodedMesh, playOver, snapAtPlayHour, type Vec3 } from '../bridge
 import { CameraController } from './camera';
 import { PointMark } from './markers';
 import { valueColours } from './ramp';
-import { type Bands, bandsFor, colourByRl, colourByValue, NO_VALUE, type RlUniforms, setBands } from './rlColour';
+import { type Bands, bandsFor, colourByLayer, colourByRl, colourByValue, NO_VALUE, type RlUniforms, setBands } from './rlColour';
 import { valueBands } from './bands';
 import { lookPicture, SolidFlags } from './solidFlags';
 import { type GroundData, rayOnGround } from './groundMath';
@@ -921,7 +921,8 @@ export class Viewport {
       roughness: 0.92,
       metalness: 0,
       // A copy drawn over everything, as a selected string is, so a solid inside the pit still shows.
-      side: over ? THREE.FrontSide : THREE.DoubleSide,
+      // A solid is closed, so its walls' insides are never seen: only their outsides are drawn (decision 0097).
+      side: over || decoded.header.solids ? THREE.FrontSide : THREE.DoubleSide,
       depthTest: !over,
       depthWrite: !over,
       flatShading: true,
@@ -955,8 +956,8 @@ export class Viewport {
     if (flags && material instanceof THREE.MeshStandardNodeMaterial) flags.hideHidden(material);
     group.userData.flags = flags;
     if (!over && !value && material instanceof THREE.MeshStandardNodeMaterial) {
-      const rl = colourByRl(material, colour);
-      rl.byRl.value = options.byRl === false ? 0 : 1;
+      const rl = flags ? colourByLayer(material, colour) : colourByRl(material, colour);
+      if (!flags) rl.byRl.value = options.byRl === false ? 0 : 1;
       if (group.userData.zRange) setBands(rl, bandsFor(z[0] + this.originZ, z[1] + this.originZ, this.originZ, null), true);
       group.userData.rl = rl;
       // A solid coloured by a field takes the colour its table gives it (decision 0140).
@@ -1071,6 +1072,8 @@ export class Viewport {
     if (material.transparent !== through) {
       material.transparent = through;
       material.depthWrite = !through;
+      // Seen through, a solid's far walls show their insides too.
+      if (group.userData.flags) material.side = through ? THREE.DoubleSide : THREE.FrontSide;
       material.needsUpdate = true;
       if (!through) for (const child of group.children) child.renderOrder = 0;
     }

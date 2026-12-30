@@ -90,6 +90,17 @@ export function colourByRl(material: THREE.MeshStandardNodeMaterial, colour: num
   return u;
 }
 
+/**
+ * Sets a material's colour to its layer's alone, for solids, which never show RL bands: working the bands out at every
+ * pixel only to drop them took a third of the graphics card's time on a mine of 282,000 blocks (decision 0097).
+ */
+export function colourByLayer(material: THREE.MeshStandardNodeMaterial, colour: number): RlUniforms {
+  const u = uniforms(colour);
+  u.byRl.value = 0;
+  material.colorNode = u.layerColour;
+  return u;
+}
+
 /** What a grid's `value` attribute holds where a node has no value: below any value a grid holds. */
 export const NO_VALUE = -1e30;
 
