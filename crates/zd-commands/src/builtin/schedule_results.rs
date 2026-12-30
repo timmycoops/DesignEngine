@@ -10,7 +10,7 @@ use std::sync::Arc;
 use chrono::{Duration, NaiveDateTime};
 use serde::Serialize;
 use zd_core::{AttrValue, Attributes, Body, ColumnValues, ObjectId, Project, Table};
-use zd_sched::periods::{Cut, PeriodEdges, PeriodKind, ReportingRow, TaskSpans};
+use zd_sched::periods::{Cut, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, level_column_in, level_said};
 use zd_sched::{Timeline, UnitClock};
 
 use super::schedule::{OLDER_RESULT_TABLES, OUTPUT_TABLE, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, UNIT_CLOCKS_ATTRIBUTE};
@@ -399,7 +399,7 @@ pub(crate) fn run_read<'a>(held: Option<&SetupCache>, project: &'a Project, id: 
         let at = |name: &str| log.columns.iter().position(|c| c.name == name);
         let from = at("Process").map_or(0, |k| k + 1);
         let to = log.columns.iter().position(|c| c.name.starts_with("Done\\")).unwrap_or(from);
-        let words: Vec<String> = log.columns[from..to.max(from)].iter().map(|c| c.name.clone()).collect();
+        let words: Vec<String> = log.columns[from..to.max(from)].iter().map(|c| level_said(&c.name).to_string()).collect();
         let Body::Schedule(sch) = &o.body else { unreachable!("a schedule") };
         let table_levels = sch.table.and_then(|t| table_of(project, t)).map(zd_core::leaves::levels).unwrap_or_default();
         let kept: Vec<String> = words.iter().filter(|w| table_levels.iter().any(|l| l.eq_ignore_ascii_case(w))).cloned().collect();
@@ -409,7 +409,7 @@ pub(crate) fn run_read<'a>(held: Option<&SetupCache>, project: &'a Project, id: 
     // The tasks: a leaf an index into the leaves met, in the log's order.
     let unit_at: HashMap<&str, u32> = units.iter().enumerate().map(|(k, u)| (u.as_str(), k as u32)).collect();
     let process_at: HashMap<&str, u32> = process_names.iter().enumerate().map(|(k, p)| (p.as_str(), k as u32)).collect();
-    let level_words: Vec<Vec<String>> = levels.iter().map(|l| words(log, l)).collect();
+    let level_words: Vec<Vec<String>> = levels.iter().map(|l| words(log, &level_column_in(log, l))).collect();
     let log_processes = words(log, "Process");
     let mut leaves: Vec<Vec<String>> = Vec::new();
     let mut leaf_at: HashMap<Vec<String>, u32> = HashMap::new();

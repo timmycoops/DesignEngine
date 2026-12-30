@@ -12,7 +12,7 @@ use zd_sched::Timeline;
 
 use super::schedule_case_rows::cells;
 use super::schedule_cases::{CaseFigures, CaseSeries, coal_and_waste};
-use super::schedule_dumps::{block_rows, filled_of, grouped};
+use super::schedule_dumps::{block_rows, fill_numbers, filled_of, grouped};
 use super::schedule_held::SetupCache;
 use super::schedule_path_tasks::changed_since;
 use super::schedule_results::{RunRead, numbers, output_of, run_read, words};
@@ -226,7 +226,7 @@ impl Costing {
     fn by_dump(&self, project: &Project, run: &RunRead<'_>, name: &str) -> Vec<CostDumpView> {
         let (Some((_, filled)), Body::Table(log)) = (filled_of(project, name), &run.output.body) else { return Vec::new() };
         let rows = block_rows(filled);
-        let (groups, group) = grouped(&rows, &numbers(filled, "Tipped"));
+        let (groups, group) = grouped(&rows, &fill_numbers(filled, "Tipped"));
         let (to, hours, cycle) = (numbers(log, DUMP_ROW), numbers(log, HOURS), numbers(log, "Cycle time"));
         // The BCM, the haul's cost, the truck hours and the loads.
         let mut sums = vec![[0.0; 4]; groups.len()];

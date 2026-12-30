@@ -8,7 +8,7 @@
 
 use serde_json::json;
 use zd_commands::Session;
-use zd_commands::builtin::{CaseChange, DumpChoicesView, schedule_case_output, schedule_case_played, schedule_dump_choices, schedule_dump_rise, schedule_dumps_page, schedule_case_swaps, schedule_period_trace, schedule_path_tasks, schedule_results, schedule_setup, schedule_tree, schedule_try_changes};
+use zd_commands::builtin::{CaseChange, DumpChoicesView, schedule_case_output, schedule_case_played, schedule_dump_choices, schedule_dump_rise, schedule_dumps_page, schedule_case_swaps, schedule_period_trace, schedule_path_tasks, schedule_report, schedule_results, schedule_setup, schedule_task, schedule_tree, schedule_try_changes, ReportAsk};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const WASTE: &str = "Scheduled\\Waste\\volume";
@@ -63,11 +63,16 @@ fn levels(s: &mut Session, table: ObjectId, levels: &[&str]) {
 
 /// The mine above as the scenario Base, its dumps picked and its lines and releases made and filled.
 fn mine() -> (Session, ObjectId) {
+    mine_called("Block", "Lift")
+}
+
+/// The same with the pit's and the dumps' second levels called something else.
+fn mine_called(block: &str, lift: &str) -> (Session, ObjectId) {
     let mut s = Session::new(zd_commands::Registry::with_builtins());
-    let t = import(&mut s, "Reserves", &format!("Strip,Block,{WASTE} (m3)\nS1,B1,100000\nS2,B1,60000\nS3,B1,40000\n"));
-    levels(&mut s, t, &["Strip", "Block"]);
-    let d = import(&mut s, "Spoil", "Strip,Lift,room (m3)\nS1,L1,100000\nS1,L2,100000\nS2,L1,100000\n");
-    levels(&mut s, d, &["Strip", "Lift"]);
+    let t = import(&mut s, "Reserves", &format!("Strip,{block},{WASTE} (m3)\nS1,B1,100000\nS2,B1,60000\nS3,B1,40000\n"));
+    levels(&mut s, t, &["Strip", block]);
+    let d = import(&mut s, "Spoil", &format!("Strip,{lift},room (m3)\nS1,L1,100000\nS1,L2,100000\nS2,L1,100000\n"));
+    levels(&mut s, d, &["Strip", lift]);
     let processes = import(&mut s, "Processes", &format!("process,field,order,digs\nWaste dig,{WASTE},1,yes\n"));
     let rates = import(&mut s, "Rates", "unit,process,rate\nEX1,Waste dig,1000\n");
     let equipment = import(&mut s, "Equipment", "unit,calendar\nEX1,Site\n");
@@ -147,6 +152,64 @@ fn waste_fills_the_dumps_and_the_run_says_where_each_part_went() {
     near(&numbers(&bare, "Finish hour"), &[100.0, 160.0, 200.0], 1e-6);
     s.undo().unwrap();
     assert!(found(&s, "Base dumps filled").is_some(), "one undo puts both back");
+}
+
+/// A view without how long it took to work out.
+fn untimed(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(m) => {
+            m.retain(|k, _| k != "ms" && !k.ends_with("_ms") && k != "ran_at");
+            m.values_mut().for_each(untimed);
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(untimed),
+        _ => {}
+    }
+}
+
+/// What every view of a run says, its objects by name rather than id, and when it was run and how long it took left out.
+fn seen(s: &Session, id: ObjectId) -> serde_json::Value {
+    let p = s.project();
+    let task = |k| serde_json::to_value(schedule_task(p, id, k).unwrap()).unwrap();
+    let mut all = json!({
+        "results": schedule_results(p, id).unwrap().unwrap(),
+        "tasks": [task(0), task(3)],
+        "traced": schedule_period_trace(p, id, "by month", 0, "Waste dig").unwrap(),
+        "path": schedule_path_tasks(s.setups(), p, id, "EX1", None, None, 10).unwrap(),
+        "dumps": schedule_dumps_page(s.setups(), p, id).unwrap(),
+        "rise": schedule_dump_rise(p, id).unwrap(),
+        "report": schedule_report(s.setups(), p, id, &ReportAsk::default()).unwrap(),
+    });
+    untimed(&mut all);
+    let said = p.objects().fold(all.to_string(), |w, o| w.replace(&o.id.to_string(), &o.name));
+    serde_json::from_str(&said).unwrap()
+}
+
+/// Where two views first differ, for a failure to say.
+fn apart(a: &serde_json::Value, b: &serde_json::Value, at: String) -> Option<String> {
+    use serde_json::Value::{Array, Object};
+    match (a, b) {
+        (Object(x), Object(y)) if x.keys().eq(y.keys()) => x.iter().find_map(|(k, v)| apart(v, &y[k], format!("{at}.{k}"))),
+        (Array(x), Array(y)) if x.len() == y.len() => x.iter().zip(y).enumerate().find_map(|(k, (v, w))| apart(v, w, format!("{at}[{k}]"))),
+        _ => (a != b).then(|| format!("{at}: {a} against {b}")),
+    }
+}
+
+/// A level called what a run's own columns are, in the pit or the dumps, is no trouble: every view says what it does of
+/// the same mine with its levels called Cutback and Tier, but for those two names.
+#[test]
+fn a_level_may_be_called_what_the_output_s_own_columns_are() {
+    let (mut s, id) = mine_called("Cutback", "Tier");
+    run(&mut s, id);
+    let plain = seen(&s, id).to_string();
+    let pairs = [("Unit", "Full"), ("Process", "Why"), ("Start", "Last load"), ("Finish", "Opened"), ("Hours", "Tipped"), ("Rate", "First load"), ("Why", "Dump to"), ("Path", "Unit"), ("unit", "full"), ("Dump to", "Process"), ("Tipped", "Start")];
+    for (block, lift) in pairs {
+        let (mut s, id) = mine_called(block, lift);
+        run(&mut s, id);
+        let want = plain.replace("Cutback", block).replace("cutback", &block.to_lowercase()).replace("Tier", lift).replace("tier", &lift.to_lowercase());
+        assert_eq!(apart(&seen(&s, id), &serde_json::from_str(&want).unwrap(), format!("{block} and {lift}")), None);
+        let out = table(&s, "Base output");
+        assert_eq!((words(&out, &format!("{block} (level)")), &out.level_names()[3..]), (vec!["B1".to_string(); 4], &[format!("{block} (level)")][..]));
+    }
 }
 
 /// The Dumps page of the mine started on 29 January, so its first 72 h are January's: 72,000 BCM, 90,000 m³, all in the

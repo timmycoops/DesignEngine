@@ -314,7 +314,7 @@ struct Log {
 fn log_of(project: &Project, id: ObjectId, levels: &[String]) -> Result<Log, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let (_, log) = super::schedule_results::output_of(project, &o.name).ok_or_else(|| format!("{} hasn't been run", o.name))?;
-    let cols: Vec<Vec<String>> = levels.iter().map(|l| words(log, l)).collect();
+    let cols: Vec<Vec<String>> = levels.iter().map(|l| words(log, &zd_sched::periods::level_column_in(log, l))).collect();
     let done = log
         .columns
         .iter()

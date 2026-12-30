@@ -127,7 +127,7 @@ impl<'a> Dug<'a> {
             _ => None,
         };
         let processes = words("Process")?;
-        let levels = plan.levels.iter().map(|l| words(l)).collect::<Option<Vec<_>>>()?;
+        let levels = plan.levels.iter().map(|l| words(&zd_sched::periods::level_column_in(output, l))).collect::<Option<Vec<_>>>()?;
         let said = |w: &'a Option<String>| w.as_deref().unwrap_or_default();
         let hours = [numbers("Start hour")?, numbers("Finish hour")?];
         let mut row_of: HashMap<u64, [usize; 2]> = HashMap::with_capacity(output.rows());

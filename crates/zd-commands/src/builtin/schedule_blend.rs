@@ -213,7 +213,8 @@ fn table_with_groupings(project: &Project, s: &Schedule, log: &Table, results: &
     let from = place("Process").map_or(0, |k| k + 1);
     let to = log.columns.iter().position(|c| c.name.starts_with("Done\\")).unwrap_or(from);
     for c in &log.columns[from..to.max(from)] {
-        if column(&t, &c.name).is_some() {
+        let name = zd_sched::periods::level_said(&c.name);
+        if column(&t, name).is_some() {
             continue;
         }
         let said = words(log, &c.name);
@@ -223,7 +224,7 @@ fn table_with_groupings(project: &Project, s: &Schedule, log: &Table, results: &
                 cells[r] = Some(w);
             }
         }
-        t.columns.push(TableColumn::text(&c.name, cells));
+        t.columns.push(TableColumn::text(name, cells));
     }
     Ok((t, leaf_row))
 }

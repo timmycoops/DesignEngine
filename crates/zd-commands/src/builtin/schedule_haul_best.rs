@@ -13,10 +13,10 @@ use zd_sched::haul_best::{Best, Hauled, Offers};
 use zd_sched::periods::PeriodKind;
 use zd_sched::trucks::HOURS;
 
-use super::schedule_dumps::{block_rows, filled_of, hour_of, tells_apart};
+use super::schedule_dumps::{block_rows, fill_words, filled_of, hour_of, tells_apart};
 use super::schedule_held::SetupCache;
 use super::schedule_path_tasks::{Dug, changed_since};
-use super::schedule_results::{numbers, run_read, words};
+use super::schedule_results::{numbers, run_read};
 use super::schedule_setup::checked_setup;
 
 /// Loads a whole run is shared at once up to: seconds, and past it minutes.
@@ -127,7 +127,7 @@ pub fn schedule_hauls_best(held: &SetupCache, project: &Project, id: ObjectId) -
     }
 
     // It's kept to the minute: a load is in no block before it opened.
-    let mut opened: Vec<Option<f64>> = words(filled, "Opened").iter().map(|w| hour_of(w, start)).collect();
+    let mut opened: Vec<Option<f64>> = fill_words(filled, "Opened").iter().map(|w| hour_of(w, start)).collect();
     loads.iter().for_each(|l| opened[l.to] = Some(opened[l.to].map_or(l.start, |o| o.min(l.start))));
     let offers = Offers::new(dumps, haulage, plan, &opened);
 

@@ -131,6 +131,39 @@ pub fn why_words(plan: &Plan, line: &Timeline, e: &Event) -> String {
     }
 }
 
+/// The names an output keeps for its own columns, whichever of them a run writes: a level or grouping of the scheduled
+/// table called one of these is written as [`level_column`] says.
+const OWN_COLUMNS: [&str; 31] = [
+    "Unit", "Process", "Hours", "Rate", "Rates row", "Start", "Finish", "Start hour", "Finish hour", "Why", "Path", "Path group", "Path label",
+    OPERATING_START, OPERATING_FINISH, "Cycle time", "Cycles row", "Waste line",
+    crate::trucks::FLEET, crate::trucks::PLACE, crate::trucks::WANTED, crate::trucks::HOURS, crate::trucks::WAITED, crate::trucks::CYCLE_BY,
+    crate::trucks::IN_LINE, crate::trucks::NEEDED, crate::trucks::NEEDED_HOUR,
+    crate::dumps::DUMP_TO, crate::dumps::DUMP_ROW, crate::dumps::LOOSE, crate::dumps::STOOD,
+];
+
+const LEVEL_MARK: &str = " (level)";
+
+fn is_own(name: &str) -> bool {
+    OWN_COLUMNS.iter().any(|o| o.eq_ignore_ascii_case(name.trim()))
+}
+
+/// The output's column for a level or grouping of the scheduled table: its own name, or `Unit (level)` where the output
+/// has a column of that name itself, so a table may call its levels anything.
+pub fn level_column(level: &str) -> String {
+    if is_own(level) { format!("{level}{LEVEL_MARK}") } else { level.to_string() }
+}
+
+/// The level or grouping an output's column is of: [`level_column`] the other way.
+pub fn level_said(column: &str) -> &str {
+    column.strip_suffix(LEVEL_MARK).filter(|l| is_own(l)).unwrap_or(column)
+}
+
+/// A level's column in an output, one written before levels were marked among them.
+pub fn level_column_in(log: &Table, level: &str) -> String {
+    let marked = level_column(level);
+    if log.column(&marked).is_some() { marked } else { level.to_string() }
+}
+
 /// The event log: a row an event, in the order placed.
 pub fn event_log(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timeline) -> Table {
     let n = events.len();
@@ -139,14 +172,14 @@ pub fn event_log(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timeline) 
         TableColumn::text("Process", events.iter().map(|e| Some(plan.processes[plan.tasks[e.task].process].name.clone())).collect()),
     ];
     for (k, level) in plan.levels.iter().enumerate() {
-        columns.push(TableColumn::text(level, events.iter().map(|e| Some(plan.level_word(e.task, k)).filter(|w| !w.is_empty())).collect()));
+        columns.push(TableColumn::text(&level_column(level), events.iter().map(|e| Some(plan.level_word(e.task, k)).filter(|w| !w.is_empty())).collect()));
     }
     // Each grouping a column of words after the levels (0122), so the event log groups and filters by Area as by strip.
     for (g, grouping) in plan.groups.list.iter().enumerate() {
         if plan.levels.iter().any(|l| l.eq_ignore_ascii_case(&grouping.name)) {
             continue;
         }
-        columns.push(TableColumn::text(&grouping.name, events.iter().map(|e| Some(plan.group_word(e.task, g)).filter(|w| !w.is_empty())).collect()));
+        columns.push(TableColumn::text(&level_column(&grouping.name), events.iter().map(|e| Some(plan.group_word(e.task, g)).filter(|w| !w.is_empty())).collect()));
     }
     for p in 0..plan.processes.len() {
         let values = events.iter().map(|e| (plan.tasks[e.task].process == p).then_some(e.quantity)).collect();
