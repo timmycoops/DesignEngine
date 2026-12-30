@@ -51,15 +51,33 @@ It's shown twice: on the check, dug as early as it's released, and on the run, b
 
 - **RR1, the engine** (branch `schedule/rolling-ramps`): the above, by command, Python and CSV. The check has two lines, "Rolling ramps" and
   "A way out for trucks, dug as it's released". The dependencies pad shows a set with a ramp in it but can't write one yet (RR2).
+- **RR2, the line and the pit** (branch `schedule/ramps-on-the-pad`):
+  - **The pad** reads and writes a ramp as a line like any other (`rolling ramp West: blocks B1 to B5`, `… from block B1 east, at 8 %`, `…, then back to B2`),
+    with choices, mistakes on the line and one undo. After it: the pieces left standing, the steepest grade (marked past 10 %) and strips filled by the
+    nearest; above it, where the steepest is, its tallest step and what stays for good, and buttons to give it a grade or turn it back.
+  - **From the pit**: two blocks picked, Write a ramp down to it. A ramp is left in every strip, so which strip each was picked on doesn't matter.
+  - **On the pit**, in Release logic by step and in Play by date, for a run or a case: ramp ground orange from when its strip is started until it's dug itself,
+    the coal in it brown; the trucks' way out from every block being dug as a blue ribbon a road wide (26 m, or 0.4 of a shorter block); a block with none
+    red. A caption counts them. Ramps in either takes them off. A report's pictures leave them out.
+  - A picked piece that stays says which ramp leaves it. With the cursor on the line, what stays has its own colour beside first and waits.
+  - `schedule_ramp_ground` and `schedule_way_out` answer the view and write nothing. In Play both go by the dependencies as they are now and the run's dates.
 
 Tests, by hand, pieces and links exact: two strips of three blocks and benches (3 pieces standing, release steps 3, 5, 3, 2, 2); the mine the plan was
 drawn on (126 pieces and 3,066 links, 252 with two ramps); 10 % the same as a bench a block at 10 m over 100 m, and 5 % a bench every two; more than 40 straight
 and turned ramps, all finishing with a way out; a hole two benches deep named; floors level across a pinch-out let through and the same 25 m
-lower not; the seams out of order refused; and the same small mine on real solids through the commands.
+lower not; the seams out of order refused; and the same small mine on real solids through the commands. For RR2: the way out drawn agrees with the check at
+every step, its stretches and ends by hand; the ribbon's area by hand; and a screen check (`--rolling-ramps`) on a made-up pit of four strips of
+eight blocks and five benches, 40 pieces standing and 10 of them for good, which works out by itself at 24 dates of a run what has no way out and finds the same.
 
 Timings, release build, a made-up mine of 140,220 pieces in 50 strips: a ramp adds 0.2 to 0.3 s to a check of 1.55 s. The first after opening the
 project also reads the solids.
+RR2, the same mine, a ramp of 31,497 pieces: the ramp ground 51 ms, the way out 5 ms at most with 1,708 blocks being dug at once (mostly 13 to 20 ms by the time
+it's drawn). Release logic opens in 1.6 s and the ramps are on it 0.1 to 0.2 s later. Playing: 54 frames a second before the ramp line, 54 with ramps
+on show and 54 with them off, 44 M triangles drawn. A ramp line written is on the page in 6.3 s the first time, as every solid's floor is read, and in 4.3 s when
+changed after that, 0.7 s of it the pause in typing: what any line takes there (3.1 to 4.5 s), nearly 2 s of it the check, so not the second aimed for.
 
 Known limits: a ramp that starts part way along a strip leaves everything behind its start standing until the next strip is dug, so a ramp in the
 middle of a pit holds back the far side; digging both sides of it is still to be decided. On that made-up mine a turned ramp in the middle warns of 9,914 pieces,
 as its overburden is one piece up to 120 m thick and is a wall beside a block not dug yet. Hauls don't go up the ramp yet (RR4).
+A ramp with no line along the strip beside it makes many more links there (3.2 million, a check of 7.6 s), as each piece waits for every block it's behind.
+Nothing holds a strip's blocks level as they're dug, so a run can put a digger in a hole a ramp doesn't reach: it's shown red, never stopped.

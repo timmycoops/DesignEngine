@@ -3,7 +3,7 @@
 // (`useRelease`), the Dependencies page says what each line adds and what a picked block waits for (`ReleasePanel`), and
 // the clock runs over the pit (`ReleaseClock`). A line is left out here to see what the pit does without it: nothing is
 // written until it's switched off in the table.
-import { Focus, Pause, Play, SkipBack, StepBack, StepForward } from 'lucide-react';
+import { Focus, Pause, Play, Route, SkipBack, StepBack, StepForward } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three/webgpu';
 import { type ReleaseView, type ReleaseWhyView, scheduleRelease, scheduleReleaseWhy } from '@/bridge';
@@ -14,6 +14,7 @@ import { useWorkspace } from '@/workspace/context';
 import { useNameFills } from './ColourThis';
 import { inView } from './colourSums';
 import { numbered } from './format';
+import { RampCaption, RAMPS_TIP, useRamps } from './ScheduleRamps';
 import { doneBefore, lineAdds, lineGaps, placesOf, standing, stepBars } from './releaseSteps';
 
 const n = (x: number) => x.toLocaleString('en-AU');
@@ -312,7 +313,11 @@ function Picked({ why, step }: { why: ReleaseWhyView[]; step: number }) {
   return (
     <div data-slot="release-why">
       <h3 className="font-semibold">The picked block</h3>
-      {why.map((w) => (
+      {why.map((w) => w.stays ? (
+        <div key={w.task} className="mt-1" data-slot="release-why-stays">
+          <b>{w.task}</b>: left standing by {w.stays}. No strip after it is dug past there, so it stays.
+        </div>
+      ) : (
         <div key={w.task} className="mt-1" data-slot="release-why-task">
           <div>
             <b>{w.task}</b>: {w.step < step ? `done, released on step ${n(w.step + 1)}` : w.step === step ? 'released now' : `not released until step ${n(w.step + 1)}`}
@@ -348,6 +353,8 @@ export function ReleaseClock({ release }: { release: Release }) {
   const [byStep, setByStep] = useState(false);
   const each = useRef(1);
   const steps = view?.steps ?? 1;
+  // The rolling ramps by step (0142), of the lines being read: asked once for a view, and the way out as the step moves.
+  const ramps = useRamps(useContext(ReleaseOf), { off, of: null }, view !== null, view ? `${view.generation}|${view.lines.map((l) => (l.left_out ? 1 : 0)).join('')}` : '', () => Math.floor(clock.at + 1e-6));
 
   const goTo = useCallback(
     (t: number) => {
@@ -505,6 +512,11 @@ export function ReleaseClock({ release }: { release: Release }) {
             </span>
           )}
         </PanelButton>
+        {ramps.state !== 'none' && ramps.state !== 'unknown' && (
+          <PanelButton variant="ghost" className={cn('h-7 px-2', ramps.on && 'bg-accent')} aria-pressed={ramps.on} title={RAMPS_TIP} onClick={() => ramps.setOn(!ramps.on)} data-slot="release-ramps">
+            <Route className="size-4" /> Ramps
+          </PanelButton>
+        )}
         <PanelButton variant="ghost" className={cn('h-7 px-2', byStep && 'bg-accent')} aria-pressed={byStep} title="Every block in the colour of the step it is first released on, early blue to late red" onClick={() => setByStep(!byStep)} data-slot="release-by-step">
           {byStep && <span className="inline-block h-2.5 w-20 rounded-sm" style={{ background: `linear-gradient(to right, ${WHEN_RAMP.join(',')})` }} />} Colour by step
         </PanelButton>
@@ -516,6 +528,7 @@ export function ReleaseClock({ release }: { release: Release }) {
           ))}
         </Select>
       </div>
+      <RampCaption ramps={ramps} />
       <div className="flex h-5 items-end gap-px" title="Tasks released together, step by step">
         {bars.map((x, k) => (
           <span key={k} className={cn('flex-1', (k + 1) * steps <= step * bars.length ? 'bg-muted-foreground/40' : 'bg-primary/50')} style={{ height: `${Math.max(4, 100 * x)}%` }} />

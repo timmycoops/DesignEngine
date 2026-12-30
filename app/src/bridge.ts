@@ -2,6 +2,7 @@
 // compact render buffers described in app/src-tauri/src/render.rs.
 import { readRelease } from '@/panels/releaseSteps';
 import type { GroundData } from '@/viewport/groundMath';
+import type { WayOut } from '@/viewport/wayOutShape';
 import { invoke } from '@tauri-apps/api/core';
 import { type LogPart, LogStore, ProjectStore } from './projectStore';
 import { running, waitingOn } from './running';
@@ -1118,6 +1119,19 @@ export interface RuleLinksView {
   needed: number;
   by: string[];
   gaps: RuleGaps;
+  ramp: RampFigures | null;
+}
+
+/** What a rolling ramp leaves standing and how steep it is (0142): the pieces, those of them that stay for good, its
+ * steepest grade (per cent) and the strip that's on, its tallest step (m), and the strips without a block it names. */
+export interface RampFigures {
+  strips: number;
+  pieces: number;
+  stays: number;
+  grade: number | null;
+  on: string;
+  step: number | null;
+  filled: number;
 }
 
 /** What a dependency filled in for (0134): blocks without the seam or bench it finishes, those without the one that waits,
@@ -2282,7 +2296,19 @@ export interface ReleaseWhyView {
   waits: { task: string; step: number; rule: string; lag: string }[];
   covered: number;
   lets_go: number;
+  /** The rolling ramp that leaves it standing for good (0142). */
+  stays: string | null;
 }
+/** The solids a schedule's rolling ramps leave standing, the step or hour each is one from, and the strips they're in. */
+export interface RampGroundView {
+  ids: string[];
+  from: number[];
+  coal: boolean[];
+  strips: { strip: string; from: number; until: number | null }[];
+}
+/** By the release logic with the rules at `off` left out, or by the run, or `of` a case of it, with none; null for none. */
+export const scheduleRampGround = (schedule: string, off: readonly number[] | null, of: string | null) => invoke<RampGroundView | null>('schedule_ramp_ground', { schedule, off, case: of });
+export const scheduleWayOut = (schedule: string, off: readonly number[] | null, of: string | null, at: number) => invoke<WayOut | null>('schedule_way_out', { schedule, off, case: of, at });
 export const scheduleRelease = async (schedule: string, off: readonly number[], have: number | null) => readRelease(await invoke<ArrayBuffer>('schedule_release', { schedule, off, have }));
 export const scheduleReleaseWhy = (schedule: string, solid: string, off: readonly number[]) => invoke<ReleaseWhyView[]>('schedule_release_why', { schedule, solid, off });
 export const schedulePathMap = (schedule: string, process: string | null) => invoke<PathMapView>('schedule_path_map', { schedule, process });
@@ -4206,6 +4232,8 @@ export interface BenchConfig {
   costs: boolean;
   /** The Trucks page driven on a made-up pit (0136, TH2). */
   trucks: boolean;
+  /** With `--rolling-ramps`, a rolling ramp on a made-up pit; `time:<project.zdp>`, timed (0142). Empty for the made-up pit. */
+  rolling_ramps: string | null;
   /** With `--deadheads`, a deadhead put on a path on a made-up pit (0141). */
   deadheads: boolean;
   /** With `--cases`, the Cases page driven on a made-up pit (0137, CL2). */

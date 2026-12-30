@@ -2,7 +2,8 @@
 // which stays what is stored. The standard line is one place `before` another, each its levels top down set off by strokes
 // (`North / 1 / * / Seam 2 before North / strip +1 / * / Seam 1`). A place may start lower by naming its level
 // (`seam Middle before strip +1 / seam Upper`): what it leaves out above goes each with itself, as the engine reads it, so
-// `*` and a level left out are never swapped for each other. Pure, so the tests run it without the app.
+// `*` and a level left out are never swapped for each other. A rolling ramp is a line too (0142): its name, where it is and
+// the blocks it goes down, `rolling ramp West: North / 1-10, blocks 1 to 7, then back 6 to 3, at 10 %`. Pure, so the tests run it without the app.
 import { partsOf } from './pathLines.ts';
 import { type Choice, clauseFrom, clausesOf, clauseToText, type Example, Mistake, placeFromText, placeToText, type TextCtx, type TextLine, type Token, Unfinished, wordsIn } from './pathText.ts';
 
@@ -21,9 +22,12 @@ export interface DepRow {
   until: string;
   from: string;
   to: string;
+  /** A rolling ramp's name and the way it goes down (0142). */
+  ramp: string;
+  down: string;
   note: string;
 }
-export const DEP_CELLS: readonly (keyof DepRow)[] = ['rule', 'on', 'processes', 'where', 'group', 'horizon', 'order', 'within', 'at', 'lag', 'until', 'from', 'to', 'note'];
+export const DEP_CELLS: readonly (keyof DepRow)[] = ['rule', 'on', 'processes', 'where', 'group', 'horizon', 'order', 'within', 'at', 'lag', 'until', 'from', 'to', 'ramp', 'down', 'note'];
 const EMPTY = Object.fromEntries(DEP_CELLS.map((c) => [c, ''])) as unknown as DepRow;
 
 /** What the text needs besides what a path's does. */
@@ -231,7 +235,118 @@ function placeAfter(text: string, ctx: DepCtx): { head: string; where: string } 
   return { head: m[1].trim(), where: placeFromText(m[2].trim(), ctx) };
 }
 
-const PLAIN = ['top down', 'processes in order', 'blocks ', 'strips ', 'blast unit ', 'group ', 'off: '];
+// ---- A rolling ramp ----------------------------------------------------------------------------------------------------
+
+const WAYS = ['north', 'south', 'east', 'west', 'north-east', 'north-west', 'south-east', 'south-west'];
+const RAMP = /^rolling ramp(?:\s+([^:]*?))?\s*(?::\s*(.*))?$/i;
+/** Where a ramp's way down starts: past its place, whose own lists have commas too. */
+const DOWN = /(?:^|,)\s*(?=(?:blocks?|from)(?:\s|$))/i;
+const blockLevel = (ctx: DepCtx) => ctx.slash[blockAt(ctx)] ?? 'Block';
+
+/** One block of the way down, as the table has it. */
+function rampBlock(word: string, ctx: DepCtx, what: string): string {
+  const w = word.trim(), all = ctx.shown?.get(blockLevel(ctx)) ?? [], one = blockLevel(ctx).toLowerCase();
+  if (!w) throw new Unfinished(what);
+  const is = all.find((x) => same(x, w));
+  if (is || !all.length) return is ?? w;
+  if (all.some((x) => x.toLowerCase().startsWith(w.toLowerCase()))) throw new Unfinished(`a ${one}: ${few(all)}`);
+  throw new Mistake(`${w} isn't a ${one}: ${few(all)}`);
+}
+
+/** The way a ramp goes down as the table keeps it: `blocks 5 to 2, then back 3 to 5, at 10 %`, `from block 1 east, at 10 %`. */
+function downFrom(text: string, ctx: DepCtx): string {
+  const [first, ...rest] = text.split(',').map((p) => p.trim()), out: string[] = [];
+  const all = ctx.shown?.get(blockLevel(ctx)) ?? [], at = (w: string) => all.findIndex((x) => same(x, w));
+  const leg = (words: string): [string, string] | null => {
+    const m = words.match(/^(.*?)(?:^|\s+)to(?:\s+(.*))?$/i);
+    return m && [rampBlock(m[1], ctx, 'the block it starts at'), rampBlock(m[2] ?? '', ctx, 'the block it goes down to')];
+  };
+  const from = first.match(/^from(?:\s+block)?(?:\s+(.*))?$/i), words = (from ? from[1] : first.replace(/^blocks?\s*/i, ''))?.trim() ?? '';
+  if (!words || (from && /^b(l(oc?)?)?$/i.test(words) && at(words) < 0)) throw new Unfinished('the block it starts at');
+  const down = leg(words);
+  let going = false;
+  if (down) out.push(`blocks ${down[0]} to ${down[1]}`);
+  else if (!from) {
+    rampBlock(words.replace(/\s+t$/i, ''), ctx, '');
+    throw new Unfinished('to, and the last block it goes down');
+  } else {
+    const [, start, way] = words.match(/^(\S+)(?:\s+(.*))?$/)!;
+    const block = rampBlock(start, ctx, ''), w = (way ?? '').trim().toLowerCase().replace(/[\s-]+/g, '');
+    const is = WAYS.find((x) => x.replace('-', '') === w);
+    if (!is && (!w || WAYS.some((x) => x.replace('-', '').startsWith(w)) || 'to'.startsWith(w))) throw new Unfinished('the way it goes, like east, or to and a block');
+    if (!is) throw new Mistake(`${way} isn't a way: ${WAYS.slice(0, 4).join(', ')} or between two, like north-east`);
+    out.push(`from block ${block} ${is}`);
+    going = true;
+  }
+  let back = false, grade = false;
+  for (const p of rest) {
+    const turn = p.match(/^then(?:\s+back)?(?:\s+(.*))?$/i), steep = p.match(/^at(?:\s+(.*))?$/i);
+    if (!p) throw new Unfinished('at a grade, then back, or a lag');
+    if (turn) {
+      if (back) throw new Mistake('a ramp turns back once: use another line for a second ramp');
+      if (going) throw new Mistake('to turn back, say the blocks of its first leg: blocks 1 to 4, then back 3 to 1');
+      if (!/^then\s+back/i.test(p) || !turn[1]?.trim()) throw new Unfinished('then back, and the blocks it comes back along: then back 3 to 1');
+      if (/^t$/i.test(turn[1].trim()) && at('t') < 0) throw new Unfinished('to, and the block it comes back to');
+      const only = turn[1].match(/^to(?:\s+(.*))?$/i);
+      const [a, b] = only ? [null, rampBlock(only[1] ?? '', ctx, 'the block it comes back to')] : (leg(turn[1]) ?? [rampBlock(turn[1].replace(/\s+t$/i, ''), ctx, ''), null]);
+      if (b === null) throw new Unfinished('to, and the block it comes back to');
+      const [i, j, k] = [at(down![0]), at(down![1]), at(b)], start = a === null ? j : at(a);
+      if ([i, j, k, start].every((x) => x >= 0) && i !== j && k !== start && k > start === j > i) {
+        const why = `its first leg goes ${down![0]} to ${down![1]}, so the way back goes the other way`;
+        throw new Mistake(why, a === null ? undefined : { says: `Change it to then back ${b} to ${a}`, swap: [p, `then back ${b} to ${a}`] });
+      }
+      out.push(`then back ${a === null ? '' : `${a} `}to ${b}`);
+      back = true;
+    } else if (steep) {
+      const m = (steep[1] ?? '').trim().match(/^(\d+(?:\.\d*)?)\s*(%?)$/);
+      if (grade) throw new Mistake('a ramp has one grade');
+      if (!steep[1]?.trim() || (m && !m[2])) throw new Unfinished('its grade, like at 10 %');
+      if (!m) throw new Mistake(`${p} isn't a grade: at 10 %`);
+      if (!(+m[1] > 0 && +m[1] <= 50)) throw new Mistake(`a grade of ${m[1]} % isn't one a truck goes up: above 0 and up to 50 %`);
+      out.push(`at ${+m[1]} %`);
+      grade = true;
+    } else if (['then back', 'at', 'lag'].some((x) => x.startsWith(p.toLowerCase()))) throw new Unfinished('at a grade, then back, or a lag');
+    else throw new Mistake(`${p} isn't part of a ramp: its blocks, then back, a grade, then a lag`);
+  }
+  if (going && !grade) throw new Unfinished('its grade, as it goes a way and not to a block: , at 10 %');
+  // The grade last, however they were written.
+  return out.sort((a, b) => +/^at /.test(a) - +/^at /.test(b)).join(', ');
+}
+
+/** `rolling ramp West: North / 1-10, blocks 1 to 7, at 10 %, lag 2 days` as its row. */
+function rampFrom(text: string, row: DepRow, ctx: DepCtx): DepRow {
+  const [, name, said] = text.match(RAMP)!;
+  if (!name) {
+    if (said === undefined) throw new Unfinished('a name for it and a colon, like rolling ramp West:');
+    throw new Mistake('give the ramp a name before the colon, like rolling ramp West:');
+  }
+  const lag = said?.match(/^(.*?)\s*,\s*lag(?:\s+(.*))?$/i), rest = (lag ? lag[1] : (said ?? '')).trim();
+  if (!rest) throw new Unfinished(`${said === undefined ? 'a colon, then ' : ''}the blocks it goes down, like blocks 1 to 7`);
+  const start = rest.match(DOWN);
+  const place = (start ? rest.slice(0, start.index) : rest).trim();
+  if (!start) {
+    const cut = place.lastIndexOf(','), last = place.slice(cut + 1).trim().toLowerCase();
+    if (!last || ['blocks', 'from'].some((w) => w.startsWith(last))) throw new Unfinished('the blocks it goes down, like blocks 1 to 7');
+  }
+  const where = place ? placeFromText(place, ctx) : '';
+  const strip = ctx.levels.indexOf(stripOf(ctx)), low = partsOf(where).find((x) => ctx.levels.findIndex((l) => same(l, x.key)) > strip);
+  if (low && strip >= 0) throw new Mistake(`a ramp is for whole ${stripOf(ctx).toLowerCase()}s, so its place names no ${low.key.toLowerCase()}`);
+  if (!start) throw new Unfinished('a comma, then the blocks it goes down: , blocks 1 to 7');
+  const down = downFrom(rest.slice(start.index! + start[0].length), ctx);
+  if (lag && /%/.test(lag[2] ?? '')) throw new Mistake("a ramp's lag is days or h: how long after the next strip is down to there");
+  return { ...row, rule: 'rolling ramp', ramp: name.trim(), where, down, lag: lag ? lagFrom(lag[2] ?? '', true) : '' };
+}
+
+/** A way down said one way, to tell two apart. */
+const plainDown = (d: string) =>
+  d
+    .toLowerCase()
+    .split(',')
+    .map((p) => p.trim().replace(/\s+/g, ' ').replace(/^from (?:block )?(\S+ to )/, 'blocks $1').replace(/^from (?!block )/, 'from block ').replace(/^block /, 'blocks ').replace(/^at ([\d.]+) ?%$/, (_, n) => `at ${+n} %`).replace(/ (north|south)[ -](east|west)$/, ' $1$2').replace(/ (north|south)(east|west)$/, ' $1-$2'))
+    .sort()
+    .join(',');
+
+const PLAIN = ['top down', 'processes in order', 'blocks ', 'strips ', 'blast unit ', 'rolling ramp ', 'group ', 'off: '];
 
 /** A line that isn't a note, a group or blank, as a row. */
 function rowFrom(line: string, group: string, ctx: DepCtx): DepRow {
@@ -243,6 +358,7 @@ function rowFrom(line: string, group: string, ctx: DepCtx): DepRow {
     t = off[1].trim();
     if (!t) throw new Unfinished('the line that is off');
   }
+  if (RAMP.test(t)) return rampFrom(t, row, ctx);
   // `Dig, Coal: ` before what it's for: every name a process, so a place written with its keys is not one.
   const of = t.match(/^([^:/]+):\s*(.*)$/);
   if (of && items(of[1]).some((w) => ctx.processes.some((p) => same(p, w)))) {
@@ -378,6 +494,8 @@ function lineOf(r: DepRow, group: string, ctx: DepCtx): string {
         return `${of}blocks ${order}${options}${lag}${inside}`;
       case 'across strips':
         return `${of}strips ${order}${r.at.trim() ? `, to ${r.at.trim()}` : ''}${options}${lag}${inside}`;
+      case 'rolling ramp':
+        return `rolling ramp ${r.ramp.trim()}: ${r.where.trim() ? `${placeToText(r.where, ctx).text}, ` : ''}${r.down.trim()}${lag}`;
       case 'blast unit':
         return `${of}blast unit${r.group.trim() || r.horizon.trim() ? ` ${r.group.trim() || '*'}` : ''}${r.horizon.trim() ? ` / ${r.horizon.trim()}` : ''}${inside}`;
       case 'process order': {
@@ -464,7 +582,7 @@ function plainRow(r: DepRow): string {
   const order = isAll(r.order) ? '' : isBack(r.order) ? 'n to 1' : items(r.order).join(',');
   // The order of processes named in a process order is the Processes page's.
   const processes = /^process order$/i.test(r.rule.trim()) ? items(r.processes).sort() : items(r.processes);
-  return [r.rule, isNo(r.on) ? 'no' : 'yes', processes.join(','), place(r.where), r.group, r.horizon, order, within, r.at, lag, r.until, place(r.from), place(r.to)].map((x) => x.trim().toLowerCase().replace(/\s+/g, ' ')).join('|');
+  return [r.rule, isNo(r.on) ? 'no' : 'yes', processes.join(','), place(r.where), r.group, r.horizon, order, within, r.at, lag, r.until, place(r.from), place(r.to), r.ramp, plainDown(r.down)].map((x) => x.trim().toLowerCase().replace(/\s+/g, ' ')).join('|');
 }
 export const sameDeps = (a: readonly DepRow[], b: readonly DepRow[]) => a.length === b.length && a.every((r, i) => plainRow(r) === plainRow(b[i]) && r.note.trim() === b[i].note.trim());
 
@@ -475,8 +593,6 @@ export function cantSayDeps(rows: readonly DepRow[], ctx: DepCtx): { row: number
   for (const [i, r] of rows.entries()) {
     if (onlyNote(r)) continue;
     if (byGroup(r)) group = r.group.trim();
-    // Its name and its way down are columns the text has no words for yet (0142): shown wrong, it could be written away.
-    if (/^rolling ramp$/i.test(r.rule.trim())) return { row: i, why: "a rolling ramp has no words here yet" };
     const back = textToDeps(`${group ? `group ${group}\n` : ''}${lineOf(r, group, ctx)}`, ctx);
     if (!back.errors && !back.parts && sameDeps(back.rows, [{ ...r, note: '' }])) continue;
     if (back.errors) continue;
@@ -516,6 +632,18 @@ export function pickedLine(first: readonly (readonly string[])[], then: readonly
   return a && b ? `${a} before ${b}` : null;
 }
 
+/** A rolling ramp from the block it starts at to the one it goes down to, in their pit and every strip of it (0142), under
+ *  a name no line has; null where they're the same block, or in two pits. */
+export function pickedRamp(first: readonly string[], last: readonly string[], ctx: DepCtx, rows: readonly DepRow[]): string | null {
+  const top = ctx.top?.length ?? 0, b = blockAt(ctx), above = ctx.slash.slice(0, Math.max(0, b - 1));
+  const [one, two] = [first.slice(top), last.slice(top)];
+  if (!one[b] || !two[b] || same(one[b], two[b]) || above.some((_, i) => !same(one[i], two[i]))) return null;
+  let n = 1;
+  while (rows.some((r) => same(r.ramp, `Ramp ${n}`))) n++;
+  const place = above.length ? `${endToText(above.map((l, i) => `${l}: ${one[i]}`).join('; '), '', ctx)}, ` : '';
+  return `rolling ramp Ramp ${n}: ${place}blocks ${one[b]} to ${two[b]}`;
+}
+
 /** The words of the pits' level a row names, each pit once; empty where it names none, so it's for every pit. */
 export function pitsNamed(r: DepRow, level: string, ctx: DepCtx): string[] {
   const shown = ctx.shown?.get(level) ?? [];
@@ -536,6 +664,8 @@ export function depChoicesAt(line: string, group: string, ctx: DepCtx, asked: bo
   if (/^\s*#/.test(line)) return { from: line.length, items: [] };
   const after = (re: RegExp) => line.match(re)?.[1] ?? null;
   let typed: string | null;
+  const ramp = line.match(/^\s*(?:off\s*:\s*)?rolling ramp\s+(.*)$/i);
+  if (ramp) return rampChoices(ramp[1], ctx, pick);
   if ((typed = after(/^\s*group\s+(.*)$/i)) !== null) return pick(typed, [...(ctx.groupings ?? []).map((g) => it(g, ctx.own?.includes(g) ? 'your group' : 'a field')), it('none', 'by the block')]);
   if ((typed = after(/,\s*lag\s+(.*)$/i)) !== null) return pick(typed, [it('12 h', 'half a day'), it('1 day', ''), it('2 days', ''), it('7 days', 'a week')]);
   if ((typed = after(/\bwaits\s+(.*)$/i)) !== null && !typed.includes('until ')) return pick(typed, [it('until ', 'a date, year first')]);
@@ -585,8 +715,37 @@ export function depChoicesAt(line: string, group: string, ctx: DepCtx, asked: bo
         ? [it('same', 'the first place’s own')]
         : [];
   const levels = named ? [] : [...ctx.slash.slice(at + (at ? 1 : 0)).map((l) => it(`${l.toLowerCase()} `, waits ? `by its ${l.toLowerCase()}, what's above it the same as the first place` : `any ${l.toLowerCase()}, each with its own above it`)), ...(ctx.own ?? []).map((g) => it(`${g} `, 'your group'))];
-  const starts = !waits && pieces.length === 1 && !named ? [it('top down', 'the seam or bench above first'), it('processes in order', 'drill, blast, dig in each block'), it('blocks ', 'the way along the strip'), it('strips ', 'one strip after another'), it('group ', 'the grouping the lines below use'), it('# ', 'a note'), it('off: ', 'a line kept but not read')] : [];
+  const starts = !waits && pieces.length === 1 && !named ? [it('top down', 'the seam or bench above first'), it('processes in order', 'drill, blast, dig in each block'), it('blocks ', 'the way along the strip'), it('strips ', 'one strip after another'), it('rolling ramp ', 'ground left standing for trucks, moving on with the strips'), it('group ', 'the grouping the lines below use'), it('# ', 'a note'), it('off: ', 'a line kept but not read')] : [];
   return pick(word, [...own, ...levels, ...starts]);
+}
+
+/** What may come next in a rolling ramp, from what's after those words. */
+function rampChoices(text: string, ctx: DepCtx, pick: (typed: string, all: Choice[]) => { from: number; items: Choice[] }): { from: number; items: Choice[] } {
+  const it = (v: string, d: string): Choice => ({ v, d });
+  const one = blockLevel(ctx).toLowerCase(), blocks = (ctx.shown?.get(blockLevel(ctx)) ?? []).map((w) => it(w, one));
+  const colon = text.indexOf(':');
+  if (colon < 0) return pick(text, WAYS.slice(0, 4).map((w) => it(`${w[0].toUpperCase()}${w.slice(1)}: `, 'a name for the ramp')));
+  const rest = text.slice(colon + 1).replace(/^\s+/, ''), start = rest.match(DOWN);
+  const ways = [it('blocks ', 'the blocks it goes down, first to last'), it('from block ', 'a block, a way and a grade')];
+  if (!start) {
+    const pieces = rest.split('/'), slots = ctx.slash.slice(0, blockAt(ctx)), now = pieces[pieces.length - 1], level = slots[pieces.length - 1];
+    const word = now.split(',').pop()!.replace(/^\s+/, ''), shown = level ? (ctx.shown?.get(level) ?? []) : [];
+    if (word.trim() && level && known(word.trim(), level, ctx) && /\s$/.test(word)) return pick('', [...(slots[pieces.length] ? [it('/ ', `then the ${slots[pieces.length].toLowerCase()}`)] : []), it(', blocks ', 'the blocks it goes down')]);
+    return pick(word, [...(pieces.length === 1 || now.includes(',') ? ways : []), ...shown.map((w) => it(w, level.toLowerCase()))]);
+  }
+  const parts = rest.slice(start.index! + start[0].length).split(','), last = parts[parts.length - 1].replace(/^\s+/, '');
+  let m: RegExpMatchArray | null;
+  if (parts.length === 1 || /^then back\s/i.test(last)) {
+    if ((m = last.match(/^(?:blocks?|from(?: block)?|then back)\s+(?:\S+\s+)?to\s+(\S*)$/i))) return pick(m[1], blocks);
+    if ((m = last.match(/^from(?: block)?\s+\S+\s+(\S*)$/i))) return pick(m[1], [...WAYS.map((w) => it(`${w}, at 10 %`, 'to the end of the strip, at a grade')), it('to ', 'the last block it goes down')]);
+    if ((m = last.match(/^(?:blocks?|then back)\s+\S+\s+(\S*)$/i))) return pick(m[1], [it('to ', 'the last block it goes down')]);
+    if ((m = last.match(/^(?:blocks?|from block|then back)\s+(\S*)$/i))) return pick(m[1], blocks);
+  }
+  // Its first leg in full, and a space: what else it may say.
+  const done = parts.length > 1 || /\s$/.test(last), comma = parts.length > 1 ? '' : ', ';
+  if (!done) return pick(last, []);
+  const more = [it(`${comma}at 10 %`, 'each piece dug as far down as that grade gets'), it(`${comma}then back `, 'a switchback: the blocks it comes back along'), it(`${comma}lag `, 'a wait after the next strip is down to there')];
+  return pick(parts.length > 1 ? last : '', more);
 }
 
 /** The grouping a line is under. */
@@ -608,6 +767,11 @@ export function depExamples(ctx: DepCtx, between: boolean): Example[] {
     out.push({ title: `Keep one ${b} ahead`, look: `${top} goes ahead one ${s} at a time.`, lines: [`${b} ${top} before ${s} +1 / ${b} ${top}`] });
   }
   if (!between) out.unshift({ title: 'The usual order in a block', look: 'Processes in order, then down the stack, then along the strip.', lines: ['processes in order', 'top down', 'blocks 1 to n'] });
+  const block = ctx.slash[blockAt(ctx)], blocks = block && block !== low ? words(block) : [];
+  if (!between && blocks.length > 2 && strip) {
+    const [a, z] = [blocks[0], blocks[Math.min(6, blocks.length - 1)]];
+    out.push({ title: `Leave a ramp in each ${s}`, look: `Each ${block.toLowerCase()} from ${a} to ${z} is dug a ${b} deeper than the one before. What's left standing goes when the next ${s} is down to there.`, lines: [`rolling ramp West: blocks ${a} to ${z}`] });
+  }
   if (between && pit && words(pit).length > 1) out.unshift({ title: `One ${pit.toLowerCase()} before another`, look: `Nothing starts in ${words(pit)[1]} until all of ${words(pit)[0]} is out. Name a ${s} on each side to hold less.`, lines: [`${words(pit)[0]} before ${words(pit)[1]}`] });
   return out;
 }
@@ -621,7 +785,9 @@ export function depTokens(line: string, levels: readonly string[] = []): Token[]
   if (start < 0) return [];
   if (line[start] === '#') return [{ from: start, to: line.length, kind: 'note' }];
   const out: Token[] = [];
-  const word = /\b(before|then|waits until|lag|where|in|within|any order|top down|processes in order|blocks|strips|blast unit|group|off|same|over|under|between|at least|at most|and)\b|[+-]\d+\b/gi;
+  // A ramp's name is its own; what follows its blocks is a block's colour, not a place's.
+  const ramp = /^\s*(?:off\s*:\s*)?rolling ramp\b/i.test(line);
+  const word = /\b(rolling ramp[^:]*|then back|from block|before|then|waits until|lag|where|in|within|any order|top down|processes in order|blocks|strips|blast unit|group|off|same|over|under|between|at least|at most|and)\b|\bat \d+(?:\.\d+)? ?%|[+-]\d+\b/gi;
   let seg = 0, from = start;
   const put = (a: number, b: number, kind: Token['kind']) => void (line.slice(a, b).trim() && out.push({ from: a, to: b, kind }));
   const plain = (a: number, b: number) => {
@@ -644,6 +810,7 @@ export function depTokens(line: string, levels: readonly string[] = []): Token[]
     if (/^group$/i.test(m[0]) && m.index !== start) plain(m.index, m.index + m[0].length);
     else put(m.index, m.index + m[0].length, 'word');
     if (/^(before|then)$/i.test(m[0])) seg = 0;
+    if (ramp && /^(blocks|from block|then back)$/i.test(m[0])) seg = 1;
     from = m.index + m[0].length;
   }
   plain(from, line.length);

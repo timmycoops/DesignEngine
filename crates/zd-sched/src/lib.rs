@@ -129,8 +129,8 @@ pub fn side_by_side<T: Send>(jobs: usize, job: impl Fn(usize) -> T + Sync) -> Ve
 
 pub use assign::{Assign, Fit};
 pub use before::{Gaps, tasks_without};
-pub use ramps::{LeafGround, RampLine, Ramps, StripGround, no_way_out_said};
-pub use way_out::no_way_out;
+pub use ramps::{LeafGround, RampLine, Ramps, Standing, StripGround, no_way_out_said};
+pub use way_out::{Dug, Stop, WaysOut, no_way_out, ways_out};
 pub use dumps::{DumpTables, Dumps, Fill, Tip};
 pub use deps::{Lag, Order, Rule, RuleKind, default_rules, rules_from_table};
 pub use groups::{GroupRow, Grouping, Groups, How, PlanString, Places, group_rows_from_table};

@@ -1,7 +1,7 @@
 // The pit as a schedule leaves it, on the Schedule side's Play (decision 0123, SS6): Show's mined-out topography, on from
 // the start where the scenario has a starting surface, and Period outlines, both live views and not layers; and Make, which
 // saves either as ordinary objects on a layer through the engine's own commands, one undo each.
-import { CalendarRange, Mountain, Shapes, SquareDashed } from 'lucide-react';
+import { CalendarRange, Mountain, Route, Shapes, SquareDashed } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three/webgpu';
 import { playDug, type ScheduleGround, scheduleGround, type ScheduleOutlines, scheduleOutlines, type ScheduleResultsView, scheduleStartingSurface } from '@/bridge';
@@ -11,6 +11,7 @@ import type { Viewport } from '@/viewport/Viewport';
 import { useWorkspace } from '@/workspace/context';
 import { onDate, periodKind, setPeriodKind } from '@/workspace/scheduleDate';
 import { alongRamp, dateWords, GROUND_PERIOD, namesWithRoom } from './minedOut';
+import { type Ramps, RAMPS_TIP } from './ScheduleRamps';
 import { PERIOD_KEYS, PERIOD_WORDS, type PeriodKey } from './schedulePeriods';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 
@@ -170,8 +171,8 @@ export function useLiveGround(results: ScheduleResultsView, of: string | null, b
   return { surface, ground, outlines, groundOn, outlinesOn, setGroundOn, setOutlinesOn, periods };
 }
 
-/** Show: the mined-out topography and the period outlines. */
-export function ShowGroup({ live, say }: { live: LiveGround; say: (said: Said) => void }) {
+/** Show: the mined-out topography, the period outlines, and the rolling ramps where the scenario has any. */
+export function ShowGroup({ live, ramps, say }: { live: LiveGround; ramps: Ramps; say: (said: Said) => void }) {
   const none = live.surface === null;
   return (
     <RibbonGroup name="Show" slot="schedule-show-group">
@@ -189,6 +190,11 @@ export function ShowGroup({ live, say }: { live: LiveGround; say: (said: Said) =
         <RibbonButton icon={<SquareDashed />} pressed={live.outlinesOn} onClick={() => live.setOutlinesOn(!live.outlinesOn)} title="Period outlines: what was dug in each period, outlined from the period's end, early blue to late red. A live view, saved by Make" badge={live.outlines === 'working' ? '…' : undefined} slot="show-outlines">
           Outlines
         </RibbonButton>
+        {ramps.state !== 'none' && ramps.state !== 'unknown' && (
+          <RibbonButton icon={<Route />} pressed={ramps.on} onClick={() => ramps.setOn(!ramps.on)} title={RAMPS_TIP} badge={ramps.state === 'working' ? '…' : undefined} slot="show-ramps">
+            Ramps
+          </RibbonButton>
+        )}
       </RibbonRow>
     </RibbonGroup>
   );

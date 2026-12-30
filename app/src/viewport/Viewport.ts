@@ -15,10 +15,12 @@ import { type GroundData, rayOnGround } from './groundMath';
 import { MinedOutGround } from './minedOut';
 import { ACROSS, PICTURE, type PictureView, towards, viewOf, wholeView } from './pictureView';
 import { RisingTable } from './risingDumps';
+import { WayOutLayer } from './wayOut';
+import type { WayOut } from './wayOutShape';
 import type { Rise } from './playMotion';
 import { pitLights, PitLook, tagSolids } from './pitLook';
 import { type PieceSpan, pieceGone } from './playPieces';
-import { begunBy, goneBy, paintPalette, play, PLAY_LOOKS, PlayTable, setPlayLook, setPlaySpeed, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
+import { begunBy, goneBy, paintPalette, play, PLAY_LOOKS, PlayTable, type RampGround, setPlayLook, setPlaySpeed, type SolidTasks, solidExtents, stopPlaying, unitPalette } from './schedulePlay';
 import { ViewMarks } from './viewMarks';
 import { view } from './look';
 import type { ChunkLevel, DecodedLevels } from './levels';
@@ -246,6 +248,9 @@ export class Viewport {
   /** A unit's route through its path's blocks (0131, S6c), drawn over the solids. */
   private route: THREE.Group | null = null;
   private playPalette: THREE.DataTexture | null = null;
+  /** Ground rolling ramps leave standing, kept as what plays changes (0142), and the way out over it. */
+  private ramps: ReadonlyMap<string, RampGround> | null = null;
+  private wayOut: WayOutLayer | null = null;
   private playColours: readonly number[] = [];
   private copies: THREE.Object3D[] = [];
   private frameWaiters: Array<(timing: FrameTiming) => void> = [];
@@ -835,14 +840,14 @@ export class Viewport {
     const size = this.renderer.getSize(new THREE.Vector2());
     const ratio = this.renderer.getPixelRatio();
     const background = this.scene.background;
-    const uniforms = [play.now, play.hideDone, play.greyAhead, play.part, play.colourBy, play.onlyUnit, play.minSpan, play.glow, play.reach, play.ownWork, lookPicture.look] as { value: number }[];
+    const uniforms = [play.now, play.hideDone, play.greyAhead, play.part, play.colourBy, play.onlyUnit, play.minSpan, play.glow, play.reach, play.ownWork, play.ramps, lookPicture.look] as { value: number }[];
     const held = uniforms.map((u) => u.value);
     const over = this.overlay.visible;
     try {
       this.pictured = camera;
       setPlayLook(ghost ? { ...PLAY_LOOKS.mining, done: 'ghost' } : PLAY_LOOKS.mining);
       setPlaySpeed(0);
-      play.reach.value = 0;
+      play.reach.value = play.ramps.value = 0;
       play.now.value = hour;
       play.ownWork.value = lookPicture.look.value = look ? 1 : 0;
       this.overlay.visible = false;
@@ -1332,6 +1337,7 @@ export class Viewport {
         table = new RisingTable(flags, extents, riseOf);
       }
       const rising = table instanceof RisingTable;
+      if (!rising) table.setRamps(this.ramps);
       table.apply(first.material, flags, this.playPalette);
       group.userData.playing = true;
       group.userData.rising = rising;
@@ -1376,6 +1382,24 @@ export class Viewport {
       this.timePieces(group, table);
     }
     return performance.now() - t0;
+  }
+
+  /** Colours the ground rolling ramps leave standing on what plays, by the clock, from when its strip is started (0142);
+   * none puts it back. */
+  showRamps(rampOf: ReadonlyMap<string, RampGround> | null): void {
+    this.ramps = rampOf;
+    for (const { group, table, material, reachOnly, reachOn } of this.playing) {
+      if (reachOnly || group.userData.rising || !table.setRamps(rampOf)) continue;
+      // Under a reach the play's shader is put back, with this, when the reach goes.
+      if (!reachOn && this.playPalette) table.apply(material, group.userData.flags as SolidFlags, this.playPalette);
+    }
+  }
+
+  /** Draws the trucks' way out over the solids (0142), or none; how many stretches it has. */
+  showWayOut(way: WayOut | null): number {
+    if (!way && !this.wayOut) return 0;
+    if (!this.wayOut) this.overlay.add((this.wayOut = new WayOutLayer()).group);
+    return this.wayOut.show(way, this.origin);
   }
 
   /** Each solid of several tasks on the one released at `now`, for a play in steps. */

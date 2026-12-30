@@ -109,6 +109,8 @@ pub struct ReleaseWhyView {
     pub covered: usize,
     /// How many tasks wait for this one, by needed links.
     pub lets_go: usize,
+    /// The rolling ramp that leaves it standing for good, so there's no task to wait (0142).
+    pub stays: Option<String>,
 }
 
 fn makes_links(rule: &Rule) -> bool {
@@ -148,7 +150,7 @@ fn says(rule: &Rule, levels: &[String]) -> String {
 }
 
 /// The plan's release logic with the rules at `off` left out: the plan's own with none.
-fn logic(held: &SetupCache, plan: &Arc<Plan>, off: &[usize]) -> Result<Released, String> {
+pub(super) fn logic(held: &SetupCache, plan: &Arc<Plan>, off: &[usize]) -> Result<Released, String> {
     if let Some(i) = off.iter().find(|&&i| plan.rules.get(i).is_none_or(|r| !makes_links(r))) {
         return Err(format!("dependency {} can't be left out to try", i + 1));
     }
@@ -258,9 +260,14 @@ pub fn schedule_release_why(held: &SetupCache, project: &Project, id: ObjectId, 
             let mut waits: Vec<ReleaseWaitView> = needed(k).map(|w| ReleaseWaitView { task: plan.task_words(w.on), step: logic.step[w.on], rule: plan.rules[w.rule].name.clone(), lag: w.lag.words() }).collect();
             waits.sort_by_key(|w| std::cmp::Reverse(w.step));
             let made = tasks[k].waits_on.iter().filter(|w| !off.contains(&w.rule)).count();
-            ReleaseWhyView { task: plan.task_words(k), step: logic.step[k], covered: made - waits.len(), waits, lets_go }
+            ReleaseWhyView { task: plan.task_words(k), step: logic.step[k], covered: made - waits.len(), waits, lets_go, stays: None }
         })
         .collect();
     out.sort_by_key(|w| w.step);
+    if plan.ramps.keeps(leaf) {
+        let name = plan.ramps.lines.get(plan.ramps.line[leaf] as usize).map(|l| l.name.clone());
+        let words = plan.words[leaf].iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>().join(" › ");
+        out.insert(0, ReleaseWhyView { task: words, step: 0, waits: Vec::new(), covered: 0, lets_go: 0, stays: name });
+    }
     Ok(out)
 }

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
-import { cantSayDeps, DEP_CELLS, depChoicesAt, depExamples, depsOut, depsToText, depTokens, groupAt, pickedLine, pitsNamed, readDepRows, sameDeps, textToDeps } from '../src/panels/dependencyText.ts';
+import { cantSayDeps, DEP_CELLS, depChoicesAt, depExamples, depsOut, depsToText, depTokens, groupAt, pickedLine, pickedRamp, pitsNamed, readDepRows, sameDeps, textToDeps } from '../src/panels/dependencyText.ts';
 import { nodesOf } from '../src/panels/pathText.ts';
 
 const PITS = { North: ['1', '2', '3', '5'], South: ['S10', 'S20'] };
@@ -205,6 +205,91 @@ test('the colours cover the words and never overlap', () => {
   assert.deepEqual(kinds('North / 1 / B1 / VL before South'), ['top', 'block', 'leaf', 'leaf', 'top']);
 });
 
+test('a rolling ramp, each line the row it makes', () => {
+  const ramp = (down, more = {}) => ({ rule: 'rolling ramp', ramp: 'West', down, ...more });
+  const lines = [
+    ['rolling ramp West: blocks B1 to B3', ramp('blocks B1 to B3')],
+    ['rolling ramp West: North / 1-3, blocks B1 to B3', ramp('blocks B1 to B3', { where: 'pit: North; strip: 1-3' })],
+    ['rolling ramp West: North, South, blocks B3 to B1, then back B2 to B3', ramp('blocks B3 to B1, then back B2 to B3', { where: 'pit: North, South' })],
+    ['rolling ramp West: blocks B3 to B1, then back to B3, at 10 %, lag 2 days', ramp('blocks B3 to B1, then back to B3, at 10 %', { lag: '2 days' })],
+    ['rolling ramp West: from block B1 north-east, at 8.5 %', ramp('from block B1 north-east, at 8.5 %')],
+    ['off: rolling ramp Main haul: blocks B1 to B2', { ...ramp('blocks B1 to B2'), ramp: 'Main haul', on: 'no' }],
+  ];
+  for (const [line, want] of lines) {
+    const [got] = read(line);
+    assert.deepEqual(cells(got), want, line);
+    assert.equal(depsToText([got], CTX), line);
+    assert.equal(cantSayDeps([got], CTX), null);
+  }
+  // Written another way, the same ramp: the grade before the turn, from and to, the words' case and spaces.
+  assert.deepEqual(cells(read('Rolling ramp West:  From block b1  TO b3 , at 10.0%')[0]), ramp('blocks B1 to B3, at 10 %'));
+  assert.deepEqual(cells(read('rolling ramp West: blocks B3 to B1, at 10 %, then back B2 to B3')[0]), ramp('blocks B3 to B1, then back B2 to B3, at 10 %'));
+  assert.deepEqual(cells(read('rolling ramp West: from B1 North East, at 10 %')[0]), ramp('from block B1 north-east, at 10 %'));
+  assert.ok(sameDeps([row('rolling ramp', ramp('from B1 to B3,at 10%'))], [row('rolling ramp', ramp('blocks B1 to B3, at 10 %'))]));
+  assert.ok(sameDeps([row('rolling ramp', ramp('from B1 north east, at 10 %'))], [row('rolling ramp', ramp('from block B1 north-east, at 10 %'))]));
+  assert.ok(!sameDeps([row('rolling ramp', ramp('blocks B1 to B3'))], [row('rolling ramp', ramp('blocks B3 to B1'))]));
+  assert.ok(!sameDeps([row('rolling ramp', ramp('blocks B1 to B3'))], [row('rolling ramp', { ...ramp('blocks B1 to B3'), ramp: 'East' })]));
+  // What the text has no words for keeps the page read only, so nothing is written away.
+  assert.deepEqual(cantSayDeps([row('rolling ramp', { ...ramp('blocks B1 to B3'), within: 'Pit' })], CTX), { row: 0, why: "a rolling ramp doesn't read its within, Pit" });
+});
+
+test('what a rolling ramp refuses, and what it waits for while it is typed', () => {
+  const err = (line, re) => assert.match(said(line).err ?? JSON.stringify(said(line)), re, line);
+  err('rolling ramp : blocks B1 to B3', /give the ramp a name/);
+  err('rolling ramp West: blocks B1 to C9', /C9 isn't a block/);
+  err('rolling ramp West: Nowhere, blocks B1 to B3', /Nowhere isn't a pit/);
+  err('rolling ramp West: North / 1 / B1, blocks B1 to B3', /whole strips, so its place names no block/);
+  err('rolling ramp West: from block B1 up, at 10 %', /up isn't a way/);
+  err('rolling ramp West: from block B1 east, at 10 %, then back B2 to B1', /say the blocks of its first leg/);
+  err('rolling ramp West: blocks B1 to B3, then back B2 to B1, then back B1 to B2', /turns back once/);
+  err('rolling ramp West: blocks B1 to B3, at 60 %', /isn't one a truck goes up/);
+  err('rolling ramp West: blocks B1 to B3, at 10 %, at 8 %', /one grade/);
+  err('rolling ramp West: blocks B1 to B3, sideways', /isn't part of a ramp/);
+  err('rolling ramp West: blocks B1 to B3, lag 50 %', /days or h/);
+  // Turned back the way it was going: put right with one press.
+  err('rolling ramp West: blocks B3 to B1, then back B3 to B2', /goes B3 to B1, so the way back goes the other way/);
+  assert.deepEqual(said('rolling ramp West: blocks B3 to B1, then back B3 to B2, at 10 %').fix.lines, ['rolling ramp West: blocks B3 to B1, then back B2 to B3, at 10 %']);
+
+  // Typed a letter at a time, a ramp is never wrong on the way.
+  for (const whole of ['rolling ramp West: North / 1-3, blocks B1 to B3, then back B2 to B1, at 10 %, lag 2 days', 'rolling ramp West: from block B1 east, at 8.5 %', 'rolling ramp West: blocks B3 to B1, then back to B3'])
+    for (let n = 1; n <= whole.length; n++) {
+      const got = said(whole.slice(0, n));
+      assert.ok(got.kind !== 'err', `${whole.slice(0, n)}: ${got.err}`);
+      if (n === whole.length) assert.equal(got.kind, 'path');
+    }
+});
+
+test('what may come next in a rolling ramp, its colours, and one placed by its two ends', () => {
+  const next = (line, asked = false) => depChoicesAt(line, '', CTX, asked).items.map((c) => c.v);
+  assert.ok(next('roll').includes('rolling ramp '));
+  assert.ok(next('rolling ramp ').includes('West: '));
+  assert.deepEqual(next('rolling ramp West: '), ['blocks ', 'from block ', 'North', 'South']);
+  assert.deepEqual(next('rolling ramp West: North '), ['/ ', ', blocks ']);
+  assert.deepEqual(next('rolling ramp West: North / '), SHOWN.get('Strip'));
+  assert.deepEqual(next('rolling ramp West: North, blocks '), ['B1', 'B2', 'B3']);
+  assert.deepEqual(next('rolling ramp West: blocks B1 '), ['to ']);
+  assert.deepEqual(next('rolling ramp West: blocks B1 to '), ['B1', 'B2', 'B3']);
+  assert.deepEqual(next('rolling ramp West: blocks B1 to B3, '), ['at 10 %', 'then back ', 'lag ']);
+  assert.deepEqual(next('rolling ramp West: blocks B1 to B3, then back '), ['B1', 'B2', 'B3']);
+  assert.ok(next('rolling ramp West: from block B1 ').includes('east, at 10 %'));
+
+  const line = 'rolling ramp West: North, blocks B1 to B3, at 10 %';
+  const got = depTokens(line, CTX.slash).map((t) => [line.slice(t.from, t.to).trim(), t.kind]);
+  assert.deepEqual(got.filter(([, k]) => k === 'word').map(([w]) => w), ['rolling ramp West', 'blocks', 'at 10 %']);
+  assert.deepEqual(got.filter(([, k]) => k === 'block').map(([w]) => w), ['B1 to B3']);
+
+  assert.ok(depExamples(CTX, false).some((e) => e.lines[0] === 'rolling ramp West: blocks B1 to B3'));
+  for (const e of depExamples(CTX, false)) read(e.lines.join('\n'));
+  assert.ok(!depExamples(CTX, true).some((e) => /rolling ramp/.test(e.lines[0])));
+
+  const at = (p, s, b, seam) => [p, s, b, seam];
+  assert.equal(pickedRamp(at('North', '1', 'B1', 'VL'), at('North', '3', 'B3', 'Seam 1'), CTX, []), 'rolling ramp Ramp 1: North, blocks B1 to B3');
+  read(pickedRamp(at('North', '1', 'B1', 'VL'), at('North', '3', 'B3', 'Seam 1'), CTX, []));
+  assert.equal(pickedRamp(at('North', '1', 'B3', 'VL'), at('North', '1', 'B1', 'VL'), CTX, [row('rolling ramp', { ramp: 'ramp 1' })]), 'rolling ramp Ramp 2: North, blocks B3 to B1');
+  assert.equal(pickedRamp(at('North', '1', 'B1', 'VL'), at('North', '3', 'B1', 'Seam 1'), CTX, []), null);
+  assert.equal(pickedRamp(at('North', '1', 'B1', 'VL'), at('South', 'S10', 'B3', 'VL'), CTX, []), null);
+});
+
 // ---- Every dependencies table in the engine's tests ---------------------------------------------------------------------
 
 /** A CSV's rows, quoted cells whole. */
@@ -219,24 +304,19 @@ test("every dependencies table in the engine's tests reads to text and back to t
   // Each table's own words are not to hand, so none is refused for a word it hasn't.
   const { nodes, shown, ...rest } = CTX;
   const ctx = { ...rest, groupings: [...CTX.groupings, 'Area'], processes: ['Waste dig', 'Coal dig', ...CTX.processes] };
+  // The blocks and pits a ramp names are the made-up mines' own, so any is let by.
   let rows = 0, ramps = 0;
   for (const [file, text] of tables) {
     const [columns, ...cellsOf] = csv(text);
     const { rows: all } = readDepRows({ columns: [...columns, 'none'].map((name) => ({ name })), rows: cellsOf }, '');
     const sets = columns.includes('set') ? [...new Set(cellsOf.map((r) => r[columns.indexOf('set')]))].filter(Boolean) : [];
     for (const page of [all, ...sets.map((s) => readDepRows({ columns: columns.map((name) => ({ name })), rows: cellsOf }, s).rows)]) {
-      // A rolling ramp has no words yet (0142, RR2): the pad says so and is read only, so the line is never lost.
-      const ramp = page.findIndex((r) => r.rule === 'rolling ramp');
-      if (ramp >= 0) {
-        assert.deepEqual(cantSayDeps(page, ctx), { row: ramp, why: 'a rolling ramp has no words here yet' });
-        ramps += 1;
-        continue;
-      }
       const said = depsToText(page, ctx), back = textToDeps(said, ctx);
       assert.equal(back.errors + back.parts, 0, `${file}\n${said}\n${JSON.stringify(back.lines)}`);
       assert.ok(sameDeps(back.rows, page), `${file}\n${said}`);
       assert.equal(cantSayDeps(page, ctx), null);
       rows += page.length;
+      ramps += page.filter((r) => r.rule === 'rolling ramp').length;
     }
   }
   assert.ok(rows >= 30, `${rows} rows`);

@@ -1,0 +1,322 @@
+// `--rolling-ramps`: a rolling ramp written and looked at as a planner would (decision 0142), on a made-up pit of four strips
+// of eight 100 m blocks and five 10 m benches, the last of them coal. Down a bench a block from B1, a strip leaves 4 + 3 + 2 +
+// 1 = 10 pieces standing, and the last strip's 10 stay. A mistake said on its line; the line's figures; what it ties and
+// what stays on the pit; made from two picked blocks; its ground and the trucks' way out by step in Release logic and by
+// date in Play, off and on. With `--pictures <folder>`, stills. Counts and timings only.
+// `--rolling-ramps time:<project.zdp>[|the line]`: a ramp line put on any project, on the pit and in Release logic, timed.
+import { EditorView } from '@codemirror/view';
+import type { DockviewApi } from 'dockview-react';
+import { newProject, openProject, projectSummary, type ProjectSummary, runCommand, scheduleRelease, scheduleResults, scheduleSetup, setLayerVisible, tableModel, writePicture } from '../bridge';
+import type { Viewport } from '../viewport/Viewport';
+import { goToHour } from '../workspace/scheduleDate';
+import { focusPart, pickSchedule } from '../workspace/scheduleSide';
+import { showPanel } from '../workspace/Workspace';
+import { frames, setValue } from './sidePlayCheck';
+import { windowPicture } from './windowPicture';
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const q = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+const all = <T extends Element = HTMLElement>(selector: string) => [...document.querySelectorAll<T>(selector)];
+const click = (selector: string) => q<HTMLButtonElement>(selector)?.click();
+const FACES = [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]];
+const [STRIPS, BLOCKS, BENCHES] = [4, 8, 5];
+const LINE = 'rolling ramp West: blocks B1 to B5';
+
+export async function checkRollingRamps(viewport: Viewport, asked: string, log: (line: string) => void, show: (summary: ProjectSummary) => Promise<void> | undefined, dock: () => DockviewApi | null, pick: (ids: string[]) => void, pictures: boolean) {
+  const failed: string[] = [];
+  const results: Record<string, unknown> = {};
+  const expect = (what: string, good: boolean, got?: unknown) => {
+    if (!good) failed.push(got === undefined ? what : `${what}: ${JSON.stringify(got)?.slice(0, 600)}`);
+    log(`rolling ramps: ${good ? 'ok' : 'FAILED'}: ${what}${good || got === undefined ? '' : ` ${JSON.stringify(got)}`}`);
+  };
+  const until = async (test: () => unknown, ms = 10_000) => {
+    const t0 = performance.now();
+    while (!test() && performance.now() - t0 < ms) await wait(10);
+    return !!test();
+  };
+  const picture = async (name: string) => {
+    if (!pictures) return;
+    await wait(500);
+    await writePicture(`rolling-ramps-${name}`, await windowPicture(viewport));
+  };
+  const state = () => q('[data-slot="dependency-pad"]')?.dataset.state ?? '';
+  const editor = () => EditorView.findFromDOM(q('[data-slot="dependency-text"]')!)!;
+  const text = () => editor().state.doc.toString();
+  const said = () => all('[data-slot="dependency-text"] .cm-line').map((l) => l.querySelector('[data-slot="path-pad-said"]')?.textContent ?? '').at(-1) ?? '';
+  const put = (words: string) => {
+    const v = editor(), doc = v.state.toText(words);
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc }, selection: { anchor: doc.length }, userEvent: 'input.paste' });
+    v.focus();
+  };
+  const sheet = (words: string) => all<HTMLButtonElement>('[data-slot="dependencies-sheets"] button').find((b) => b.textContent?.trim() === words)?.click();
+  const caption = () => q('[data-slot="ramp-caption"]');
+  const drawnAt = (at: number) => () => caption()?.dataset.state === 'shown' && Number(caption()?.dataset.at) === at;
+  const goTo = async (step: number) => {
+    setValue(q<HTMLInputElement>('[data-slot="release-slider"]'), String(step), 'input');
+    return until(drawnAt(step), 60_000);
+  };
+
+  const api = dock();
+  if (!api) return { error: 'no dock' };
+
+  if (asked.startsWith('time:')) {
+    const [path, line = 'rolling ramp West: blocks B1 to B40'] = asked.slice(5).split('|');
+    showPanel(api, 'layers');
+    let project = await openProject(path);
+    const id = project.objects.find((o) => o.kind === 'schedule')!.id;
+    // One set of the solids, the ones the schedule digs: a table with its own copy has the pit twice.
+    const { layers } = await scheduleRelease(id, [], null);
+    const own = project.layers.filter((l) => layers.includes(l.id) && / solids$/i.test(l.name)).map((l) => l.id);
+    const shown = own.length ? own : layers;
+    for (const l of project.layers) if (l.visible !== shown.includes(l.id)) project = await setLayerVisible(l.id, !l.visible);
+    await show(project);
+    const big = () => viewport.content.children.filter((g) => g.visible && (g.userData.triangles as number) >= 100_000);
+    await until(() => !big().some((g) => !g.userData.detail), 120_000);
+    // A mine saved with its seams out of order: named top down here, so put by name. Nothing is saved.
+    const of = project.objects.find((o) => o.kind === 'table' && o.name === 'Blocks')?.id;
+    if (of) {
+      const levels = (await tableModel(of)).levels;
+      const last = levels.at(-1)!;
+      await runCommand('table.levels', { table: of, levels: [...levels.slice(0, -1), { ...last, positions: [...(last.positions ?? [])].sort() }] });
+      await show(await projectSummary());
+    }
+    showPanel(api, 'schedule');
+    pickSchedule(id);
+    focusPart(id, 'dependencies');
+    await until(() => q('[data-slot="dependency-text"] .cm-content'), 60_000);
+    await until(() => said(), 60_000);
+    const was = text();
+    // The same view playing before there's a ramp, to compare in one sitting.
+    sheet('Release logic');
+    await until(() => q('[data-slot="release-clock"]')?.dataset.busy === 'no', 60_000);
+    viewport.fitView();
+    await goTo2(Number(q('[data-slot="release-clock"]')?.dataset.steps) * 0.2);
+    click('[data-slot="release-play"]');
+    results.playing_before = await frames(viewport, 5);
+    results.drawn_before = viewport.drawnTriangleCount;
+    click('[data-slot="release-play"]');
+    sheet('Lines');
+    await until(() => q('[data-slot="dependency-text"] .cm-content') && said(), 60_000);
+    let t0 = performance.now();
+    put(`${was}\n${line}`);
+    await until(() => state() !== 'written');
+    // The pause in typing is in it.
+    await until(() => state() === 'written' && /standing/.test(said()), 60_000);
+    results.written_ms = Math.round(performance.now() - t0);
+    results.said = said();
+    await until(() => q('[data-slot="dependency-key"]'), 60_000);
+    await viewport.nextFrame();
+    results.on_the_pit_ms = Math.round(performance.now() - t0);
+    if (!/standing/.test(said())) return { ...results, why: q('[data-slot="dependency-problem"]')?.textContent, failed: ['the line is read'] };
+    // Changed once it's there: the first also reads every solid's floor.
+    t0 = performance.now();
+    put(`${was}\n${line}, lag 1 day`);
+    await until(() => state() !== 'written');
+    await until(() => state() === 'written' && /standing/.test(said()), 60_000);
+    results.changed_ms = Math.round(performance.now() - t0);
+    viewport.fitView();
+    await picture('large-line');
+    t0 = performance.now();
+    sheet('Release logic');
+    await until(() => q('[data-slot="release-clock"]')?.dataset.busy === 'no', 60_000);
+    results.release_ms = Math.round(performance.now() - t0);
+    await until(() => caption()?.dataset.state === 'shown', 60_000);
+    await viewport.nextFrame();
+    results.with_ramps_ms = Math.round(performance.now() - t0);
+    const steps = Number(q('[data-slot="release-clock"]')?.dataset.steps);
+    results.steps = steps;
+    results.asks = [];
+    for (const share of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+      const at = Math.floor(steps * share);
+      await goTo(at);
+      const c = caption()!.dataset;
+      (results.asks as unknown[]).push({ ms: Number(c.ms), digging: Number(c.digging), no_way: Number(c.noWay), legs: Number(c.legs) });
+      if (share === 0.3 || share === 0.7) await picture(`large-release-${share * 100}`);
+    }
+    await goTo(Math.floor(steps * 0.2));
+    results.triangles = viewport.triangleCount;
+    click('[data-slot="release-play"]');
+    results.playing_with = await frames(viewport, 5);
+    results.drawn_with = viewport.drawnTriangleCount;
+    click('[data-slot="release-play"]');
+    click('[data-slot="release-ramps"]');
+    await until(() => !caption());
+    await goTo2(steps * 0.2);
+    click('[data-slot="release-play"]');
+    results.playing_without = await frames(viewport, 5);
+    click('[data-slot="release-play"]');
+    return { ...results, failed };
+  }
+  async function goTo2(step: number) {
+    setValue(q<HTMLInputElement>('[data-slot="release-slider"]'), String(step), 'input');
+    for (let i = 0; i < 3; i++) await viewport.nextFrame();
+  }
+
+  // ---- The pit ----
+  await show(await newProject());
+  const cells: { object: string; attribute: string; value: string }[] = [];
+  const rows: string[] = [];
+  const solids = new Map<string, string>();
+  for (let s = 1; s <= STRIPS; s++)
+    for (let b = 1; b <= BLOCKS; b++)
+      for (let k = 1; k <= BENCHES; k++) {
+        const coal = k === BENCHES;
+        rows.push(`S${s},B${b},H${k},${coal ? '0,70000' : '50000,0'}`);
+        const [x, y, z] = [300_000 + 100 * (b - 1), 7_500_000 + 50 * (s - 1), 200 - 10 * k];
+        const vertices = Array.from({ length: 8 }, (_, c) => [x + (c & 1 ? 100 : 0), y + (c & 2 ? 50 : 0), z + (c & 4 ? 10 : 0)]);
+        const name = `S${s} B${b} H${k}`;
+        const object = (await runCommand('solid.from_mesh', { name, layer: coal ? 'Pit\\coal' : 'Pit\\waste', vertices, triangles: FACES })).record.outputs[0].id;
+        solids.set(name, object);
+        cells.push(...Object.entries({ strip: `S${s}`, block: `B${b}`, horizon: `H${k}`, material: coal ? 'coal' : 'waste' }).map(([attribute, value]) => ({ object, attribute, value })));
+      }
+  await runCommand('object.set_attributes', { cells });
+  const table = async (name: string, csv: string) => (await runCommand('table.import', { name, csv })).record.outputs[0].id;
+  const dug = await table('Reserves', `Strip,Block,Horizon,Waste\\volume (m3),Coal\\tonnes (t)\n${rows.join('\n')}\n`);
+  await runCommand('table.levels', { table: dug, levels: [{ name: 'Strip' }, { name: 'Block' }, { name: 'Horizon' }] });
+  const parts = {
+    processes: await table('Processes', 'process,field,order,digs\nWaste,Waste\\volume,1,yes\nCoal,Coal\\tonnes,2,yes\n'),
+    rates: await table('Rates', 'unit,process,rate\nEX1,Waste,1000\nEX2,Waste,1000\nEX3,Waste,800\nLD1,Coal,1500\n'),
+    equipment: await table('Equipment', 'unit,class,calendar\nEX1,Digger,Site\nEX2,Digger,Site\nEX3,Digger,Site\nLD1,Loader,Site\n'),
+    calendars: await table('Calendars', 'calendar,from,hours\nSite,2027-01-01,24\n'),
+    dependencies: await table('Dependencies', 'rule\ndown the stack\n'),
+  };
+  const id = (await runCommand('schedule.new', { name: 'Base', table: dug, ...parts })).record.outputs.find((o) => o.name === 'Base')?.id ?? '';
+  await show(await projectSummary());
+  showPanel(api, 'schedule');
+  pickSchedule(id);
+  focusPart(id, 'dependencies');
+  if (!(await until(() => q('[data-slot="dependency-text"] .cm-content')))) return { failed: ['Dependencies opens on its lines'] };
+  viewport.fitView();
+  const was = text();
+  const changes = async () => (await projectSummary()).log.len;
+
+  // ---- The line ----
+  let made = await changes();
+  put(`${was}\nrolling ramp West: blocks B1 to B9`);
+  expect("a block the pit hasn't is said on its line and nothing is written", (await until(() => state() === 'errors')) && /B9/.test(said()) && (await changes()) === made, { state: state(), said: said() });
+  await picture('1-mistake');
+  put(`${was}\n${LINE}`);
+  // 10 m a bench over 100 m a block.
+  expect('the line is written, with what it leaves standing and how steep', (await until(() => state() === 'written' && /standing/.test(said()))) && /40 pieces left standing/.test(said()) && /10 % at its steepest/.test(said()) && (await changes()) === made + 1, said());
+  const guide = () => q('[data-slot="dependency-says"]')?.textContent ?? '';
+  expect('the guide says where and how tall', await until(() => /40 pieces left standing in 4 strips, 10 for good.*10 % at its steepest, on S1, its tallest step 10 m/.test(guide())), guide());
+  expect('and offers a grade and a turn back', ['Give it a grade…', 'Turn it back…'].every((w) => all('[data-slot="dependency-act"]').some((b) => b.textContent?.trim() === w)), all('[data-slot="dependency-act"]').map((b) => b.textContent));
+  // Strips 1 to 3's 30 pieces wait; the last strip's 10 stay.
+  expect('what waits by it, what is first and what stays are on the pit', await until(() => q('[data-slot="dependency-key"]') && /30 leaves wait by it, on \d+ more, and 10 stay/.test(document.body.textContent ?? '')), document.body.textContent?.match(/\d+ leaves wait by it[^;]*/)?.[0]);
+  click('[data-slot="dependency-zoom"]');
+  await picture('2-line');
+  put(`${was}\nrolling ramp West: from block B1 east, at 8 %`);
+  await until(() => state() === 'written' && /standing/.test(said()) && !/40 pieces/.test(said()));
+  results.at_8 = said();
+  await picture('3-at-a-grade');
+  put(was);
+  await until(() => state() !== 'written');
+  await until(() => state() === 'written' && text() === was);
+  viewport.fitView();
+
+  // ---- From the pit ----
+  made = await changes();
+  pick([solids.get('S1 B1 H1')!]);
+  await until(() => q('[data-slot="dependency-pick"]')?.dataset.picked === '1');
+  click('[data-slot="dependency-pick-first"]');
+  await until(() => q('[data-slot="dependency-pick"]')?.dataset.stage === 'then' && q('[data-slot="dependency-pick"]')?.dataset.picked === '0');
+  pick([solids.get('S2 B5 H1')!]);
+  await until(() => !q<HTMLButtonElement>('[data-slot="dependency-pick-ramp"]')?.disabled);
+  await picture('4-picked');
+  click('[data-slot="dependency-pick-ramp"]');
+  expect('two blocks picked are a ramp down from one to the other', (await until(() => state() === 'written' && /40 pieces left standing/.test(said()))) && text().split('\n').at(-1) === 'rolling ramp Ramp 1: blocks B1 to B5' && (await changes()) === made + 1, { text: text(), said: said() });
+
+  // ---- Release logic ----
+  sheet('Release logic');
+  expect('Release logic has the ramps on show', await until(() => caption()?.dataset.state === 'shown'), caption()?.dataset.state);
+  const steps = Number(q('[data-slot="release-clock"]')?.dataset.steps);
+  let [least, legs] = [Infinity, 0];
+  let trapped = 0;
+  for (let k = 0; k < steps; k++) {
+    if (!(await goTo(k))) break;
+    trapped += Number(caption()?.dataset.noWay);
+    least = Math.min(least, Number(caption()?.dataset.digging));
+    legs = Math.max(legs, Number(caption()?.dataset.legs));
+  }
+  results.release = { steps, most_legs: legs };
+  expect('every step has something dug and a way out of all of it', trapped === 0 && least > 0 && legs > 0, { trapped, least, legs });
+  await goTo(0);
+  expect('on step 1 the ramp stands in strip 1 alone or with what else is started', /^S1/.test(caption()?.dataset.strips ?? ''), caption()?.dataset.strips);
+  for (const share of [0.3, 0.6]) {
+    await goTo(Math.floor(steps * share));
+    await picture(`5-release-${share * 100}`);
+  }
+  pick([solids.get('S4 B1 H5')!]);
+  expect('a piece that stays says so when picked', await until(() => /left standing by rolling ramp Ramp 1/.test(q('[data-slot="release-why-stays"]')?.textContent ?? '')), q('[data-slot="release-why"]')?.textContent);
+  pick([solids.get('S1 B1 H5')!]);
+  expect('and one that waits, what for', await until(() => /waits? for|waited for/.test(q('[data-slot="release-why-task"]')?.textContent ?? '')), q('[data-slot="release-why"]')?.textContent);
+  await picture('6-picked');
+  pick([]);
+  click('[data-slot="release-ramps"]');
+  expect('Ramps takes them off', await until(() => !caption()));
+  await picture('7-off');
+  click('[data-slot="release-ramps"]');
+  expect('and puts them back', await until(() => caption()?.dataset.state === 'shown'));
+  sheet('Lines');
+
+  // ---- Play ----
+  await runCommand('schedule.run', { schedule: id });
+  await show(await projectSummary());
+  click('[data-slot="scenario-tab"][data-part="play"]');
+  expect('Play has them too', await until(() => q('[data-slot="schedule-timeline"]')?.dataset.visible === 'yes' && caption()?.dataset.state === 'shown', 20_000), caption()?.dataset.state);
+  const end = Number(q('[data-slot="schedule-timeline"]')?.dataset.end);
+  trapped = 0;
+  let most = 0;
+  // By hand, apart from the engine: a block's floor is under what's done from the top down; trucks go a bench at most between
+  // blocks beside each other, along a strip or across, to a block nothing is dug from or a strip's end a bench down.
+  const run = (await scheduleResults(id))!;
+  const place = run.leaves.map((l) => l.map((w) => Number(w.slice(1)) - 1));
+  const byHand = (hour: number) => {
+    const gone = Array.from({ length: STRIPS }, () => Array.from({ length: BLOCKS }, () => Array<boolean>(BENCHES).fill(false)));
+    const digging: number[][] = [];
+    run.tasks.leaf.forEach((leaf, k) => {
+      const [s, b, h] = place[leaf];
+      if (run.tasks.finish[k] <= hour) gone[s][b][h] = true;
+      else if (run.tasks.start[k] <= hour) digging.push([s, b]);
+    });
+    const down = gone.map((strip) => strip.map((h) => (h.includes(false) ? h.indexOf(false) : BENCHES)));
+    const open = down.map((strip) => strip.map((d, b) => d === 0 || (d === 1 && (b === 0 || b === BLOCKS - 1))));
+    for (let more = true; more; ) {
+      more = false;
+      for (let s = 0; s < STRIPS; s++)
+        for (let b = 0; b < BLOCKS; b++)
+          if (!open[s][b] && [[s - 1, b], [s + 1, b], [s, b - 1], [s, b + 1]].some(([p, q]) => open[p]?.[q] && Math.abs(down[p][q] - down[s][b]) <= 1)) open[s][b] = more = true;
+    }
+    return { digging: digging.length, none: digging.filter(([s, b]) => !open[s][b]).length };
+  };
+  const wrong: unknown[] = [];
+  const many = 24;
+  for (let k = 0; k < many; k++) {
+    const hour = Math.round((end * k) / many) + 0.5;
+    goToHour(hour);
+    if (!(await until(drawnAt(hour)))) {
+      failed.push(`the way out at hour ${hour} never came`);
+      break;
+    }
+    const [digging, none] = [Number(caption()?.dataset.digging), Number(caption()?.dataset.noWay)];
+    const hand = byHand(hour);
+    if (hand.digging !== digging || hand.none !== none) wrong.push({ hour, digging, none, hand });
+    trapped += none;
+    most = Math.max(most, digging);
+    if (k === 8 || k === 16) await picture(`8-play-${k}`);
+  }
+  // Nothing here keeps a strip's blocks level as they're dug, so a digger can be let into a hole.
+  results.run = { most_at_once: most, trapped };
+  expect('through the run, what is dug and has no way out is as worked out by hand', wrong.length === 0 && most >= 2 && most <= 4 && trapped > 0, wrong);
+  results.playing = await (async () => {
+    goToHour(end * 0.2);
+    click('[data-slot="timeline-play"]');
+    const f = await frames(viewport, 3);
+    click('[data-slot="timeline-play"]');
+    return f;
+  })();
+  click('[data-slot="show-ramps"]');
+  expect('and Show takes them off', await until(() => !caption()));
+  expect('the check still passes', (await scheduleSetup(id)).check.every((l) => l.ok || !l.refuses));
+  return { ...results, failed };
+}

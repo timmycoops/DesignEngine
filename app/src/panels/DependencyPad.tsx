@@ -12,7 +12,7 @@ import { type RuleLinksView, scheduleLoop, schedulePlaces, type ScheduleSetupVie
 import { Check, PanelButton, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { type DepCtx, depChoicesAt, depExamples, type DepRow, depsOut, depsToText, depTokens, DEP_CELLS, cantSayDeps, groupAt, pickedLine, pickedPlace, pitsNamed, readDepRows, sameDeps, textToDeps } from './dependencyText';
+import { type DepCtx, depChoicesAt, depExamples, type DepRow, depsOut, depsToText, depTokens, DEP_CELLS, cantSayDeps, groupAt, pickedLine, pickedPlace, pickedRamp, pitsNamed, readDepRows, sameDeps, textToDeps } from './dependencyText';
 import { type PadsLeft, padSays, usePadText } from './padText';
 import { type LineMark, type LineSaid, makePathEditor, markLines, type PathEditorHooks, putLines, showChoices } from './pathEditor';
 import { usePathCtx } from './PathPad';
@@ -25,7 +25,9 @@ import type { PathEdit } from './SchedulePath';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 
 /** On the pit: what's finished first, what waits for it, and a loop. */
-export const RULE_COLOURS = { first: 0xf08c00, waits: 0x2563eb, loop: 0xdc2626 };
+export const RULE_COLOURS = { first: 0xf08c00, waits: 0x2563eb, loop: 0xdc2626, stays: 0x7a4a12 };
+/** A ramp steeper than this (per cent) is marked: what a loaded truck is usually given. */
+const STEEP = 10;
 const css = (hex: number) => `#${hex.toString(16).padStart(6, '0')}`;
 
 const same = (a: string | undefined, b: string | undefined) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
@@ -198,7 +200,11 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
   const place = picks.length ? pickedPlace(picks, ctx, by) : null;
   const firstPlace = first ? pickedPlace(first, ctx, by) : null;
   const line = first && picks.length ? pickedLine(first, picks, ctx, by) : null;
-  const writeLine = () => {
+  // Two blocks of a pit, whatever strip each is picked on: a ramp down from one to the other in every strip (0142).
+  const oneBlock = (w: string[][]) => (w.length && blockLevel && new Set(w.map((x) => (x[ctx.levels.indexOf(blockLevel)] ?? '').toLowerCase())).size === 1 ? w[0] : null);
+  const [from, to] = [first && oneBlock(first), oneBlock(picks)];
+  const ramp = from && to ? pickedRamp(from, to, ctx, cells(t, 'ramp').map((ramp) => ({ ramp }) as DepRow)) : null;
+  const writeLine = (line: string | null) => {
     if (!line || !first) return;
     // A set's lines are for its own pits: one that ties others goes where every pit reads it.
     const k = pitLevel ? ctx.levels.indexOf(pitLevel) : -1;
@@ -392,8 +398,11 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
                 <span className="min-w-0 flex-1">
                   <code className="font-mono">{firstPlace}</code> before {picks.length ? <code className="font-mono">{place ?? '…'}</code> : <span className="text-warning">… now pick what waits for it, on the pit</span>}
                 </span>
-                <PanelButton variant="default" disabled={!line} onClick={writeLine} data-slot="dependency-pick-write">
+                <PanelButton variant="default" disabled={!line} onClick={() => writeLine(line)} data-slot="dependency-pick-write">
                   Write the line
+                </PanelButton>
+                <PanelButton disabled={!ramp} onClick={() => writeLine(ramp)} title={ramp ?? 'Pick a block, Finish this first, then another block of the same pit: a ramp left in every strip, down from the first to the second'} data-slot="dependency-pick-ramp">
+                  Write a ramp down to it
                 </PanelButton>
                 <PanelButton variant="ghost" onClick={() => setFirst(null)}>
                   Start again
@@ -415,9 +424,21 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
   );
 }
 
+const tenth = (x: number) => (Math.round(x * 10) / 10).toLocaleString('en-AU');
+
 /** What a line makes, as the check read it. */
 function madeSaid(r: RuleLinksView, by: string): LineSaid[] {
   if (!r.on) return [{ words: 'off', tone: 'said' }];
+  if (r.ramp) {
+    const { pieces, strips, grade, on, step, filled } = r.ramp;
+    // The nearest tenth, as it's written.
+    const steep = grade !== null && Math.round(grade * 10) / 10 > STEEP;
+    return [
+      { words: `${n(pieces)} piece${pieces === 1 ? '' : 's'} left standing`, tone: pieces ? 'count' : 'bad', title: `In ${n(strips)} strip${strips === 1 ? '' : 's'}` },
+      ...(grade !== null ? [{ words: `${tenth(grade)} % at its steepest`, tone: steep ? 'next' : 'count', title: `On ${on}, from the solids' own floors${step === null ? '' : `; its tallest step is ${tenth(step)} m`}${steep ? `. Steeper than ${STEEP} %: a gentler one goes down over more blocks` : ''}` } as LineSaid] : []),
+      ...(filled ? [{ words: `${n(filled)} strip${filled === 1 ? '' : 's'} filled by the nearest`, tone: 'said', title: 'They have no block the line names, so the nearest one there stands for it' } as LineSaid] : []),
+    ];
+  }
   const count: LineSaid | null =
     r.rule === 'hold'
       ? { words: r.links ? `holds ${n(r.links)} task${r.links === 1 ? '' : 's'}` : 'holds nothing', tone: r.links ? 'count' : 'bad' }
@@ -656,6 +677,20 @@ function Pad({
         : { says: 'Switch it off', tip: 'Kept here, and not read', run: () => put(at.row, at.row, [`off: ${lineText.trim()}`], at.row) },
     ];
     if (r?.rule === 'before' && !r.lag) acts.push({ says: 'Add a wait…', tip: 'Days or hours between the one finishing and the other starting', run: () => put(at.row, at.row, [`${lineText.trimEnd()}, lag `], at.row, true) });
+    if (r?.rule === 'rolling ramp') {
+      // A lag is last on the line, so these go on one without.
+      if (!r.lag && !/\bat\s+[\d.]+\s*%/i.test(lineText)) acts.push({ says: 'Give it a grade…', tip: 'Each bench is dug from the block the ramp is far enough down by', run: () => put(at.row, at.row, [`${lineText.trimEnd()}, at `], at.row, true) });
+      if (!r.lag && /\bblocks\b/i.test(lineText) && !/then back/i.test(lineText)) acts.push({ says: 'Turn it back…', tip: 'A switchback: down to a block, then back the other way', run: () => put(at.row, at.row, [`${lineText.trimEnd()}, then back `], at.row, true) });
+      if (made?.on && made.ramp) {
+        const { pieces, strips, stays, grade, on, step } = made.ramp;
+        const count = (k: number, one: string) => `${n(k)} ${one}${k === 1 ? '' : 's'}`;
+        const says = [
+          `${count(pieces, 'piece')} left standing in ${count(strips, 'strip')}${stays ? `, ${n(stays)} for good with no strip after them` : ''}.`,
+          grade !== null ? `${tenth(grade)} % at its steepest, on ${on}${step !== null ? `, its tallest step ${tenth(step)} m` : ''}.` : "How steep it is needs the blocks' solids.",
+        ];
+        return { says: says.join(' '), acts };
+      }
+    }
     const covered = made && made.on && made.needed < made.links && !['hold', 'blast unit'].includes(made.rule);
     const says = [covered ? `${made.needed ? `${n(made.links - made.needed)} of its links are` : 'Every link it makes is'} covered by ${coveredBy(made)}, so a run leaves ${made.needed ? 'those' : 'them'} out and no task moves.` : '', ...(made ? lineGaps(made.gaps).map((g) => `${g}.`) : [])].filter(Boolean).join(' ');
     return { says: says || 'This line:', acts };
@@ -730,6 +765,11 @@ function Pad({
             <span className="flex items-center gap-1">
               <span className="size-2.5 rounded-sm" style={{ background: css(RULE_COLOURS.waits) }} /> {kind === 'hold' ? 'held' : kind === 'blast unit' ? 'in a blast unit' : 'waits'}
             </span>
+            {kind === 'rolling ramp' && (
+              <span className="flex items-center gap-1" title="No strip after it is dug past there">
+                <span className="size-2.5 rounded-sm" style={{ background: css(RULE_COLOURS.stays) }} /> stays
+              </span>
+            )}
             <PanelButton onMouseDown={(e) => e.preventDefault()} onClick={() => zoomTo([...drawn])} title="Takes the view to the blocks this line ties" data-slot="dependency-zoom">
               Zoom to it
             </PanelButton>

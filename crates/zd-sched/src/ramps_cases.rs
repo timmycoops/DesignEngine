@@ -16,7 +16,7 @@ use crate::params::Params;
 use crate::ramps::StripGround;
 use crate::tasks::tests::{find, waits};
 use crate::tasks::{Naming, Plan, plan_tasks_named};
-use crate::way_out::no_way_out;
+use crate::way_out::{Stop, no_way_out, ways_out};
 
 /// Strips of blocks of benches, all numbered from 1, one after another; `there` says which a pit has.
 fn mine(strips: usize, blocks: usize, benches: usize, there: impl Fn(usize, usize, usize) -> bool) -> Table {
@@ -171,6 +171,53 @@ fn a_hole_two_benches_deep_has_no_way_out_and_is_named() {
     // With a neighbour a bench down first there's a step to it.
     dug[row(["1", "1", "1"])] = Some([0.0, 1.0]);
     assert_eq!(no_way_out(&p.ramps, &dug), Vec::<usize>::new());
+}
+
+/// Step 3 of the small mine: strip 1 is a bench down on block 1 and two on blocks 2 and 3, strip 2 a bench down all along.
+/// Block 3's last bench goes on strip 1, and blocks 2 and 3's second bench on strip 2.
+#[test]
+fn the_way_out_goes_up_the_ramp_and_off_the_end_of_the_strip() {
+    let t = whole(2, 3, 3);
+    let p = planned(&t, &lines(3, &[("West", "", "blocks 1 to 3")], &[]), Some(ground(&t, 100.0, &[10.0; 3]))).unwrap();
+    let row = |w: [&str; 3]| (0..p.words.len()).find(|&r| p.words[r] == w).unwrap() as u32;
+    let stop = |w, floor| Stop { leaf: row(w), floor };
+    let dug = by_step(&p);
+    let ways = ways_out(&p.ramps, &dug, 2.0);
+    let mut digging: Vec<_> = ways.digging.iter().map(|d| (d.0, d.1.floor, d.2)).collect();
+    digging.sort_by_key(|d| d.0);
+    assert_eq!(digging, [(row(["1", "3", "3"]), -20.0, true), (row(["2", "2", "2"]), -10.0, true), (row(["2", "3", "2"]), -10.0, true)]);
+    // Along the bench to block 2, a bench up to block 1, and off that end of the strip; not up the wall to strip 2.
+    let [deep, two, one] = [stop(["1", "3", "3"], -20.0), stop(["1", "2", "3"], -20.0), stop(["1", "1", "2"], -10.0)];
+    assert_eq!(ways.legs[..2], [[deep, two], [two, one]]);
+    assert_eq!(ways.ends[0], (Some(two), one, 0.0));
+    // Strip 2's block 3 is at an end already; block 2 is a block from either, and goes out by block 1.
+    let [middle, west, east] = [stop(["2", "2", "2"], -10.0), stop(["2", "1", "2"], -10.0), stop(["2", "3", "2"], -10.0)];
+    assert_eq!(ways.legs[2..], [[middle, west]]);
+    assert_eq!(ways.ends[1..], [(Some(middle), west, 0.0), (Some(middle), east, 0.0)]);
+    // Halfway through a step is the same moment; once all is dug nothing is.
+    assert_eq!(ways_out(&p.ramps, &dug, 2.5), ways);
+    assert_eq!(ways_out(&p.ramps, &dug, 5.0), Default::default());
+    // Strip 1's ramp stands from the first step to the end of the fifth, strip 2's from the second for good.
+    let standing: Vec<_> = p.ramps.standing(&dug).iter().map(|s| (s.ground.len(), s.from, s.until)).collect();
+    assert_eq!(standing, [(3, 0.0, 5.0), (3, 1.0, f64::INFINITY)]);
+}
+
+/// At every step of every mine here, a piece has a way drawn just where the check says there is one.
+#[test]
+fn the_ways_drawn_agree_with_the_check() {
+    let t = whole(4, 12, 5);
+    let one = ramp(&t, 5, "blocks 6 to 4, then back 5 to 6").unwrap();
+    let none = planned(&t, &lines(5, &[], &[]), None).unwrap();
+    for (dug, some) in [(by_step(&one), false), (by_step(&none), true)] {
+        let last = dug.iter().flatten().map(|d| d[1]).fold(0.0, f64::max) as usize;
+        let mut trapped: Vec<usize> = (0..last).flat_map(|k| ways_out(&one.ramps, &dug, k as f64).digging).filter(|d| !d.2).map(|d| d.0 as usize).collect();
+        let mut said = no_way_out(&one.ramps, &dug);
+        trapped.sort_unstable();
+        said.sort_unstable();
+        // The check also looks as a piece's digging ends, when all that ends with it still stands: here the same moment.
+        assert_eq!(trapped, said);
+        assert_eq!(!said.is_empty(), some);
+    }
 }
 
 #[test]

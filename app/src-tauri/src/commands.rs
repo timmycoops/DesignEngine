@@ -1058,6 +1058,48 @@ pub async fn schedule_release_why(schedule: ObjectId, solid: ObjectId, off: Vec<
     .await?
 }
 
+/// Runs a view of a schedule's rolling ramps by the release logic with the rules at `off` left out, or by its run (or a
+/// case's) with none given, off the lock: asked for again and again while it plays (0142). Empty before a run.
+async fn by_dug<T: Send + 'static>(state: State<'_, AppState>, schedule: ObjectId, off: Option<Vec<usize>>, case: Option<String>, view: impl FnOnce(&zd_commands::builtin::SetupCache, &zd_core::Project, zd_commands::builtin::DugIn<'_>) -> Result<Option<T>, String> + Send + 'static) -> Result<Option<T>, String> {
+    use zd_commands::builtin::DugIn;
+    let app = state.app.clone();
+    blocking(move || {
+        let made = match (off, played_case(&app, schedule, case.as_deref())?) {
+            (Some(off), _) => {
+                let (setups, project) = {
+                    let app = app.lock();
+                    live(&app.session, schedule)?;
+                    (app.session.shared_setups(), app.session.shared_project())
+                };
+                view(&setups, &project, DugIn::Steps(&off))
+            }
+            (None, Some(k)) => {
+                let Some(run) = k.traces().results(&k.project, schedule)? else { return Ok(None) };
+                view(&k.setups, &k.project, DugIn::Run(&run))
+            }
+            (None, None) => {
+                let setups = app.lock().session.shared_setups();
+                let (project, Some(run)) = run_off_the_lock(&app, schedule, None)? else { return Ok(None) };
+                view(&setups, &project, DugIn::Run(&run))
+            }
+        };
+        made.map_err(|e| app.lock().session.why_no_schedule_view(schedule, e))
+    })
+    .await?
+}
+
+/// What a schedule's rolling ramps leave standing, on its solids (0142).
+#[tauri::command]
+pub async fn schedule_ramp_ground(schedule: ObjectId, off: Option<Vec<usize>>, case: Option<String>, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::RampGroundView>, String> {
+    by_dug(state, schedule, off, case, move |setups, project, by| zd_commands::builtin::schedule_ramp_ground(setups, project, schedule, by)).await
+}
+
+/// The way out trucks have at a step of the release logic or an hour of the run (0142).
+#[tauri::command]
+pub async fn schedule_way_out(schedule: ObjectId, off: Option<Vec<usize>>, case: Option<String>, at: f64, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::WayOutView>, String> {
+    by_dug(state, schedule, off, case, move |setups, project, by| zd_commands::builtin::schedule_way_out(setups, project, schedule, by, at)).await
+}
+
 /// A unit's path in its order on the scheduled table's solids, for the pit coloured by order and the route (0131).
 #[tauri::command]
 pub async fn schedule_path_order(schedule: ObjectId, unit: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::PathOrderView, String> {
@@ -3710,6 +3752,8 @@ pub struct BenchConfig {
     hauls: bool,
     /// With `--trucks`, the Trucks page driven on a made-up pit (0136, TH2).
     trucks: bool,
+    /// With `--rolling-ramps`, a rolling ramp written and looked at on a made-up pit; `time:<project.zdp>`, timed (0142).
+    rolling_ramps: Option<String>,
     /// With `--deadheads`, a deadhead put on a digger's path on a made-up pit (0141).
     deadheads: bool,
     /// With `--compare <project.zdp>`, Compare, Play it and Make a scenario driven on it (0137, CL3). Counts and timings only.
@@ -3805,6 +3849,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         costs: args.iter().any(|a| a == "--costs"),
         hauls: args.iter().any(|a| a == "--hauls"),
         trucks: args.iter().any(|a| a == "--trucks"),
+        rolling_ramps: args.iter().position(|a| a == "--rolling-ramps").map(|i| args.get(i + 1).filter(|a| a.starts_with("time:")).cloned().unwrap_or_default()),
         deadheads: args.iter().any(|a| a == "--deadheads"),
         compare: args.iter().position(|a| a == "--compare").and_then(|i| args.get(i + 1)).cloned(),
         cases: args.iter().any(|a| a == "--cases"),

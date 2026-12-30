@@ -46,6 +46,7 @@ import { checkColours, timeColours } from './coloursCheck';
 import { checkCosts } from './costsCheck';
 import { checkHauls } from './haulsCheck';
 import { checkDeadheads } from './deadheadCheck';
+import { checkRollingRamps } from './rollingRampCheck';
 import { checkTrucks } from './trucksCheck';
 import { checkCases } from './casesCheck';
 import { checkReports } from './reportCheck';
@@ -125,7 +126,7 @@ export async function runChecks(
       results.lod = await checkLod(viewport, config.lod, log, show);
     } else if (config.section_guide) {
       results.section_guide = await checkSectionGuide(viewport, log, show, section, strings, !!config.pictures);
-    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.plant && !config.washability && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend && !config.dumps && !config.hauls && !config.costs && !config.colours && !config.colours_on && !config.trucks && !config.deadheads && !config.cases && !config.reports && !config.report_pictures && !config.compare) {
+    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.plant && !config.washability && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend && !config.dumps && !config.hauls && !config.costs && !config.colours && !config.colours_on && !config.trucks && !config.deadheads && config.rolling_ramps === null && !config.cases && !config.reports && !config.report_pictures && !config.compare) {
       const take = config.palettes ? takePalettePictures : takePictures;
       results.pictures = await take(viewport, config.surfaces, config.strings, log, show);
     } else if (config.design_lines) {
@@ -168,6 +169,8 @@ export async function runChecks(
       results.costs = await checkCosts(viewport, log, show, dock, !!config.pictures);
     } else if (config.hauls) {
       results.hauls = await checkHauls(viewport, log, show, dock, !!config.pictures);
+    } else if (config.rolling_ramps !== null) {
+      results.rolling_ramps = await checkRollingRamps(viewport, config.rolling_ramps, log, show, dock, pick, !!config.pictures);
     } else if (config.deadheads) {
       results.deadheads = await checkDeadheads(viewport, log, show, dock, !!config.pictures);
     } else if (config.trucks) {

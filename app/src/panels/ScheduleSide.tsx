@@ -29,6 +29,7 @@ import { LayersPanel } from './LayersPanel';
 import { dateWords } from './minedOut';
 import { finishMoved } from './runAgain';
 import { MakeGroups, PeriodNames, ShowGroup, useLiveGround } from './ScheduleGround';
+import { RampCaption, useRamps } from './ScheduleRamps';
 import { PickedAside, ScheduleReports } from './ScheduleReports';
 import { ScheduleSetup } from './SchedulePanel';
 import { ReleaseClock, ReleaseContext, ReleaseOf, useRelease } from './ScheduleRelease';
@@ -541,6 +542,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
   const edges = fixed.finest?.edges ?? [];
 
   const time = useRef(0);
+  const ramps = useRamps(results.id, { off: null, of }, shown && visible, basis, () => time.current);
   const running = useRef(false);
   const [speed, setSpeed] = useState(SPEEDS[0].id);
   const speedRef = useRef(SPEEDS[0].hours(fixed.end));
@@ -716,6 +718,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
           {Math.round(now.fps)} fps
         </span>
       </div>
+      <RampCaption ramps={ramps} className="px-0.5" />
       <RightClickMenu menuFor={() => (of === null ? { kind: 'digger', title: 'Digger', lines: [byDigger.line] } : null)}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5" data-slot="timeline-units">
         {results.units.map((unit, u) => {
@@ -773,7 +776,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
                 </Select>
               </RibbonRow>
             </RibbonGroup>
-            <ShowGroup live={live} say={say} />
+            <ShowGroup live={live} ramps={ramps} say={say} />
             <RibbonGroup name="Follow" slot="schedule-follow-group">
               <RibbonRow>
                 <RibbonButton icon={<MapPin />} pressed={pins} onClick={() => setPins(!pins)} title="Pins: one over each unit, on the block it digs" slot="timeline-pins">

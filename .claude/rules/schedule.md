@@ -26,6 +26,8 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
 - **Rolling ramps** (`ramps.rs`, `way_out.rs`, 0142): pieces of the reserves left standing by a `rolling ramp` line, worked out before
   the tasks. Ramp ground goes by its ramp alone, so a rule that links leaves leaves it out and counts it in `Gaps.ramp`; a
   piece that stays has no task. A ramp's links are ties, as `before`'s are. A way out is looked for, never enforced.
+  `schedule_ramps.rs` gives the pit what's standing and the ways out at a step or date; the view asks for the ground once and the way out as its clock moves
+  (`ScheduleRamps.tsx`, `wayOut.ts`, whose buffers are filled again, never made anew).
 - **What is above what** goes by the table's order where the pit has the seam named somewhere, else by the Names table's
   order top down (`names.rs`), else the table's.
 - **Sets and shared names** (`sets.rs`, `names.rs`) are parts of the scenario, as its groups are. A rule's `set` keeps it
