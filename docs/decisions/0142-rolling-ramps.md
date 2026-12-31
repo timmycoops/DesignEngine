@@ -112,6 +112,7 @@ that wants the opposite (1 link left out); a ramp's own ground apart (9 links); 
 the same ramp has 8 pieces found stuck over 24 dates without it and none with it, worked out again apart from the engine, for 4 % more hours. On the mine of 140,220 pieces it makes
 267,885 links and adds 0.14 s to a check of 2.7 s. On a real pit benched at 4 m, a 10 % ramp from nine starts in four scenarios: 282 to 1,260 pieces stuck without it, 184 to 752 within
 two benches, and within one 24 to 98 from seven of the starts and 460 to 575 from the other two; about 6 % of the links left out within one bench.
+Those two starts are well along the strip, and nine in ten of what's stuck there is the ground left standing behind the ramp's start (the first limit below).
 The screen check makes seven cases
 on its made-up pit and finds the coal left under the last ramp as worked out by hand, 280,000 to 490,000 t.
 
