@@ -110,7 +110,7 @@ export function pastedPositions(typed: string, pasted: string): string {
 /**
  * The orders Levels… puts a list in (0119, Levels… as a table). Each rewrites the list, its order being the order a
  * schedule follows: Natural (`B2` before `B10`), A–Z, Z–A, Reverse, Most rows first, As the data brings them (by the
- * first row holding each, a seam by its place down the blocks, those with none last), Top down for a bench and From the seam model for a seam.
+ * first row holding each, a seam by its place down the blocks' solids, those with none last), Top down for a bench and From the seam model for a seam.
  */
 export type PositionOrder = 'natural' | 'az' | 'za' | 'reverse' | 'rows' | 'data' | 'bench' | 'model';
 
@@ -120,7 +120,7 @@ export const POSITION_ORDERS: { order: PositionOrder; label: string; tip: string
   { order: 'za', label: 'Z–A', tip: 'As words, Z to A' },
   { order: 'reverse', label: 'Reverse', tip: 'The list as it stands, turned end for end' },
   { order: 'rows', label: 'Most rows', tip: 'Most table rows first; those with none last, in their order' },
-  { order: 'data', label: 'As the data brings them', tip: 'In the order the table’s rows first hold them, a seam as the blocks have them top down; those with none last' },
+  { order: 'data', label: 'As the data brings them', tip: 'In the order the table’s rows first hold them, a seam from the top down as its solids are, or as each block lists them with no solids; those with none last' },
 ];
 
 /** What Levels… knows of a position from the table: its rows, and the first row holding it (`null` none, undefined new). */

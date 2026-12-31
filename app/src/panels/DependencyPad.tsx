@@ -426,18 +426,20 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
   );
 }
 
+const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 const tenth = (x: number) => (Math.round(x * 10) / 10).toLocaleString('en-AU');
 
 /** What a line makes, as the check read it. */
 function madeSaid(r: RuleLinksView, by: string): LineSaid[] {
   if (!r.on) return [{ words: 'off', tone: 'said' }];
   if (r.ramp) {
-    const { pieces, strips, grade, on, step, filled } = r.ramp;
+    const { pieces, strips, grade, on, step, filled, doubled } = r.ramp;
     // The nearest tenth, as it's written.
     const steep = grade !== null && Math.round(grade * 10) / 10 > STEEP;
     return [
       { words: `${n(pieces)} piece${pieces === 1 ? '' : 's'} left standing`, tone: pieces ? 'count' : 'bad', title: `In ${n(strips)} strip${strips === 1 ? '' : 's'}` },
       ...(grade !== null ? [{ words: `${tenth(grade)} % at its steepest`, tone: steep ? 'next' : 'count', title: `On ${on}, from the solids' own floors${step === null ? '' : `; its tallest step is ${tenth(step)} m`}${steep ? `. Steeper than ${STEEP} %: a gentler one goes down over more blocks` : ''}` } as LineSaid] : []),
+      ...(doubled ? [{ words: 'blocks double back', tone: 'next', title: `${capital(doubled)}. Number them one way along the strip` } as LineSaid] : []),
       ...(filled ? [{ words: `${n(filled)} strip${filled === 1 ? '' : 's'} filled by the nearest`, tone: 'said', title: 'They have no block the line names, so the nearest one there stands for it' } as LineSaid] : []),
     ];
   }
@@ -686,12 +688,13 @@ function Pad({
       if (made?.on && made.ramp) {
         const of = made.row;
         acts.push({ says: 'Try other first blocks…', tip: 'A case for each block it could start from, to run together and rank', run: () => (setCasesLook({ sheet: 'cases', ramps: { row: of === null ? null : of - 1 } }), focusPart(view.id, 'cases')) });
-        const { pieces, strips, stays, grade, on, step } = made.ramp;
+        const { pieces, strips, stays, grade, on, step, doubled } = made.ramp;
         const count = (k: number, one: string) => `${n(k)} ${one}${k === 1 ? '' : 's'}`;
         const says = [
           `${count(pieces, 'piece')} left standing in ${count(strips, 'strip')}${stays ? `, ${n(stays)} for good with no strip after them` : ''}.`,
-          grade !== null ? `${tenth(grade)} % at its steepest, on ${on}${step !== null ? `, its tallest step ${tenth(step)} m` : ''}.` : "How steep it is needs the blocks' solids.",
-        ];
+          grade !== null ? `${tenth(grade)} % at its steepest, on ${on}${step !== null ? `, its tallest step ${tenth(step)} m` : ''}.` : doubled ? '' : "How steep it is needs the blocks' solids.",
+          doubled ? `${capital(doubled)}.` : '',
+        ].filter(Boolean);
         return { says: says.join(' '), acts };
       }
     }

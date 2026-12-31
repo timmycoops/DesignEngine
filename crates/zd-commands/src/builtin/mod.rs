@@ -196,6 +196,7 @@ pub use solid_values::{NONE as NO_WORD, SolidValues, Values, solid_values};
 pub use schedule_groups::{GroupingView, PlanStringView, PutInGroup, PutInGroupParams, ScheduleGroupsView, leaf_values_by_solid, schedule_groups};
 pub use schedule_dependency_pad::{LoopView, SetDependencies, SetDependenciesParams, schedule_loop, schedule_places};
 pub use schedule_fields::ReportFieldView;
+pub(crate) use schedule_held::heights_of;
 pub use schedule_held::SetupCache;
 pub use schedule_path_edits::{CopyPath, CopyPathParams, PathLineBlocks, PathLineBlocksParams, SavePathRange, SavePathRangeParams, SetPath, SetPathParams, SplitPathLine, SplitPathLineParams};
 pub use schedule_path_pad::{LineFieldView, LineFieldsView, PathWordsView, schedule_line_fields, schedule_path_words};

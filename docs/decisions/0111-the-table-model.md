@@ -284,7 +284,7 @@ released a lower seam first (OB, L, U where the block is OB, U, L). Tim, 30 Dece
   Two seams no block orders stay as first met; where blocks disagree, the more blocks win.
 - **A seam a later run brings goes where the blocks have it** among those listed, not at the end. None already listed moves.
 - **A list already saved is never changed by itself.** The schedule's check says when one is wrong ("Seams in order down
-  the pit"), and doesn't stop a run. It speaks only where the list is exactly the order first met and the blocks have two of
+  the pit"), and doesn't stop a run. *Amended 31 December, below: the solids are asked first.* By the rows alone it speaks only where the list is exactly the order first met and the blocks have two of
   its seams the other way, so one a planner has put in order, or a CSV whose rows aren't top down, isn't questioned.
 - **Levels…, As the data brings them** puts a seam list in the blocks' order, so a saved list is put right with it.
 
@@ -293,3 +293,21 @@ digging OB, U, L (`tests/seam_order.rs`). 130,482 rows of 40 seams: 53 ms to mak
 
 Known limits: rows that aren't top down in their blocks still give a list that isn't; a list that grew over several runs the
 old way may not be told; an older file's lists (before file version 5) are brought up as they always were, then checked.
+
+### By the solids (31 December 2026)
+
+On a real pit the rows weren't top down in their blocks, so the list, the check and the button were all wrong together, and a
+run dug lower seams first with nothing said. Tim, 31 December: "Yep fix both".
+
+- **The check and the button go by the blocks' solids.** In a block, a seam is over another where it's higher at both its top
+  and its floor (by more than 1 cm), taken whole however many benches it's in, so a dip doesn't upset it. Where blocks
+  disagree, the more blocks win. Two seams no block's solids settle go by the rows, as before.
+- **The solids speak whoever made the list**, a planner or a CSV too: the line names one pair, in how many blocks, how many
+  more pairs are the wrong way round, and what to press. It still changes nothing by itself and stops no run.
+- A rolling ramp judges its seams whole in the same way (0142).
+
+Tests: rows upside down in their blocks said and put right; a seam in benches judged whole; one with no solid left where the
+rows have it. 1,605 rows: 44 ms to check the first time, 2 ms after. 141,829 solids: 2.4 s the first time, 61 ms after.
+
+Known limits: a new table's list is still made from its rows, then the check says so. A solid whose table hasn't been run since
+its levels changed matches no row, so it says nothing until the table is run again.

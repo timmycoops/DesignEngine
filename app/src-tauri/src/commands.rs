@@ -2119,8 +2119,9 @@ pub async fn table_model(table: ObjectId, state: State<'_, AppState>) -> Result<
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        match &live(&app.session, table)?.body {
-            zd_core::Body::Table(t) => Ok(zd_commands::reserves_view::table_model(project, t)),
+        let object = live(&app.session, table)?;
+        match &object.body {
+            zd_core::Body::Table(t) => Ok(zd_commands::reserves_view::table_model_of(project, object, t)),
             _ => Err("not a table".to_string()),
         }
     })

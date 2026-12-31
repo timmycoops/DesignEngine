@@ -356,6 +356,37 @@ fn a_ramp_is_refused_where_the_tables_order_down_a_block_isnt_its_solids() {
 }
 
 #[test]
+fn benches_of_dipping_seams_arent_taken_for_a_list_out_of_order() {
+    // Two seams in 10 m benches down a dip: U is dug in benches 100 to 80 and L under it from 90 to 70, up the dip. L's top
+    // bench is wholly over U's lowest, and they're still in order: U is higher at its top and at its floor.
+    let (mut strip, mut block, mut seam, mut bench) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for s in ["1", "2"] {
+        for b in ["1", "2", "3", "4"] {
+            for (k, rl) in [("U", "90"), ("U", "80"), ("U", "70"), ("L", "80"), ("L", "70"), ("L", "60")] {
+                (strip.push(s), block.push(b), seam.push(k), bench.push(rl));
+            }
+        }
+    }
+    let mut t = table(vec![text("Strip", &strip), text("Block", &block), text("Seam", &seam), text("Bench", &bench)]);
+    let n = strip.len();
+    t.columns.push(TableColumn::number("Volume", "m3", vec![Some(1000.0); n]));
+    t.levels = vec![TableLevel::new("Strip"), TableLevel::new("Block"), TableLevel::fixed("Seam", &["U", "L"]), TableLevel::fixed("Bench", &["90", "80", "70", "60"])];
+    t.sync_levels();
+    let of = |v: &str| v.parse::<f64>().unwrap();
+    let ground = |t: &Table, up: f64| {
+        let middle: Vec<_> = (0..n).map(|r| Some([(of(block[r]) - 0.5) * 100.0, of(strip[r]) * 100.0])).collect();
+        let heights: Vec<_> = (0..n).map(|r| { let z = of(bench[r]) + if seam[r] == "L" { up } else { 0.0 }; Some([z + 10.0, z]) }).collect();
+        let reach = |r: usize, way: [f64; 2]| [(of(block[r]) - 1.0) * 100.0, of(block[r]) * 100.0].map(|x| x * way[0] + of(strip[r]) * 100.0 * way[1]);
+        StripGround::new(t, &middle, &heights, |ways| ways.iter().enumerate().map(|(r, w)| w.map(|w| reach(r, w))).collect()).unwrap()
+    };
+    let line = lines(0, &[("West", "", "from block 1 east, at 20 %")], &[]);
+    assert!(planned(&t, &line, Some(ground(&t, 0.0))).is_ok(), "{:?}", planned(&t, &line, Some(ground(&t, 0.0))).err());
+    // The whole of L over the whole of U is a list out of order still.
+    let e = planned(&t, &line, Some(ground(&t, 40.0))).unwrap_err();
+    assert!(e.contains("the table has U above L, and its solids have it below"), "{e}");
+}
+
+#[test]
 fn a_ten_per_cent_switchback_under_thick_overburden_isnt_called_steeper() {
     // 30 m of overburden is under the first leg's end, 20 m down at the end of block 2, so it's dug from the way back,
     // block 5 at 50 m along: what's dug there doesn't count for the first leg, which passes the same blocks sooner.
@@ -366,6 +397,30 @@ fn a_ten_per_cent_switchback_under_thick_overburden_isnt_called_steeper() {
     // The way back is at RL -30 at the far end of block 3, -40 at 4's and -50 at 5's.
     let dug: Vec<String> = (0..p.words.len()).filter(|&r| !p.ramps.holds(r) && p.words[r][0] == "1").map(|r| p.words[r][1..].join("/")).collect();
     assert_eq!(dug, ["3/1", "4/1", "4/2", "5/1", "5/2", "5/3", "6/1", "6/2", "6/3"]);
+}
+
+#[test]
+fn a_strip_whose_block_numbers_double_back_has_no_grade_and_is_named() {
+    // Strip 1's blocks run 1, 2, 3 along it. Strip 2's block 3 is numbered back at the start, over block 1: down three 10 m
+    // benches by there is no distance at all, where a grade was given in the trillions of per cent.
+    let t = whole(2, 3, 3);
+    let back = |of: &[&str]| {
+        let mut g = ground(&t, 100.0, &[10.0; 3]);
+        let words = t.level_words();
+        for r in (0..t.rows()).filter(|&r| of.contains(&words[0][r].as_str()) && words[1][r] == "3") {
+            g.leaves[r].as_mut().unwrap().along = [-100.0, 0.0];
+        }
+        g
+    };
+    let line = |g| planned(&t, &lines(3, &[("West", "", "blocks 1 to 3")], &[]), Some(g)).unwrap().ramps.lines[0].clone();
+    let one = line(back(&["2"]));
+    let (grade, on) = one.grade.clone().unwrap();
+    assert!((grade - 0.1).abs() < 1e-9 && on == "1", "strip 1's is still said: {grade} on {on}");
+    assert_eq!(one.doubled.unwrap().said(), "block 3 is back past block 2 on 2, so the grade there isn't worked out");
+    let both = line(back(&["1", "2"]));
+    assert_eq!((both.grade, both.step), (None, None));
+    assert_eq!(both.doubled.unwrap().said(), "block 3 is back past block 2 on 1, so the grade there isn't worked out, and 1 more strip's blocks double back too");
+    assert_eq!(line(ground(&t, 100.0, &[10.0; 3])).doubled, None);
 }
 
 #[test]

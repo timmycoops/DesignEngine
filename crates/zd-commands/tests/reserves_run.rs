@@ -301,6 +301,26 @@ fn a_block_that_can_t_run_is_left_out_with_why_and_the_rest_go_on() {
 }
 
 #[test]
+fn a_table_run_again_with_no_block_running_says_why() {
+    let mut s = session();
+    let ids = blocks(&mut s, None);
+    let flow = dataflow(&mut s, &["initialise", "in_situ"]);
+    let run = |s: &mut Session, more: serde_json::Value| {
+        let mut p = json!({ "dataflow": flow, "blocks": ids, "stack": STACK, "layer": "reserves" });
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        s.run("reserves.run", p)
+    };
+    let made = created(&run(&mut s, json!({})).unwrap())[0];
+    let before = table(&s, made);
+    // Benches named with no floor to put them in order: a solid of each block, so neither runs.
+    let cells: Vec<_> = [ids[0], ids[4]].iter().map(|id| json!({ "object": id, "attribute": "bench", "value": 20.0 })).collect();
+    s.run("object.set_attributes", json!({ "cells": cells })).unwrap();
+    let e = run(&mut s, json!({ "table": made })).unwrap_err().to_string();
+    assert!(e.contains("ran, so nothing was run again: 2 blocks left out: ") && e.contains("has a bench, 20, but no bench_floor to put it in order"), "{e}");
+    assert_eq!(table(&s, made), before, "refused, the table is as it was");
+}
+
+#[test]
 fn a_step_this_build_doesn_t_have_or_no_stack_is_refused() {
     let mut s = session();
     let ids = blocks(&mut s, None);

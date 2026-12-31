@@ -242,8 +242,32 @@ pub struct RampLine {
     /// one block to the next. None where the solids don't say.
     pub grade: Option<(f64, String)>,
     pub step: Option<f64>,
+    /// The strips whose blocks double back on the way down, which no grade is worked out for.
+    pub doubled: Option<DoublesBack>,
     /// Strips without a block the line names, the nearest there is standing for it.
     pub filled: usize,
+}
+
+/// Strips whose blocks don't run one way on a ramp's way down by their solids: how many, and the first of them, with the
+/// block that's back past the one before it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DoublesBack {
+    pub strips: usize,
+    pub on: String,
+    pub block: String,
+    pub past: String,
+}
+
+impl DoublesBack {
+    /// In a planner's words: `block 12 is back past block 11 on Pit 1 › 7, so its grade isn't worked out`.
+    pub fn said(&self) -> String {
+        let others = match self.strips {
+            0 | 1 => String::new(),
+            2 => ", and 1 more strip's blocks double back too".into(),
+            n => format!(", and {} more strips' blocks double back too", n - 1),
+        };
+        format!("block {} is back past block {} on {}, so the grade there isn't worked out{others}", self.block, self.past, self.on)
+    }
 }
 
 /// A strip's ramp ground and how long it stands, in the unit of the digging it's worked out from.
@@ -593,7 +617,7 @@ fn strips_dug(l: &Levels<'_>, a: &Asked<'_>, digs: &[bool], order_rows: &[usize]
     if pits.is_empty() {
         return Err("it's in no strip that has something to dig".into());
     }
-    if let Some((above, below)) = ground.and_then(|g| pits.iter().find_map(|strips| upside_down(strips, g))) {
+    if let Some((above, below)) = ground.and_then(|g| pits.iter().find_map(|strips| upside_down(l, strips, g))) {
         let k = (l.block + 1..l.levels.len()).find(|&k| l.at[above][k] != l.at[below][k]).unwrap_or(l.levels.len() - 1);
         let on = l.words[above][..=l.block].iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>().join(" › ");
         return Err(format!("in {on} the table has {} above {}, and its solids have it below: put the positions of the table's {} level in order, top down", l.words[above][k], l.words[below][k], l.levels[k]));
@@ -628,11 +652,19 @@ impl RampPits {
     }
 }
 
-/// Two pieces of a block, one under the other in the table's order and wholly over it by their solids.
-fn upside_down(strips: &[Strip], g: &StripGround) -> Option<(usize, usize)> {
-    strips.iter().flat_map(|s| &s.blocks).flat_map(|b| b.1.windows(2)).find_map(|w| {
-        let (above, below) = (g.leaves[w[0]]?, g.leaves[w[1]]?);
-        (below.floor >= above.top && below.top > above.top + REACHED).then_some((w[0], w[1]))
+/// Two neighbours of a block, one under the other in the table's order and wholly over it by their solids. Seams are judged
+/// whole: where they dip, a bench of the lower one up the dip is over a bench of the upper one down it, and rightly under
+/// it in the order.
+fn upside_down(l: &Levels<'_>, strips: &[Strip], g: &StripGround) -> Option<(usize, usize)> {
+    let whole = |leaves: &[usize], r: usize, k: usize| {
+        let own = leaves.iter().filter(|&&x| l.at[x][..=k] == l.at[r][..=k]).filter_map(|&x| g.leaves[x]);
+        own.map(|x| [x.top, x.floor]).reduce(|a, b| [a[0].max(b[0]), a[1].min(b[1])])
+    };
+    strips.iter().flat_map(|s| &s.blocks).find_map(|(_, leaves)| {
+        leaves.windows(2).map(|w| (w[0], w[1])).find(|&(a, b)| {
+            let Some(k) = (l.block + 1..l.levels.len()).find(|&k| l.at[a][k] != l.at[b][k]) else { return false };
+            whole(leaves, a, k).zip(whole(leaves, b, k)).is_some_and(|(above, below)| below[1] >= above[0] && below[0] > above[0] + REACHED)
+        })
     })
 }
 
@@ -723,12 +755,19 @@ fn stand(l: &Levels<'_>, down: &Down, i: usize, strips: &[Strip], ground: Option
                 }
             }
         }
-        if let Some((grade, step)) = ground.and_then(|g| steepest(strip, cut, &legs, *turn, g)) {
-            let on = l.words[strip.blocks[0].1[0]][..=l.strip].join(" › ");
-            if line.grade.as_ref().is_none_or(|g| grade > g.0 + 1e-9) {
-                line.grade = Some((grade, on));
+        let on = || l.words[strip.blocks[0].1[0]][..=l.strip].join(" › ");
+        match ground.map(|g| steepest(strip, cut, &legs, *turn, g)) {
+            Some(Steepness::Even { grade, step }) => {
+                if line.grade.as_ref().is_none_or(|g| grade > g.0 + 1e-9) {
+                    line.grade = Some((grade, on()));
+                }
+                line.step = Some(line.step.map_or(step, |s: f64| s.max(step)));
             }
-            line.step = Some(line.step.map_or(step, |s: f64| s.max(step)));
+            Some(Steepness::DoublesBack { block, past }) => {
+                let first = || DoublesBack { strips: 0, on: on(), block: word[&block].into(), past: word[&past].into() };
+                line.doubled.get_or_insert_with(first).strips += 1;
+            }
+            Some(Steepness::Unsaid) | None => {}
         }
     }
     Ok(())
@@ -739,16 +778,16 @@ fn reach(leaves: &[usize], g: &StripGround) -> Option<[f64; 2]> {
     leaves.iter().filter_map(|&r| g.leaves[r]).map(|x| x.along).reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
 }
 
-/// The blocks of a leg on a strip, each with how far its far end is from the near end of the first; the nearest block
-/// there is where the strip has none on it.
-fn distances(strip: &Strip, leg: &Leg, g: &StripGround) -> Vec<(usize, f64)> {
+/// The blocks of a leg on a strip, each with how far its near and far ends are from the near end of the first; the nearest
+/// block there is where the strip has none on it.
+fn distances(strip: &Strip, leg: &Leg, g: &StripGround) -> Vec<(usize, [f64; 2])> {
     let mut on: Vec<usize> = leg.along(strip.blocks.iter().map(|b| b.0));
     if on.is_empty() {
         on.extend(strip.blocks.iter().map(|b| b.0).min_by_key(|b| b.abs_diff(leg.from)));
     }
     let of = |b: usize| strip.blocks.iter().find(|x| x.0 == b).and_then(|x| reach(&x.1, g));
     let Some(start) = on.first().and_then(|&b| of(b)).map(|e| if leg.up { e[0] } else { e[1] }) else { return Vec::new() };
-    on.into_iter().filter_map(|b| of(b).map(|e| (b, if leg.up { e[1] - start } else { start - e[0] }))).collect()
+    on.into_iter().filter_map(|b| of(b).map(|e| (b, if leg.up { [e[0] - start, e[1] - start] } else { [start - e[1], start - e[0]] }))).collect()
 }
 
 /// What of a strip is dug with it where its ramp goes down at a grade: a yes or no for each block's leaves, and the height
@@ -770,8 +809,8 @@ fn by_grade(l: &Levels<'_>, strip: &Strip, legs: &[Leg], grade: f64, ground: Opt
     let mut heights: Vec<(f64, HashMap<usize, f64>, f64)> = Vec::new();
     for (k, leg) in legs.iter().enumerate() {
         let along = if k == 0 { first.clone() } else { distances(strip, leg, g) };
-        let at: HashMap<usize, f64> = along.iter().map(|&(b, d)| (b, from - grade * d)).collect();
-        let end = from - grade * along.last().expect("a leg has a block on every strip").1;
+        let at: HashMap<usize, f64> = along.iter().map(|&(b, d)| (b, from - grade * d[1])).collect();
+        let end = from - grade * along.last().expect("a leg has a block on every strip").1[1];
         // The strip's own last block of the last leg has to get to its floor.
         if k + 1 == legs.len() {
             let b = along.last().expect("just seen").0;
@@ -819,16 +858,31 @@ pub(crate) fn percent(share: f64) -> String {
     format!("{p}")
 }
 
-/// The steepest even grade that gets from the top of a strip's ramp down to each bench by the far end of the block it's
-/// dug from, and the tallest step from one block to the next.
-fn steepest(strip: &Strip, cut: &[Vec<bool>], legs: &[Leg], turn: Option<f64>, g: &StripGround) -> Option<(f64, f64)> {
+/// How steep a strip's ramp is.
+enum Steepness {
+    /// The steepest even grade that gets from the top of it down to each bench by the far end of the block it's dug from,
+    /// and the tallest step from one block to the next.
+    Even { grade: f64, step: f64 },
+    /// A block on the way that's back past the one before it, so how far along the ramp it is says nothing.
+    DoublesBack { block: usize, past: usize },
+    /// The solids don't say, or it doesn't go down.
+    Unsaid,
+}
+
+fn steepest(strip: &Strip, cut: &[Vec<bool>], legs: &[Leg], turn: Option<f64>, g: &StripGround) -> Steepness {
     let mut start: Option<f64> = None;
     let (mut gone, mut grade, mut step) = (0.0, 0.0f64, 0.0f64);
     let mut last = f64::NAN;
     for (k, leg) in legs.iter().enumerate() {
         let along = distances(strip, leg, g);
+        let mut before: Option<(usize, [f64; 2])> = None;
         for &(b, d) in &along {
-            let at = strip.blocks.iter().position(|x| x.0 == b)?;
+            // Its far end short of the middle of the one before, or of where the ramp starts: skewed ends never are.
+            if let Some((past, _)) = before.filter(|(_, e)| d[1] < (e[0] + e[1]) / 2.0 || d[1] <= 0.0) {
+                return Steepness::DoublesBack { block: b, past };
+            }
+            before = Some((b, d));
+            let at = strip.blocks.iter().position(|x| x.0 == b).expect("one of the strip's");
             let (leaves, cut) = (&strip.blocks[at].1, &cut[at]);
             let from = *start.get_or_insert(leaves.iter().filter_map(|&r| g.leaves[r]).map(|x| x.top).fold(f64::NEG_INFINITY, f64::max));
             if last.is_nan() {
@@ -840,7 +894,7 @@ fn steepest(strip: &Strip, cut: &[Vec<bool>], legs: &[Leg], turn: Option<f64>, g
             let gets = |i: usize| if k + 1 < legs.len() { i < lead && above(i) } else { cut[i] };
             let floor = (0..leaves.len()).filter(|&i| gets(i)).filter_map(|i| g.leaves[leaves[i]]).map(|x| x.floor).fold(f64::INFINITY, f64::min);
             if floor.is_finite() {
-                grade = grade.max((from - floor) / (gone + d).max(1e-9));
+                grade = grade.max((from - floor) / (gone + d[1]).max(1e-9));
                 step = step.max(last - floor);
                 last = floor;
             }
@@ -848,9 +902,10 @@ fn steepest(strip: &Strip, cut: &[Vec<bool>], legs: &[Leg], turn: Option<f64>, g
                 break;
             }
         }
-        gone += along.last()?.1;
+        let Some(end) = along.last() else { return Steepness::Unsaid };
+        gone += end.1[1];
     }
-    (step > 0.0 && grade.is_finite()).then_some((grade, step))
+    if step > 0.0 && grade.is_finite() { Steepness::Even { grade, step } } else { Steepness::Unsaid }
 }
 
 /// A pit's strips as the way out reads them.
