@@ -6,16 +6,15 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { BlendView, TrucksRunTotal } from '@/bridge';
 import { scheduleBlend, scheduleTrucksTotal } from '@/bridge';
-import { Choice, Select } from '@/design-system/kit';
+import { amountsAxis, escaped, inkAt, namesAxis, room, useChart } from '@/design-system/chart';
+import { Card, Choice, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { onTree, treeNow } from '@/workspace/scheduleSide';
-import { cssColour } from './AnalyseView';
-import { BlendCard, escaped, Swatch, TD, TDN, TH, THN, useColours } from './blendKit';
+import { Swatch, TD, TDN, TH, THN, useColours } from './blendKit';
 import { type BlendColours, oneOf, productColour } from './blendSums';
 import { apart, basisWords, byPeriod, type ByPeriod, type Compared, compareRows, figure, productsIn, unlike } from './compareSums';
 import type { BlendLook } from './ScheduleBlend';
-import { useChart } from './ScheduleResults';
 import { kt } from './format';
 
 interface Read {
@@ -99,7 +98,7 @@ export function CompareSheet({ id, name, blend, look, onLook }: { id: string; na
         <p data-slot="compare-one">Only {all[base]?.name} is blended. Copy it on the Scenario page, change what differs and run it, and it has a column here.</p>
       )}
       <div style={{ maxWidth: `${22 + all.length * 12}rem` }}>
-        <BlendCard
+        <Card
           slot="compare-table"
           title="Side by side"
           small={
@@ -157,7 +156,7 @@ export function CompareSheet({ id, name, blend, look, onLook }: { id: string; na
               ))}
             </tbody>
           </table>
-        </BlendCard>
+        </Card>
       </div>
       {other && (
         <>
@@ -183,9 +182,9 @@ export function CompareSheet({ id, name, blend, look, onLook }: { id: string; na
                 const drawn = byPeriod(all[base].view, other.view, p);
                 return (
                   drawn && (
-                    <BlendCard key={p} slot="compare-product" title={<span><Swatch colour={productColour(colours, k)} />{p}</span>} small={`kt a ${oneOf(all[base].view.state.by)}`}>
+                    <Card key={p} slot="compare-product" title={<span><Swatch colour={productColour(colours, k)} />{p}</span>} small={`kt a ${oneOf(all[base].view.state.by)}`}>
                       <ProductLines drawn={drawn} names={[all[base].name, other.name]} product={p} k={k} colours={colours} />
-                    </BlendCard>
+                    </Card>
                   )
                 );
               })}
@@ -202,14 +201,13 @@ function ProductLines({ drawn, names, product, k, colours }: { drawn: ByPeriod; 
   useEffect(() => {
     if (!chart.current || !box.current) return;
     const el = box.current;
-    const muted = cssColour(el, '--muted-foreground', '#777');
-    const line = cssColour(el, '--border', '#ddd');
+    const ink = inkAt(el);
     const one = drawn.labels.length === 1;
     const lines = (name: string, data: (number | null)[], colour: string, dashed: boolean) => ({ type: 'line', name, data, showSymbol: one, symbolSize: 8, lineStyle: { color: colour, width: 2, type: dashed ? 'dashed' : 'solid' }, itemStyle: { color: colour }, z: dashed ? 2 : 3 });
     chart.current.setOption(
       {
         animation: false,
-        grid: { left: 40, right: 10, top: 8, bottom: 22 },
+        grid: room(40),
         tooltip: {
           trigger: 'axis',
           confine: true,
@@ -220,9 +218,9 @@ function ProductLines({ drawn, names, product, k, colours }: { drawn: ByPeriod; 
             return [`<b>${escaped(drawn.labels[n])}</b>`, say(names[0], drawn.base[n]), say(names[1], drawn.other[n])].join('<br/>');
           },
         },
-        xAxis: { type: 'category', data: drawn.labels, axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
-        yAxis: { type: 'value', min: 0, splitNumber: 3, axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => `${(v / 1000).toLocaleString('en-AU')}` }, splitLine: { lineStyle: { color: line } } },
-        series: [lines(names[0], drawn.base, muted, true), lines(names[1], drawn.other, productColour(colours, k), false)],
+        xAxis: namesAxis(ink, drawn.labels),
+        yAxis: amountsAxis(ink, { min: 0, splitNumber: 3, label: { formatter: (v: number) => `${(v / 1000).toLocaleString('en-AU')}` } }),
+        series: [lines(names[0], drawn.base, ink.muted, true), lines(names[1], drawn.other, productColour(colours, k), false)],
       },
       { notMerge: true },
     );

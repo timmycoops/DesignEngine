@@ -7,7 +7,7 @@ import { Focus, Pause, Play, Route, SkipBack, StepBack, StepForward } from 'luci
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three/webgpu';
 import { type ReleaseView, type ReleaseWhyView, scheduleRelease, scheduleReleaseWhy } from '@/bridge';
-import { Check, PanelButton, Select, TextButton } from '@/design-system/kit';
+import { Check, PageHead, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { play, PLAY_LOOKS, setPlayLook, setPlaySpeed, WHEN_RAMP } from '@/viewport/schedulePlay';
 import { useWorkspace } from '@/workspace/context';
@@ -206,10 +206,7 @@ export function ReleasePanel({ onSwitchOff }: { onSwitchOff: ((rows: number[]) =
   const rows = off.map((i) => view?.lines[i]?.row).filter((r): r is number => typeof r === 'number');
   return (
     <div className="flex flex-col gap-2" data-slot="release-panel" data-busy={busy ? 'yes' : 'no'}>
-      <div>
-        <h2 className="text-base font-bold">Release logic</h2>
-        <p className="text-muted-foreground">Every dependency read together, before any equipment: each step does everything released, then sees what that lets go. It has no rates or dates, so a lag moves no step.</p>
-      </div>
+      <PageHead title="Release logic" line="Every dependency read together, before any equipment: each step does everything released, then sees what that lets go. It has no rates or dates, so a lag moves no step." />
       {error && (
         <div className="rounded border border-destructive/40 bg-destructive/5 px-2 py-1 text-destructive" data-slot="release-error">
           {error}

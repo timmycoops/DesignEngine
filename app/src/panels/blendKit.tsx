@@ -1,15 +1,15 @@
 /**
- * What the Blend page's parts share (decision 0135): its cards, boxes, swatches and table looks, and a setup part read
+ * What the Blend page's parts share (decision 0135): its boxes, swatches and table looks, and a setup part read
  * with the columns a blend may write on it.
  */
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { BlendView, ScheduleSetupView, SetupTableView } from '@/bridge';
+import { useChart } from '@/design-system/chart';
 import { CellInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type BlendColours, COLOURS_DARK, COLOURS_LIGHT, type Rows } from './blendSums';
 import { fmt } from './format';
-import { useChart } from './ScheduleResults';
 
 export const PRODUCT_COLUMNS = ['product', 'rank', 'quality', 'at least', 'at most', 'efficiency', 'highest cut', 'least tonnes', 'most tonnes', 'note'];
 export const PRICE_COLUMNS = ['product', 'from', 'price', 'quality', 'base', 'off per 1', 'note'];
@@ -30,18 +30,6 @@ export function rowsFor(t: SetupTableView, columns: readonly string[], next: (t:
   const rows = next({ columns: all, rows: t.rows.map((r) => all.map((_, i) => r[i] ?? '')) });
   const own = all.map((_, i) => i).filter((i) => !t.columns[i]?.calculated);
   return { table: t.id, columns: own.map((i) => all[i].name), rows: rows.map((r) => own.map((i) => r[i] ?? '')) };
-}
-
-export function BlendCard({ title, small, slot, children, flush = false }: { title: ReactNode; small?: ReactNode; slot: string; children: ReactNode; flush?: boolean }) {
-  return (
-    <section className="min-w-0 rounded-md border border-border" data-slot={slot}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-2 font-semibold">
-        {title}
-        {small && <span className="font-normal text-muted-foreground">{small}</span>}
-      </div>
-      <div className={flush ? 'overflow-x-auto' : 'p-3'}>{children}</div>
-    </section>
-  );
 }
 
 export const Swatch = ({ colour }: { colour: string }) => <i className="mr-1.5 inline-block size-2.5 rounded-sm align-[-1px]" style={{ background: colour }} />;
@@ -106,7 +94,6 @@ export function Seconds({ since }: { since: number }) {
   return <>{Math.max(0, Math.round((now - since) / 1000))} s</>;
 }
 
-export const escaped = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
 /** A period chart's room at its left and right. */
 export const LEFT = 52;
 export const RIGHT = 10;

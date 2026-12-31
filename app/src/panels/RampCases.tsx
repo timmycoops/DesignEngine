@@ -5,10 +5,10 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { type CaseRunView, type RampOptions, type RampStart, type ScheduleCasesView, type ScheduleSetupView, scheduleRampOptions, scheduleSetup } from '@/bridge';
-import { Check, Choice, KitDialog, PanelButton, Select } from '@/design-system/kit';
+import { Card, Check, Choice, KitDialog, PanelButton, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { setCasesLook } from '@/workspace/casesSheet';
-import { alike, BlendCard, partOf, rowsFor, TD, TDN, TH, THN } from './blendKit';
+import { alike, partOf, rowsFor, TD, TDN, TH, THN } from './blendKit';
 import { CASE_COLUMNS } from './caseSums';
 import { fmt } from './format';
 import { casesFrom, heldIn, heldWords, rampPairs, standsWords, startName, startsFor, startsToMake, type Way, WAY_WORDS } from './rampSums';
@@ -155,7 +155,7 @@ export function RampsCard({ runs, names, coal }: { runs: [CaseRunView] | [CaseRu
   const processes = [...new Map(runs.flatMap((r) => r.figures?.ramps?.processes ?? []).map((p) => [p.name, p])).values()].filter((p) => !two || coal.some((n) => alike(n, p.name)));
   const several = new Set(pairs.map((p) => p.ramp)).size > 1;
   return (
-    <BlendCard slot="ramps-card" title="The ramps, strip by strip" small={two ? undefined : names[0]} flush>
+    <Card slot="ramps-card" title="The ramps, strip by strip" small={two ? undefined : names[0]} flush>
       <div className="max-h-80 overflow-auto">
         <table className="w-full text-xs">
           <thead>
@@ -192,6 +192,6 @@ export function RampsCard({ runs, names, coal }: { runs: [CaseRunView] | [CaseRu
           </tbody>
         </table>
       </div>
-    </BlendCard>
+    </Card>
   );
 }

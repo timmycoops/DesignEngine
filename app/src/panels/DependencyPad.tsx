@@ -9,7 +9,7 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { type RuleLinksView, scheduleLoop, schedulePlaces, type ScheduleSetupView, type SetupTableView } from '@/bridge';
-import { Check, PanelButton, Select, TextButton, TextInput } from '@/design-system/kit';
+import { Card, Check, PanelButton, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { setCasesLook } from '@/workspace/casesSheet';
 import { useWorkspace } from '@/workspace/context';
@@ -385,7 +385,7 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
             between={!set && sets.length > 0}
             onTaken={() => setIncoming(null)}
           />
-          <section className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-2 py-1.5" data-slot="dependency-pick" data-stage={first ? 'then' : 'first'} data-picked={picks.length}>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-2 py-1.5" data-slot="dependency-pick" data-stage={first ? 'then' : 'first'} data-picked={picks.length}>
             {!first ? (
               <>
                 <b>From the pit</b>
@@ -419,7 +419,7 @@ function Lines({ view, edit, ribbonSlot, asked, looping, drawn, onShow, onLoop, 
                 </Check>
               ))}
             </span>
-          </section>
+          </div>
         </>
       )}
     </div>
@@ -716,7 +716,7 @@ function Pad({
         </PanelButton>
       </div>
       {examples && (
-        <section className="grid gap-1.5 rounded-md border border-border p-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }} data-slot="dependency-example-list">
+        <Card tight slot="dependency-example-list" bodyClassName="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-1.5">
           {depExamples(ctx, between).map((e) => (
             <button key={e.title} type="button" className="flex flex-col gap-1 rounded-md border border-border p-2 text-left hover:bg-muted/60" onClick={() => (putLast(e.lines), setExamples(false))} title="Put under the lines here; Ctrl+Z takes it back" data-slot="dependency-example">
               <b>{e.title}</b>
@@ -728,7 +728,7 @@ function Pad({
               <span className="text-muted-foreground">{e.look}</span>
             </button>
           ))}
-        </section>
+        </Card>
       )}
       {cant && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-warning/50 px-2 py-1" data-slot="dependency-cannot">

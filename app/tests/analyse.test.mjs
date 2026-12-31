@@ -91,7 +91,7 @@ test('a click on a point picks its row, whichever colour it was drawn in', () =>
     points: [{ x: 100, y: 10, by: 0, row: 0 }, { x: 80, y: 16, by: 1, row: 2 }, { x: 300, y: 20, by: 0, row: 3 }],
     colours: ['U', 'L'],
   };
-  const d = drawing(scatter, { text: '#000', muted: '#666', border: '#ddd', series: SERIES_LIGHT });
+  const d = drawing(scatter, { words: '#000', muted: '#666', line: '#ddd', ground: '#fff', series: SERIES_LIGHT });
   assert.deepEqual(d.rowsOf, [[0, 3], [2]]);
   assert.deepEqual(d.option.series.map((s) => s.data), [[[100, 10], [300, 20]], [[80, 16]]]);
   assert.deepEqual(markAt(scatter, d.rowsOf, 0, 1), { series: 0, mark: 3 });
@@ -101,7 +101,7 @@ test('a click on a point picks its row, whichever colour it was drawn in', () =>
 });
 
 test('bars that add up stack; a quality’s sit side by side; colours in fixed order', () => {
-  const look = { text: '#000', muted: '#666', border: '#ddd', series: SERIES_LIGHT };
+  const look = { words: '#000', muted: '#666', line: '#ddd', ground: '#fff', series: SERIES_LIGHT };
   const stacked = drawing(bars, look).option;
   assert.deepEqual(stacked.series.map((s) => s.stack), ['all', 'all']);
   assert.deepEqual(stacked.xAxis.data, ['1', '2', '3']);
@@ -173,7 +173,7 @@ test('Copy numbers: a line’s rows are its first field’s; a scatter gives its
 });
 
 test('a table’s reports are listed by when they were written', () => {
-  assert.equal(reportWhen('Reserves Base table report 2026-12-04 1310'), '2026-12-04 13:10');
-  assert.equal(reportWhen('Reserves Base table report 2026-12-04 1310 2'), '2026-12-04 13:10 2');
-  assert.equal(reportWhen('A table report table report 2026-12-04 0905'), '2026-12-04 09:05', 'a table named with the words in it');
+  assert.equal(reportWhen('Reserves Base table report 2026-12-04 1310'), '4 Dec 2026 13:10');
+  assert.equal(reportWhen('Reserves Base table report 2026-12-04 1310 2'), '4 Dec 2026 13:10 2');
+  assert.equal(reportWhen('A table report table report 2026-12-04 0905'), '4 Dec 2026 09:05', 'a table named with the words in it');
 });

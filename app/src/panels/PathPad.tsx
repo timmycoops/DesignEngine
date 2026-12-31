@@ -7,7 +7,7 @@ import { startCompletion } from '@codemirror/autocomplete';
 import type { EditorView } from '@codemirror/view';
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LineFieldsView, type PathLineView, type PathsView, type RangeView, scheduleLineFields, schedulePathWords, type PathWordsView, type ScheduleSetupView, type SetupTableView } from '@/bridge';
-import { Check, Choice, PanelButton, TextButton } from '@/design-system/kit';
+import { Card, Check, Choice, PanelButton, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { fmt, timeWords } from './format';
@@ -610,7 +610,7 @@ function Pad({
         </Check>
       </div>
       {examples && (
-        <section className="flex flex-col gap-1.5 rounded-md border border-border p-2" data-slot="path-pad-example-list">
+        <Card tight slot="path-pad-example-list" bodyClassName="flex flex-col gap-1.5">
           <span className="text-muted-foreground">One click puts it in place of {unit.name}'s path. Ctrl+Z puts yours back.</span>
           <div className="grid gap-1.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' }}>
             {examplesFor(ctx, examples.field, examples.cut).map((e) => (
@@ -625,7 +625,7 @@ function Pad({
               </button>
             ))}
           </div>
-        </section>
+        </Card>
       )}
       {cant && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-warning/50 px-2 py-1" data-slot="path-pad-cannot">
@@ -683,14 +683,14 @@ function Pad({
       </div>
       {!paths && why && pathLines > 0 && <div className="text-muted-foreground">What each line takes waits for the check: {why}</div>}
       {classText && (
-        <section className="rounded-md border border-dashed border-border px-2 py-1.5" data-slot="path-pad-class">
+        <div className="rounded-md border border-dashed border-border px-2 py-1.5" data-slot="path-pad-class">
           <span className="text-muted-foreground">
             {unit.name} digs its class {unit.cls}'s lines too, by their numbers among its own ({byClass.map((l) => numberSaid(l.line)).join(', ')}). They're changed <TextButton onClick={onTable}>in the table</TextButton>.
           </span>
           {classText.split('\n').map((l, i) => (
             <PathWords key={i} line={l} />
           ))}
-        </section>
+        </div>
       )}
     </div>
   );

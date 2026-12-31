@@ -6,9 +6,9 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BlendView } from '@/bridge';
-import { Choice, PanelButton } from '@/design-system/kit';
+import { Card, Choice, PanelButton } from '@/design-system/kit';
 import { cn } from 'cn';
-import { BlendCard, Swatch, useColours } from './blendKit';
+import { Swatch, useColours } from './blendKit';
 import { type BlendColours, COLOURS_DARK, leadView, oneOf, productColour } from './blendSums';
 import { BOX, boxWords, drawFlow, factsOf, type Flow, type FlowBox, flowOf, type FlowSize, heldWords, sizeOf } from './flowSums';
 import { leadWords } from './runSums';
@@ -66,13 +66,13 @@ export function FlowSheet({ blend: whole, look, onLook }: { blend: BlendView; lo
       )}
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-[min(100%,34rem)] flex-[3]">
-          <BlendCard slot="flow-drawn" title={blend.rated ? 'Pit to trains' : 'Pit to product'} small="width is tonnes; pick a box for its figures" flush>
+          <Card slot="flow-drawn" title={blend.rated ? 'Pit to trains' : 'Pit to product'} small="width is tonnes; pick a box for its figures" flush>
             <Drawn blend={blend} at={at} flow={flow} size={at === null ? sizeOf([flow]) : each} picked={box?.id ?? null} onPick={(id) => onLook({ ...look, box: id })} colours={colours} />
-          </BlendCard>
+          </Card>
         </div>
         {box && (
           <div className="min-w-64 flex-1">
-            <BlendCard slot="flow-box" title={box.name} small={where}>
+            <Card slot="flow-box" title={box.name} small={where}>
               <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1" data-slot="flow-facts" data-box={box.id}>
                 {facts.map((f, n) => (
                   <div key={`${f.words}${n}`} className="contents">
@@ -84,7 +84,7 @@ export function FlowSheet({ blend: whole, look, onLook }: { blend: BlendView; lo
                   </div>
                 ))}
               </dl>
-            </BlendCard>
+            </Card>
           </div>
         )}
       </div>

@@ -4,16 +4,16 @@ import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { type PlantMade, plantMade, type TableModelView } from '../bridge';
-import { KitSheet, PanelButton, type Said, SaidLine, Select } from '@/design-system/kit';
+import { amountsAxis, inkAt, measureAxis, room, useChart } from '@/design-system/chart';
+import { Card, Figure, KitSheet, PanelButton, type Said, SaidLine, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { showParam } from '@/workspace/tablesSide';
 import { SERIES_DARK, SERIES_LIGHT } from './analyse';
-import { BlendCard, picks, TDN, THN } from './blendKit';
+import { picks, TDN, THN } from './blendKit';
 import { fmt } from './format';
 import { DensitiesForm, usePlants } from './PlantForm';
 import { perfectYieldAt, plantChecks, setAt } from './plantSums';
-import { useChart } from './ScheduleResults';
 import { lookOf, onLook, openSheet } from './tableLook';
 import { revisionsOf } from './objectsOnce';
 
@@ -131,10 +131,10 @@ export function PlantSheet({ table, model, focus, run, stale, onClose }: { table
         {made?.ran && made.records === 0 && <p className="text-muted-foreground">No coal here to wash{seam ? ` from seam ${seam}` : ''}.</p>}
         {made?.ran && made.records > 0 && set && (
           <>
-            <BlendCard slot="plant-against" title="Yield against ash" small="% of ROM coal, air dried">
+            <Card slot="plant-against" title="Yield against ash" small="% of ROM coal, air dried">
               <Curve made={made} at={set.density} onPick={setPick} />
-            </BlendCard>
-            <BlendCard slot="plant-each" title="At each density" small={`${fmt(made.records)} records, ${fmt(made.rom)} t ROM coal, air dried`} flush>
+            </Card>
+            <Card slot="plant-each" title="At each density" small={`${fmt(made.records)} records, ${fmt(made.rom)} t ROM coal, air dried`} flush>
               <table className="w-full" data-slot="plant-densities-table">
                 <thead>
                   <tr>
@@ -159,19 +159,19 @@ export function PlantSheet({ table, model, focus, run, stale, onClose }: { table
                   ))}
                 </tbody>
               </table>
-            </BlendCard>
-            <BlendCard slot="plant-set" title={`Set at ${setAt(set.density)}`} small={cutWords(set.cuts)}>
+            </Card>
+            <Card slot="plant-set" title={`Set at ${setAt(set.density)}`} small={cutWords(set.cuts)}>
               <div className="flex flex-wrap gap-6" data-slot="plant-set-at" data-density={setAt(set.density)}>
-                <Big value={`${pc(set.yield)} %`} words="yield" />
-                <Big value={`${pc(set.ash)} %`} words="ash" />
-                {theirs !== null && <Big value={`${pc(theirs)} %`} words="a perfect cut’s yield at that ash" />}
+                <Figure value={`${pc(set.yield)} %`} under>yield</Figure>
+                <Figure value={`${pc(set.ash)} %`} under>ash</Figure>
+                {theirs !== null && <Figure value={`${pc(theirs)} %`} under>a perfect cut’s yield at that ash</Figure>}
               </div>
               {made.fractions.length > 0 && <Kept made={made} kept={set.kept} />}
-            </BlendCard>
+            </Card>
           </>
         )}
         {made?.ran && made.records > 0 && (
-          <BlendCard slot="plant-check" title="Checks">
+          <Card slot="plant-check" title="Checks">
             <ul className="space-y-1.5" data-slot="plant-checks">
               {plantChecks(made).map((c) => (
                 <li key={c.what} className="flex gap-2" data-ok={c.ok ? 'yes' : 'no'}>
@@ -185,7 +185,7 @@ export function PlantSheet({ table, model, focus, run, stale, onClose }: { table
                 </li>
               ))}
             </ul>
-          </BlendCard>
+          </Card>
         )}
       </div>
     </KitSheet>
@@ -193,13 +193,6 @@ export function PlantSheet({ table, model, focus, run, stale, onClose }: { table
 }
 
 const cutWords = (cuts: [number, number] | null) => (cuts ? `it cuts at ${fmt(cuts[0], 2)}${cuts[1] - cuts[0] > 0.005 ? ` to ${fmt(cuts[1], 2)}, by seam` : ''}` : undefined);
-
-const Big = ({ value, words }: { value: string; words: string }) => (
-  <div>
-    <div className="text-lg font-semibold tabular-nums">{value}</div>
-    <div className="text-muted-foreground">{words}</div>
-  </div>
-);
 
 /** How much of each fraction fed the coarse circuit keeps at the density picked: a bar as long as its share of the feed. */
 function Kept({ made, kept }: { made: PlantMade; kept: (number | null)[] }) {
@@ -239,7 +232,7 @@ function Curve({ made, at, onPick }: { made: PlantMade; at: number; onPick: (den
   useEffect(() => {
     if (!chart.current || !box.current) return;
     const colours = box.current.closest('.dark') ? SERIES_DARK : SERIES_LIGHT;
-    const ink = getComputedStyle(box.current).color;
+    const ink = inkAt(box.current);
     const plant = made.at.filter((s) => s.yield !== null && s.ash !== null);
     const line = (name: string, colour: string, points: { density: number; yield: number | null; ash: number | null }[], side: 'top' | 'bottom', lit?: number) => ({
       name,
@@ -250,17 +243,17 @@ function Curve({ made, at, onPick }: { made: PlantMade; at: number; onPick: (den
       data: points.map((p, k) => ({
         value: [p.ash, p.yield, p.density],
         symbolSize: p.density === lit ? 14 : 8,
-        label: { show: k === 0 || k === points.length - 1 || p.density === lit, position: side, formatter: setAt(p.density), color: ink, fontSize: 12 },
+        label: { show: k === 0 || k === points.length - 1 || p.density === lit, position: side, formatter: setAt(p.density), color: ink.words, fontSize: 12 },
       })),
     });
     chart.current.setOption(
       {
         animation: false,
-        grid: { left: 40, right: 16, top: 30, bottom: 34 },
-        legend: { top: 0, left: 36, textStyle: { color: ink, fontSize: 12 }, itemHeight: 8 },
+        grid: room(40, { right: 16, top: 30, bottom: 34 }),
+        legend: { top: 0, left: 36, textStyle: { color: ink.words, fontSize: 12 }, itemHeight: 8 },
         tooltip: { trigger: 'item', formatter: (p: { seriesName: string; value: number[] }) => `${echarts.format.encodeHTML(p.seriesName)} at ${setAt(p.value[2])}<br>${fmt(p.value[1], 1)} % yield, ${fmt(p.value[0], 1)} % ash` },
-        xAxis: { type: 'value', scale: true, name: 'ash %', nameLocation: 'middle', nameGap: 20, nameTextStyle: { color: ink, fontSize: 12 }, axisLabel: { color: ink, fontSize: 12 }, splitLine: { show: false } },
-        yAxis: { type: 'value', scale: true, name: '', axisLabel: { color: ink, fontSize: 12, formatter: '{value} %' }, splitLine: { lineStyle: { color: ink, opacity: 0.15 } } },
+        xAxis: measureAxis(ink, 'ash %', { scale: true, nameGap: 20 }),
+        yAxis: amountsAxis(ink, { scale: true, label: { formatter: '{value} %' } }),
         series: [...(made.perfect.length ? [line('Perfect cut', colours[0], made.perfect, 'top')] : []), line(made.plant.name, colours[1], plant, 'bottom', at)],
       },
       { notMerge: true },

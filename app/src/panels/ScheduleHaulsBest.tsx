@@ -5,9 +5,9 @@
  */
 import { useState, useSyncExternalStore } from 'react';
 import { type HaulsBestView, scheduleHaulsBest, type ScheduleSetupView } from '@/bridge';
-import { Choice, PanelButton } from '@/design-system/kit';
+import { Card, Choice, PanelButton } from '@/design-system/kit';
 import { cn } from 'cn';
-import { BlendCard, Seconds, TD, TDN, TH, THN } from './blendKit';
+import { Seconds, TD, TDN, TH, THN } from './blendKit';
 import { fmt } from './format';
 import { type BestOver, bestLead, bestMonths, moveWords, overs, tooMany } from './haulSums';
 import { Words } from './ScheduleTrucks';
@@ -80,7 +80,7 @@ export function AgainstTheBest({ view, old }: { view: ScheduleSetupView; old: bo
           </p>
           {!best.whole && <p className="max-w-[82ch] text-muted-foreground">{tooMany(best)}</p>}
           {shared.moves.length > 0 && (
-            <BlendCard slot="hauls-best-moves" title="What the best sends elsewhere" small={shared.more ? `the ${fmt(shared.moves.length)} that count most, of ${fmt(shared.moves.length + shared.more)}` : undefined} flush>
+            <Card slot="hauls-best-moves" title="What the best sends elsewhere" small={shared.more ? `the ${fmt(shared.moves.length)} that count most, of ${fmt(shared.moves.length + shared.more)}` : undefined} flush>
               <div className="max-h-80 overflow-auto">
                 <table className="w-full max-w-[52rem] text-xs">
                   <thead>
@@ -113,12 +113,12 @@ export function AgainstTheBest({ view, old }: { view: ScheduleSetupView; old: bo
                   </tbody>
                 </table>
               </div>
-            </BlendCard>
+            </Card>
           )}
           {over === 'months' && (
-            <BlendCard slot="hauls-best-months" title="By month" flush>
+            <Card slot="hauls-best-months" title="By month" flush>
               <div className="max-h-80 overflow-auto">
-                <table className="w-full max-w-[44rem] text-xs">
+                <table className="w-full text-xs">
                   <thead>
                     <tr className="border-b border-border">
                       <th className={TH}>Month</th>
@@ -143,7 +143,7 @@ export function AgainstTheBest({ view, old }: { view: ScheduleSetupView; old: bo
                   </tbody>
                 </table>
               </div>
-            </BlendCard>
+            </Card>
           )}
           <p className="max-w-[82ch] text-muted-foreground">
             {over === 'months' && "Each month is shared as if the others stayed as the run had them. Two months may count on the same room, so taken together they may save less than this. "}

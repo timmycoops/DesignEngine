@@ -6,7 +6,7 @@
 import type { EditorView } from '@codemirror/view';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type NameStacksView, scheduleNameStacks, type ScheduleSetupView, type StackLevelView } from '@/bridge';
-import { Choice, PanelButton, TextInput } from '@/design-system/kit';
+import { Card, Choice, PanelButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import type { DepCtx } from './dependencyText';
@@ -234,7 +234,7 @@ export function NamesPage({
       ) : !level ? (
         <div className="text-muted-foreground">The table has no level under its blocks to name.</div>
       ) : (
-        <section className="flex flex-col gap-2 rounded-md border border-border p-2" data-slot="names-stacks">
+        <Card tight slot="names-stacks" bodyClassName="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <b>What each pit stacks</b>
             {levels.length > 1 && <Choice value={level.level} options={levels.map((l) => l.level)} onChange={setLevel} label="The level whose names are shown" />}
@@ -326,7 +326,7 @@ export function NamesPage({
                 </PanelButton>
               </div>
             ))}
-        </section>
+        </Card>
       )}
     </div>
   );

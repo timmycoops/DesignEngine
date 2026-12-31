@@ -203,7 +203,7 @@ function Checks({ checks, names }: { checks: { step: string; ok: boolean; said: 
         <li key={c.step} className="flex gap-1.5" data-slot="trace-check" data-ok={c.ok ? 'yes' : 'no'}>
           <span className={cn('shrink-0 font-semibold', c.ok ? 'text-ok' : 'text-destructive')}>{c.ok ? '✓' : '✗'}</span>
           <span>
-            <span className="font-medium">{c.step}</span>: {datesSaid(c.said, names)}
+            <span className="font-medium">{datesSaid(c.step, names)}</span>: {datesSaid(c.said, names)}
           </span>
         </li>
       ))}

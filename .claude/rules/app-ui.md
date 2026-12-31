@@ -204,7 +204,11 @@ changes the map here first, in its own decision.
   colours from the tokens in `app.css` (`:root` light, `.dark` dark); the view's colours are read from `view` in
   `viewport/look.ts` when drawn, never from a constant. A part that draws differently in each look reads `useLook`.
   Words in a token's colour read at 4.5 to 1 on the page and on a 15 % tint of themselves, in both looks
-  (`tests/look.test.mjs`). Every chart starts with `CHART_LOOK` (`panels/chartLook.ts`), so its tips follow.
+  (`tests/look.test.mjs`). Every chart starts with `CHART_LOOK` (`design-system/chartParts.ts`), so its tips follow.
+- **Cards, page heads, key figures and charts are shared** (0146): the kit's `Card`, `PageHead` and `Figure`; `useChart`, `inkAt` and
+  the axes, `room` and `tipAt` from `design-system/chart` (from `chartParts` where a sum makes the chart, or a test reads it). A page's
+  boxes are one deep: no box round the page, no card in a card, a column beside the page told by a line. `tests/look.test.mjs` fails a
+  page that makes its own.
 - **Words come in four sizes** (0145): `text-xs` 12 px, `text-sm` 13, `text-base` 15 for a page's title and lead, `text-lg` 18 for a
   figure that stands alone; a chart's words 12. No other size works, and `tests/look.test.mjs` fails one typed in.
 - **A date, a unit and an amount are written by `panels/format.ts`**, never by hand (0145): `dayWords` 31 May 2027, `timeWords`

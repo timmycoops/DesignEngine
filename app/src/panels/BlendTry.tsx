@@ -5,15 +5,14 @@
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { type BlendTries, type BlendView, type ScheduleSetupView, scheduleTryPrices } from '@/bridge';
-import { PanelButton, Select } from '@/design-system/kit';
+import { amountsAxis, escaped, inkAt, namesAxis, room, useChart } from '@/design-system/chart';
+import { Card, PanelButton, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { cssColour } from './AnalyseView';
-import { alike, BlendCard, Box, escaped, Seconds, Swatch, TD, TDN, TH, THN } from './blendKit';
+import { alike, Box, Seconds, Swatch, TD, TDN, TH, THN } from './blendKit';
 import { type BlendColours, productColour } from './blendSums';
 import { noPriceWords, plainNumber, pricesFor, type PriceSheet, tonnePrice, unpriced } from './priceSums';
 import { besideRun } from './scheduleRan';
-import { useChart } from './ScheduleResults';
 import { firstRange, mixStep, mixWords, pricesBetween, standsFor, tryRows } from './trySums';
 import { kt } from './format';
 
@@ -77,7 +76,7 @@ export function TryPrice({ view, blend, products, sheets, colours }: { view: Sch
   const old = t !== null && h.read !== read;
   const instead = standsFor(its);
   return (
-    <BlendCard slot="blend-try" title="Try a price" small="what would be made at five prices, by price; nothing you've typed changes">
+    <Card slot="blend-try" title="Try a price" small="what would be made at five prices, by price; nothing you've typed changes">
       <div className="flex flex-col gap-3" data-slot="blend-try-body" data-busy={h.since === null ? 'no' : 'yes'} data-old={old ? 'yes' : 'no'} data-tried={t ? t.tries.map((x) => x.price).join() : ''}>
         <div className="flex flex-wrap items-center gap-2">
           <Select className="h-6" value={product} onChange={({ target: { value } }) => put(view.id, { product: value, range: null })} aria-label="The product to try prices of" data-slot="blend-try-product">
@@ -114,7 +113,7 @@ export function TryPrice({ view, blend, products, sheets, colours }: { view: Sch
         )}
         {t && <Tried t={t} old={old} products={products} colours={colours} />}
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -173,14 +172,13 @@ function TryLines({ t, colour }: { t: BlendTries; colour: (k: number) => string 
   useEffect(() => {
     if (!chart.current || !box.current) return;
     const el = box.current;
-    const muted = cssColour(el, '--muted-foreground', '#777');
-    const line = cssColour(el, '--border', '#ddd');
+    const ink = inkAt(el);
     const made = (n: number, k: number) => (t.tries[n].rank_kept ? t.tries[n].by_rank : t.tries[n].by_price).made[k];
     chart.current.setOption(
       {
         animation: false,
-        grid: { left: 44, right: 24, top: 24, bottom: 24 },
-        title: { text: 'kt over the run', left: 0, top: 0, textStyle: { color: muted, fontSize: 12, fontWeight: 'normal' } },
+        grid: room(44, { right: 24, top: 24 }),
+        title: { text: 'kt over the run', left: 0, top: 0, textStyle: { color: ink.muted, fontSize: 12, fontWeight: 'normal' } },
         tooltip: {
           trigger: 'axis',
           confine: true,
@@ -189,8 +187,8 @@ function TryLines({ t, colour }: { t: BlendTries; colour: (k: number) => string 
             return n === undefined ? '' : [`<b>${tonnePrice(t.tries[n].price)} a tonne</b>`, ...t.products.map((p, k) => `${escaped(p)}: ${kt(made(n, k))}`)].join('<br/>');
           },
         },
-        xAxis: { type: 'category', boundaryGap: false, data: t.tries.map((x) => tonnePrice(x.price)), axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12 } },
-        yAxis: { type: 'value', min: 0, splitNumber: 3, axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => (v / 1000).toLocaleString('en-AU') }, splitLine: { lineStyle: { color: line } } },
+        xAxis: namesAxis(ink, t.tries.map((x) => tonnePrice(x.price)), { boundaryGap: false }),
+        yAxis: amountsAxis(ink, { min: 0, splitNumber: 3, label: { formatter: (v: number) => (v / 1000).toLocaleString('en-AU') } }),
         series: t.products.map((p, k) => ({ type: 'line', name: p, data: t.tries.map((_, n) => made(n, k)), symbol: 'circle', symbolSize: 8, lineStyle: { color: colours[k], width: 2 }, itemStyle: { color: colours[k] } })),
       },
       { notMerge: true },

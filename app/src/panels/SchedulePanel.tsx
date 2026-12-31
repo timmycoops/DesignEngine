@@ -3,7 +3,7 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, 
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
 import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleLoop, scheduleNamesOnPit, schedulePathMap, scheduleReach, scheduleRunState, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
-import { CellInput, Check, Choice, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
+import { Card, CellInput, Check, Choice, ObjectMenu, ok, PageHead, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
@@ -676,14 +676,14 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
       {portals}
       {tab === 'setup' ? (
         <ReachContext.Provider value={{ asked: reach, ask: setReach, ids: reachIds }}>
-        <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-3">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
           {show === 'equipment' && (
-            <div className="flex w-56 shrink-0 flex-col gap-2 overflow-auto" data-slot="schedule-equipment-left">
+            <div className="flex w-60 shrink-0 flex-col gap-2 overflow-auto border-r border-border p-3" data-slot="schedule-equipment-left">
               <UnitList units={units} picked={picked?.name ?? null} view={view} onPick={setPick} />
               {picked && <NamedRanges view={view} unit={picked} edit={edit} />}
             </div>
           )}
-          <NumberMenu page={cases.page} onAsk={setAsking} className={cn('min-h-0 min-w-0 flex-1 rounded-md border border-border', show === 'reports' ? 'flex overflow-hidden' : 'overflow-auto p-3')} data-slot="schedule-card" data-show={show}>
+          <NumberMenu page={cases.page} onAsk={setAsking} className={cn('min-h-0 min-w-0 flex-1', show === 'reports' ? 'flex overflow-hidden border-t border-border' : 'overflow-auto p-3')} data-slot="schedule-card" data-show={show}>
             {show === 'settings' && <SettingsCard view={view} say={setSaid} />}
             {show === 'equipment' && acrossShown && (
               <AcrossUnits
@@ -803,7 +803,7 @@ function CoverBars({ view, units }: { view: ScheduleSetupView; units: UnitOf[] }
     </span>
   );
   return (
-    <section className="flex flex-col gap-2 rounded-md border border-border p-2" data-slot="cover-bars">
+    <Card tight slot="cover-bars" bodyClassName="flex flex-col gap-2">
       {bars.map((b) => (
         <div key={b.process} className="flex flex-col gap-0.5" data-slot="cover-bars-process" data-process={b.process} data-units={b.units.length}>
           <div>
@@ -847,7 +847,7 @@ function CoverBars({ view, units }: { view: ScheduleSetupView; units: UnitOf[] }
           </div>
         </div>
       ))}
-    </section>
+    </Card>
   );
 }
 
@@ -1081,17 +1081,14 @@ function ProcessRates({ process, unit, rates, edit, view }: { process: string; u
 function PageSplit({ title, line, main, side }: { title: string; line: string; main: ReactNode; side: ReactNode }) {
   return (
     <div className="flex flex-col gap-2" data-slot="schedule-page-split">
-      <div>
-        <h2 className="text-base font-bold">{title}</h2>
-        <p className="text-muted-foreground">{line}</p>
-      </div>
+      <PageHead title={title} line={line} />
       {/* The side card beside the page, or under it when the page is narrow (the pit beside it, the check open). */}
       <div className="@container">
       <div className="flex flex-col items-stretch gap-3 @3xl:flex-row @3xl:items-start">
         <div className="min-w-0 flex-1" data-slot="schedule-page-main">
           {main}
         </div>
-        <aside className="flex w-full shrink-0 flex-col gap-3 rounded-md border border-border p-2 @3xl:w-72" data-slot="schedule-page-side">
+        <aside className="flex w-full shrink-0 flex-col gap-3 border-t border-border pt-3 @3xl:w-72 @3xl:self-stretch @3xl:border-t-0 @3xl:border-l @3xl:pt-0 @3xl:pl-3" data-slot="schedule-page-side">
           {side}
         </aside>
       </div>
@@ -2889,7 +2886,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
 function CheckColumn({ view }: { view: ScheduleSetupView }) {
   const tone = (l: CheckLineView) => (l.ok ? 'border-ok bg-ok/5' : l.refuses ? 'border-destructive bg-destructive/5' : 'border-muted-foreground bg-muted/40');
   return (
-    <aside className="flex w-80 shrink-0 flex-col gap-2 overflow-auto rounded-md border border-border p-3" aria-label="The check before the run" data-slot="schedule-check">
+    <aside className="flex w-80 shrink-0 flex-col gap-2 overflow-auto border-l border-border p-3" aria-label="The check before the run" data-slot="schedule-check">
       <div className="font-semibold">Check before the run</div>
       {view.check.map((l, k) => (
         <div key={k} className={cn('rounded-r-md border-l-[3px] px-2 py-1.5', tone(l))} data-slot="schedule-check-line" data-ok={l.ok ? 'yes' : 'no'} data-refuses={l.refuses ? 'yes' : 'no'} data-part={l.part}>
@@ -3101,8 +3098,7 @@ function CardSection({ title, line, children }: { title: string; line: string; c
 function CardBody({ title, line, children }: { title: string; line: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <h2 className="text-base font-bold">{title}</h2>
-      <p className="text-muted-foreground">{line}</p>
+      <PageHead title={title} line={line} />
       {children}
     </div>
   );

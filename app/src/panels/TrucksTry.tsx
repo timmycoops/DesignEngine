@@ -5,13 +5,12 @@
  */
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { type FleetTries, type ScheduleSetupView, scheduleTryFleet } from '@/bridge';
-import { PanelButton } from '@/design-system/kit';
+import { amountsAxis, inkAt, measureAxis, room, useChart } from '@/design-system/chart';
+import { Card, PanelButton } from '@/design-system/kit';
 import { cn } from 'cn';
-import { cssColour } from './AnalyseView';
-import { BlendCard, Box, Seconds, TD, TDN, TH, THN } from './blendKit';
+import { Box, Seconds, TD, TDN, TH, THN } from './blendKit';
 import { fmt } from './format';
 import { Kept } from './kept';
-import { useChart } from './ScheduleResults';
 import { firstSizes, fleetRows, type FleetSheet, fleetWords, setNumber, sizesBetween, standsIn, triedWords, tryButton } from './truckSums';
 
 const tries = new Kept<FleetTries>();
@@ -35,7 +34,7 @@ export function TryFleet({ view, fleet, read, colour }: { view: ScheduleSetupVie
   const old = !!h?.got && busy === null && h.key !== key;
   const go = () => 'sizes' in asked && void tries.ask(of, key, () => scheduleTryFleet(view.id, fleet.name, share, asked.sizes));
   return (
-    <BlendCard slot="trucks-try" title="Try a fleet" small="what each number of trucks would do, held the whole way; nothing you've set changes">
+    <Card slot="trucks-try" title="Try a fleet" small="what each number of trucks would do, held the whole way; nothing you've set changes">
       <div className="flex flex-col gap-3" data-slot="trucks-try-body" data-busy={busy === null ? 'no' : 'yes'} data-old={old ? 'yes' : 'no'} data-tried={(h?.got?.tries ?? []).map((t) => t.trucks).join()}>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-muted-foreground">from</span>
@@ -66,7 +65,7 @@ export function TryFleet({ view, fleet, read, colour }: { view: ScheduleSetupVie
         )}
         {h?.got && <Tried t={h.got} set={setNumber(fleet)} dim={old || busy !== null} colour={colour} />}
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -121,13 +120,13 @@ function CoalByTrucks({ t, free, colour }: { t: FleetTries; free: number; colour
   useEffect(() => {
     if (!chart.current || !box.current) return;
     const el = box.current;
-    const [muted, line] = [cssColour(el, '--muted-foreground', '#777'), cssColour(el, '--border', '#ddd')];
+    const ink = inkAt(el);
     const at = t.tries.map((x) => [x.trucks ?? 0, (x.coal ?? 0) / 1e6]);
     const ends = [at[0][0], at[at.length - 1][0]];
     chart.current.setOption(
       {
         animation: false,
-        grid: { left: 44, right: 16, top: 10, bottom: 38 },
+        grid: room(44, { right: 16, bottom: 38 }),
         tooltip: {
           trigger: 'axis',
           confine: true,
@@ -136,10 +135,10 @@ function CoalByTrucks({ t, free, colour }: { t: FleetTries; free: number; colour
             return x ? [`<b>${x.trucks} trucks</b>`, `${fmt((x.coal ?? 0) / 1e6, 2)} Mt, ${fmt(free / 1e6, 2)} with no limit`, `Finishes ${triedWords(x)}`].join('<br/>') : '';
           },
         },
-        xAxis: { type: 'value', name: 'trucks, held steady', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: muted, fontSize: 12 }, min: ends[0], max: ends[1], minInterval: 1, axisLabel: { color: muted, fontSize: 12, hideOverlap: true }, axisLine: { lineStyle: { color: line } }, splitLine: { show: false } },
-        yAxis: { type: 'value', scale: true, splitNumber: 3, axisLabel: { color: muted, fontSize: 12 }, splitLine: { lineStyle: { color: line } } },
+        xAxis: measureAxis(ink, 'trucks, held steady', { min: ends[0], max: ends[1], minInterval: 1 }),
+        yAxis: amountsAxis(ink, { scale: true, splitNumber: 3 }),
         series: [
-          { type: 'line', name: 'No limit', data: ends.map((n) => [n, free / 1e6]), symbol: 'none', lineStyle: { color: muted, width: 2, type: 'dashed' }, itemStyle: { color: muted } },
+          { type: 'line', name: 'No limit', data: ends.map((n) => [n, free / 1e6]), symbol: 'none', lineStyle: { color: ink.muted, width: 2, type: 'dashed' }, itemStyle: { color: ink.muted } },
           { type: 'line', name: 'These trucks', data: at, symbol: 'circle', symbolSize: 8, lineStyle: { color: colour, width: 2.5 }, itemStyle: { color: colour } },
         ],
       },

@@ -2,7 +2,7 @@ import { open as openFile } from '@tauri-apps/plugin-dialog';
 import { ArrowDown, ArrowUp, Plus, RefreshCw, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { type BuildView as Build, type CheckResult, joinRuns, objectsAttributes, type PlantOn, type ReadyCheck, type RunStep, type ScheduleReady, tableBuildView, tableModel, type TableModelView, tableScheduleReady, undoMark } from '@/bridge';
-import { Disclosure, FilterInput, IconButton, type Menu, type MenuLine, ok, PanelButton, refused, RightClickMenu, SAID_CLASS, type Said, Select, TextInput } from '@/design-system/kit';
+import { Card, Disclosure, FilterInput, IconButton, type Menu, type MenuLine, ok, PanelButton, refused, RightClickMenu, type Said, SAID_CLASS, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
@@ -54,19 +54,18 @@ export function useBuild(table: string) {
  * whole body, the sheet's own title and line said above it, so only its buttons and what's in it show.
  */
 function Part({ title, line, add, empty, children, slot, bare = false }: { title: string; line: string; add: ReactNode; empty: string | null; children: ReactNode; slot: string; bare?: boolean }) {
+  const body = empty ? <div className="text-muted-foreground" data-slot={`${slot}-empty`}>{empty}</div> : children;
+  if (!bare)
+    return (
+      <Card title={title} small={line} end={add} slot={slot} className="min-h-0">
+        {body}
+      </Card>
+    );
   return (
-    <section className={cn('min-h-0', bare ? 'flex flex-1 flex-col gap-2' : 'rounded border border-border bg-card')} data-slot={slot}>
-      {bare ? (
-        add && <div className="flex flex-wrap items-center gap-1">{add}</div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
-          <span className="text-sm font-semibold">{title}</span>
-          <span className="text-muted-foreground">{line}</span>
-          <span className="ml-auto flex flex-wrap items-center gap-1">{add}</span>
-        </div>
-      )}
-      <div className={cn(bare ? 'min-h-0 flex-1 overflow-auto' : 'px-3 py-2')}>{empty ? <div className="text-muted-foreground" data-slot={`${slot}-empty`}>{empty}</div> : children}</div>
-    </section>
+    <div className="flex min-h-0 flex-1 flex-col gap-2" data-slot={slot}>
+      {add && <div className="flex flex-wrap items-center gap-1">{add}</div>}
+      <div className="min-h-0 flex-1 overflow-auto">{body}</div>
+    </div>
   );
 }
 

@@ -1,11 +1,11 @@
 import { Eraser, FolderInput } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type GroupingView, type ScheduleGroupsView, scheduleGroups } from '@/bridge';
+import { cssColour } from '@/design-system/chart';
 import { Check, ok, PanelButton, refused, RightClickMenu, type Said, Select, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { rlColour } from '@/viewport/rlColour';
 import { useWorkspace } from '@/workspace/context';
-import { cssColour } from './AnalyseView';
 import { useColourThis, useNameFills } from './ColourThis';
 import { placesBy } from './colourSums';
 import { numbered } from './format';
