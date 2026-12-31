@@ -17,12 +17,17 @@
 //!
 //! `where` keeps it to pits and strips. Two rows are two ramps, and a strip digs only what both let it. Nothing here goes
 //! by how near blocks are to each other but the distance along the strip a grade is over.
+//!
+//! A dump's ramp ([`crate::dumps`]) is the same thing upside down: each strip is filled a lift higher at each block, and
+//! what that leaves open over the ramp waits until the next strip is filled to the same lift. So it's worked out here on the
+//! dump turned over: its lifts from the bottom up in place of benches from the top down, its heights the other way
+//! ([`StripGround::turned_over`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use zd_core::Table;
 
-use crate::deps::{Order, Rule};
+use crate::deps::Order;
 use crate::names::Levels;
 use crate::setup::{amount, and};
 use crate::tasks::{Placed, Plan, strip_and_block};
@@ -54,9 +59,12 @@ impl StripGround {
     /// Worked out from where each leaf's solids are: their middle in plan, their top and floor, and how far each
     /// reaches along the way given for it in plan. None where the table has no strips and blocks.
     pub fn new(table: &Table, middle: &[Option<[f64; 2]>], heights: &[Option<[f64; 2]>], reach: impl FnOnce(&[Option<[f64; 2]>]) -> Vec<Option<[f64; 2]>>) -> Option<StripGround> {
-        let levels = table.level_names();
-        let (strip, block) = strip_and_block(&levels).ok()?;
-        let Placed { at, .. } = Placed::of(table, &levels);
+        StripGround::along(table, strip_and_block(&table.level_names()).ok()?, middle, heights, reach)
+    }
+
+    /// The same for a table whose strips and blocks are these levels.
+    pub fn along(table: &Table, (strip, block): (usize, usize), middle: &[Option<[f64; 2]>], heights: &[Option<[f64; 2]>], reach: impl FnOnce(&[Option<[f64; 2]>]) -> Vec<Option<[f64; 2]>>) -> Option<StripGround> {
+        let Placed { at, .. } = Placed::of(table, &table.level_names());
         // Each strip's first and last blocks that have solids, and the way from one to the other.
         type Ends = [(usize, [f64; 2], f64); 2];
         let mut ends: BTreeMap<&[usize], Ends> = BTreeMap::new();
@@ -84,6 +92,37 @@ impl StripGround {
         let along = reach(&way);
         let leaves = (0..at.len()).map(|r| Some(LeafGround { along: along[r]?, top: heights[r]?[0], floor: heights[r]?[1] })).collect();
         Some(StripGround { leaves, way })
+    }
+
+    /// Upside down, as a dump's ramp is worked out: each leaf's floor is its own top, the other way up.
+    pub(crate) fn turned_over(&self) -> StripGround {
+        let over = |x: &LeafGround| LeafGround { along: x.along, top: -x.floor, floor: -x.top };
+        StripGround { leaves: self.leaves.iter().map(|l| l.as_ref().map(over)).collect(), way: self.way.clone() }
+    }
+}
+
+/// The side a ramp is on, for what it says of itself: a pit's goes down and leaves ground standing, a dump's goes up and
+/// leaves room open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Side {
+    Pit,
+    Dump,
+}
+
+impl Side {
+    /// Which way it goes, and the column that says it.
+    fn way(self) -> &'static str {
+        match self {
+            Side::Pit => "down",
+            Side::Dump => "up",
+        }
+    }
+
+    fn whole(self) -> &'static str {
+        match self {
+            Side::Pit => "the pit",
+            Side::Dump => "the dump",
+        }
     }
 }
 
@@ -459,7 +498,9 @@ pub(crate) struct Rolls {
 /// A line to work out: its rule, the leaves of the pits it's in, those its `where` keeps and what it's kept within.
 pub(crate) struct Asked<'a> {
     pub rule: usize,
-    pub of: &'a Rule,
+    pub name: &'a str,
+    pub way: Option<&'a Down>,
+    pub side: Side,
     pub pits: Vec<bool>,
     pub keep: Vec<bool>,
     pub within: Vec<String>,
@@ -525,11 +566,11 @@ pub(crate) fn work_out(l: &Levels<'_>, asked: &[Asked<'_>], digs: &[bool], order
     // Each line's pits, their strips in the order dug.
     let mut pits_of: Vec<Vec<Vec<Strip>>> = Vec::with_capacity(asked.len());
     for (i, a) in asked.iter().enumerate() {
-        let down = a.of.down.as_ref().ok_or_else(|| (a.rule, "say its way down in down, like blocks 1 to 7".to_string()))?;
+        let down = a.way.ok_or_else(|| (a.rule, format!("say its way {0} in {0}, like blocks 1 to 7", a.side.way())))?;
         let pits = strips_dug(l, a, digs, order_rows, ground).map_err(|e| (a.rule, e))?;
-        let mut line = RampLine { rule: a.rule, name: a.of.name.clone(), ..RampLine::default() };
+        let mut line = RampLine { rule: a.rule, name: a.name.to_string(), ..RampLine::default() };
         for strips in &pits {
-            stand(l, down, i, strips, ground, &mut out, &mut line).map_err(|e| (a.rule, e))?;
+            stand(l, a.side, down, i, strips, ground, &mut out, &mut line).map_err(|e| (a.rule, e))?;
         }
         out.lines.push(line);
         pits_of.push(pits);
@@ -603,7 +644,7 @@ pub(crate) fn work_out(l: &Levels<'_>, asked: &[Asked<'_>], digs: &[bool], order
     // The pits, once each, for the way out.
     let mut roads: BTreeMap<usize, (f64, &[Strip])> = BTreeMap::new();
     for (a, pits) in asked.iter().zip(&pits_of) {
-        let grade = a.of.down.as_ref().and_then(|d| d.grade).map_or(ROAD, |g| g.max(ROAD));
+        let grade = a.way.and_then(|d| d.grade).map_or(ROAD, |g| g.max(ROAD));
         for strips in pits {
             let road = roads.entry(strips[0].blocks[0].1[0]).or_insert((grade, strips));
             road.0 = road.0.max(grade);
@@ -622,7 +663,10 @@ fn strips_dug(l: &Levels<'_>, a: &Asked<'_>, digs: &[bool], order_rows: &[usize]
         let (at, k) = (&l.at[r], a.order.rank(&l.words[r][l.strip], l.at[r][l.strip], l.place[l.strip].len()));
         let strip = pits.entry((&at[..l.strip], a.within[r].as_str())).or_default().entry(k).or_insert_with(|| Strip { blocks: Vec::new(), kept: a.keep[r] });
         if strip.kept != a.keep[r] {
-            return Err("a rolling ramp is for whole strips: name pits and strips in where, not blocks or seams".into());
+            return Err(match a.side {
+                Side::Pit => "a rolling ramp is for whole strips: name pits and strips in where, not blocks or seams".into(),
+                Side::Dump => "a rolling ramp is for whole strips: name dumps and strips in dump, not blocks or lifts".to_string(),
+            });
         }
         match strip.blocks.last_mut().filter(|b| b.0 == at[l.block]) {
             Some(b) => b.1.push(r),
@@ -631,12 +675,16 @@ fn strips_dug(l: &Levels<'_>, a: &Asked<'_>, digs: &[bool], order_rows: &[usize]
     }
     let pits: Vec<Vec<Strip>> = pits.into_values().map(|s| s.into_values().collect::<Vec<_>>()).filter(|s| s.iter().any(|s| s.kept)).collect();
     if pits.is_empty() {
-        return Err("it's in no strip that has something to dig".into());
+        return Err(format!("it's in no strip that has {}", if a.side == Side::Pit { "something to dig" } else { "room" }));
     }
     if let Some((above, below)) = ground.and_then(|g| pits.iter().find_map(|strips| upside_down(l, strips, g))) {
         let k = (l.block + 1..l.levels.len()).find(|&k| l.at[above][k] != l.at[below][k]).unwrap_or(l.levels.len() - 1);
         let on = l.words[above][..=l.block].iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>().join(" › ");
-        return Err(format!("in {on} the table has {} above {}, and its solids have it below: put the positions of the table's {} level in order, top down", l.words[above][k], l.words[below][k], l.levels[k]));
+        let (upper, lower, to) = (&l.words[above][k], &l.words[below][k], &l.levels[k]);
+        return Err(match a.side {
+            Side::Pit => format!("in {on} the table has {upper} above {lower}, and its solids have it below: put the positions of the table's {to} level in order, top down"),
+            Side::Dump => format!("in {on} the table fills {upper} before {lower}, and its solids have it on top: put the positions of the dumps table's {to} level in order, bottom up"),
+        });
     }
     Ok(pits)
 }
@@ -661,7 +709,7 @@ impl RampPits {
         let mut out = Ramps { held: vec![false; rows], line: vec![0; rows], ..Ramps::default() };
         let mut line = RampLine::default();
         for strips in &self.0 {
-            stand(l, down, 0, strips, ground, &mut out, &mut line)?;
+            stand(l, Side::Pit, down, 0, strips, ground, &mut out, &mut line)?;
         }
         line.pieces = out.held.iter().filter(|h| **h).count();
         Ok(line)
@@ -685,10 +733,11 @@ fn upside_down(l: &Levels<'_>, strips: &[Strip], g: &StripGround) -> Option<(usi
 }
 
 /// Marks what a line leaves standing in one pit's strips.
-fn stand(l: &Levels<'_>, down: &Down, i: usize, strips: &[Strip], ground: Option<&StripGround>, out: &mut Ramps, line: &mut RampLine) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+fn stand(l: &Levels<'_>, side: Side, down: &Down, i: usize, strips: &[Strip], ground: Option<&StripGround>, out: &mut Ramps, line: &mut RampLine) -> Result<(), String> {
     let kept: Vec<&Strip> = strips.iter().filter(|s| s.kept).collect();
     let any = kept[0].blocks[0].1[0];
-    let pit = if l.strip == 0 { "the pit".to_string() } else { l.words[any][..l.strip].join(" › ") };
+    let pit = if l.strip == 0 { side.whole().to_string() } else { l.words[any][..l.strip].join(" › ") };
     let blocks: BTreeSet<usize> = kept.iter().flat_map(|s| s.blocks.iter().map(|b| b.0)).collect();
     let word: HashMap<usize, &str> = kept.iter().flat_map(|s| &s.blocks).map(|b| (b.0, l.words[b.1[0]][l.block].as_str())).collect();
     let block = |w: &str| {
@@ -711,7 +760,7 @@ fn stand(l: &Levels<'_>, down: &Down, i: usize, strips: &[Strip], ground: Option
             }
             legs.push(Leg { from, to: if with > 0.0 { last } else { first }, up: with > 0.0 });
         }
-        (None, None) => return Err("say its way down in down, like blocks 1 to 7".into()),
+        (None, None) => return Err(format!("say its way {0} in {0}, like blocks 1 to 7", side.way())),
     }
     if let Some((from, to)) = &down.back {
         let turn = legs[0];
@@ -731,7 +780,7 @@ fn stand(l: &Levels<'_>, down: &Down, i: usize, strips: &[Strip], ground: Option
     match down.grade {
         Some(grade) => {
             for strip in &kept {
-                cut_all.push(by_grade(l, strip, &legs, grade, ground)?);
+                cut_all.push(by_grade(l, side, strip, &legs, grade, ground)?);
             }
         }
         None => {
@@ -746,7 +795,12 @@ fn stand(l: &Levels<'_>, down: &Down, i: usize, strips: &[Strip], ground: Option
                     Some(b) => format!("end it at {} {}", l.levels[l.block], word[b]),
                     None => "there aren't enough blocks that way, so turn it back or give it a grade".to_string(),
                 };
-                return Err(format!("it goes down {} bench{} and {pit} has {}: {fix}", steps.len(), if steps.len() == 1 { "" } else { "es" }, benches.len()));
+                let n = steps.len();
+                let each = match side {
+                    Side::Pit => format!("down {n} bench{}", if n == 1 { "" } else { "es" }),
+                    Side::Dump => format!("up {n} lift{}", if n == 1 { "" } else { "s" }),
+                };
+                return Err(format!("it goes {each} and {pit} has {}: {fix}", benches.len()));
             }
             // How many blocks behind its start the way down there has come, by the block.
             let back = if legs.len() == 1 { legs[0].behind(blocks.iter().copied()) } else { None };
@@ -823,10 +877,10 @@ fn distances(strip: &Strip, leg: &Leg, g: &StripGround) -> Vec<(usize, [f64; 2])
 
 /// What of a strip is dug with it where its ramp goes down at a grade: a yes or no for each block's leaves, and the height
 /// it turns back at where it does.
-fn by_grade(l: &Levels<'_>, strip: &Strip, legs: &[Leg], grade: f64, ground: Option<&StripGround>) -> Result<(Vec<Vec<bool>>, Option<f64>), String> {
+fn by_grade(l: &Levels<'_>, side: Side, strip: &Strip, legs: &[Leg], grade: f64, ground: Option<&StripGround>) -> Result<(Vec<Vec<bool>>, Option<f64>), String> {
     let said = |r: usize, to: usize| l.words[r][..=to].iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>().join(" › ");
     let leaves = || strip.blocks.iter().flat_map(|b| b.1.iter().copied());
-    let none = |r: usize| format!("a grade is worked out from the blocks' solids, and {} has none in the project: say the blocks it goes down instead, like blocks 1 to 7", said(r, l.levels.len() - 1));
+    let none = |r: usize| format!("a grade is worked out from the blocks' solids, and {} has none in the project: say the blocks it goes {} instead, like blocks 1 to 7", said(r, l.levels.len() - 1), side.way());
     let g = ground.ok_or_else(|| none(leaves().next().expect("a strip has leaves")))?;
     if let Some(r) = leaves().find(|&r| g.leaves[r].is_none()) {
         return Err(none(r));
@@ -847,7 +901,8 @@ fn by_grade(l: &Levels<'_>, strip: &Strip, legs: &[Leg], grade: f64, ground: Opt
             let b = along.last().expect("just seen").0;
             let floor = strip.blocks.iter().find(|x| x.0 == b).expect("one of them").1.iter().map(|&r| of(r).floor).fold(f64::INFINITY, f64::min);
             if floor < end - REACHED {
-                return Err(format!("at {} % it's {:.0} m down by {} {} of {on_strip}, and the floor there is {:.0} m down: make it steeper or longer, or turn it back", percent(grade), start - end, l.levels[l.block], l.words[strip.blocks.iter().find(|x| x.0 == b).expect("one of them").1[0]][l.block], start - floor));
+                let (way, end_of) = if side == Side::Pit { ("down", "floor") } else { ("up", "top") };
+                return Err(format!("at {} % it's {:.0} m {way} by {} {} of {on_strip}, and the {end_of} there is {:.0} m {way}: make it steeper or longer, or turn it back", percent(grade), start - end, l.levels[l.block], l.words[strip.blocks.iter().find(|x| x.0 == b).expect("one of them").1[0]][l.block], start - floor));
             }
         }
         heights.push((from, at, end));

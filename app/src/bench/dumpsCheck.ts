@@ -213,6 +213,29 @@ export async function checkDumps(viewport: Viewport, log: (line: string) => void
   await show(await undo());
   expect('undone, it is as run again', await until(() => mark() === 'Dumps✓' && page().stale === ''), { mark: mark(), stale: page().stale });
 
+  // A ramp up the dumps (0142): these lifts have no blocks for one; a table of four blocks a strip, three lifts high, does.
+  showDumpsSheet('releases');
+  expect('no ramp is offered in dumps with no blocks', await until(() => q<HTMLButtonElement>('[data-slot="dumps-add-ramp"]')?.disabled === true));
+  const cut = ['Strip,Block,Lift,room (m3)'];
+  for (let k = 0; k < STRIPS * 12; k++) cut.push(`S${Math.floor(k / 12) + 1},D${(Math.floor(k / 3) % 4) + 1},L${(k % 3) + 1},100000`);
+  const blocks = await table('Spoil in blocks', `${cut.join('\n')}\n`);
+  await runCommand('table.levels', { table: blocks, levels: [{ name: 'Strip' }, { name: 'Block' }, { name: 'Lift' }] });
+  await show((await runCommand('schedule.set', { schedule: id, parts: { dumps: blocks } })).summary);
+  await press('dumps-add-ramp');
+  const ramp = () => q('[data-slot="dumps-ramp"]')?.dataset ?? ({} as DOMStringMap);
+  const isRamp = (cells: string, open: number, stays: number) => until(() => ramp().cells === cells && ramp().open === String(open) && ramp().stays === String(stays));
+  expect('+ Ramp goes up a lift a block, three left open a strip', await isRamp('|Ramp 1|blocks D1 to D3', 3 * STRIPS, 3), ramp());
+  expect('the release beside it is as it was', all('[data-slot="dumps-release"]').length === 1 && release()?.dataset.cells === `strip: S1-S${STRIPS}|strip: same|||10 days|`, release()?.dataset.cells);
+  await type(box('dumps-ramp', 'up of release 2'), 'blocks D2 to D4');
+  expect('from the second block it goes down both ways: 2 + 1 of its own and 2 in the block behind it', await isRamp('|Ramp 1|blocks D2 to D4', 5 * STRIPS, 5), ramp());
+  await picture('dumps-6-ramp');
+  await show(await undo());
+  await isRamp('|Ramp 1|blocks D1 to D3', 3 * STRIPS, 3);
+  await press('dumps-remove-ramp');
+  expect('taken out, no ramp is left', await until(() => !q('[data-slot="dumps-ramp"]') && !!release()));
+  for (let k = 0; k < 5; k++) await show(await undo());
+  expect('undone, the dumps are as they were run', await until(() => mark() === 'Dumps✓' && page().stale === ''), { mark: mark(), stale: page().stale });
+
   // Played: the dumps at an hour against the loads by hand.
   focusPart(id, 'play');
   const timeline = () => q('[data-slot="schedule-timeline"]');

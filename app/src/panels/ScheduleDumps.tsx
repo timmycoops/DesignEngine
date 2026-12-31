@@ -20,6 +20,7 @@ import { Box, partOf, Pill, Swatch, TD, TDN, TH, THN, useColours, wide } from '.
 import { useNameFills } from './ColourThis';
 import { numberCell } from './caseSums';
 import {
+  addRamp,
   addRelease,
   addTip,
   type BlocksShown,
@@ -33,6 +34,7 @@ import {
   dumpsLead,
   lineWords,
   moveRow,
+  rampUpWords,
   RELEASE_COLUMNS,
   releaseWords,
   roomWords,
@@ -676,7 +678,16 @@ function Releases({ view, page, edit, held }: { view: ScheduleSetupView; page: D
     );
   if (!t.own_rows) return <p className="text-muted-foreground">{t.name}'s rows come from its run: edit them in its own tab.</p>;
   const processes = processesOf(view);
+  // A ramp up the dumps is a row of the same table (0142), in a card of its own: it holds nothing back by a dig.
+  const isRamp = (row: number) => !!(cellOf(t, row, 'ramp') || cellOf(t, row, 'up'));
+  const rows = t.rows.map((_, row) => row);
+  const takeOut = (row: number, title: string, slot = 'dumps-remove-release') => (
+    <TextButton tone="danger" title={title} onClick={() => write((now) => now.rows.filter((_, k) => k !== row))} data-slot={slot}>
+      <X className="size-3" />
+    </TextButton>
+  );
   return (
+    <>
     <Card slot="dumps-releases" title="What opens each dump" small="every row that fits a dump must be met" flush>
       <table className="w-full text-xs">
         <thead>
@@ -689,7 +700,7 @@ function Releases({ view, page, edit, held }: { view: ScheduleSetupView; page: D
           </tr>
         </thead>
         <tbody>
-          {t.rows.map((_, row) => {
+          {rows.filter((row) => !isRamp(row)).map((row) => {
             const [dump, after, process, afterDump, lag, from] = RELEASE_COLUMNS.map((c) => cellOf(t, row, c));
             const opens = page?.releases.find((r) => r.row === row + 1);
             return (
@@ -704,11 +715,7 @@ function Releases({ view, page, edit, held }: { view: ScheduleSetupView; page: D
                 </td>
                 <td className="w-28 px-1 py-1">{box(row, 'from', from, 'any')}</td>
                 <td className="px-2 py-1">{releaseWords(opens)}</td>
-                <td className="px-1">
-                  <TextButton tone="danger" title="Take this release out" onClick={() => write((now) => now.rows.filter((_, k) => k !== row))} data-slot="dumps-remove-release">
-                    <X className="size-3" />
-                  </TextButton>
-                </td>
+                <td className="px-1">{takeOut(row, 'Take this release out')}</td>
               </tr>
             );
           })}
@@ -723,5 +730,53 @@ function Releases({ view, page, edit, held }: { view: ScheduleSetupView; page: D
         </span>
       </div>
     </Card>
+    <Card slot="dumps-ramps" title="Ramps up the dumps" small="built up a lift at a time, buried by the next strip" flush>
+      {rows.some(isRamp) && (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-border">
+              {['', 'Ramp', 'Up', 'Dumps', 'What it leaves open', ''].map((w, k) => (
+                <th key={k} className={TH}>
+                  {w}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.filter(isRamp).map((row) => {
+              const [dump, ramp, up] = ['dump', 'ramp', 'up'].map((c) => cellOf(t, row, c));
+              const made = page?.releases.find((r) => r.row === row + 1)?.ramp;
+              return (
+                <tr key={row} className="border-b border-border/60 last:border-b-0" data-slot="dumps-ramp" data-row={row + 1} data-cells={[dump, ramp, up].join('|')} data-open={made?.pieces ?? ''} data-stays={made?.stays ?? ''}>
+                  <td className="px-2 text-muted-foreground tabular-nums">{row + 1}</td>
+                  <td className="w-32 px-1 py-1">{box(row, 'ramp', ramp, 'its name')}</td>
+                  <td className="w-64 px-1 py-1" {...numberCell('releases', row, 'up')}>
+                    {box(row, 'up', up, 'blocks 1 to 7')}
+                  </td>
+                  <td className="w-40 px-1 py-1">{box(row, 'dump', dump, 'Every dump')}</td>
+                  <td className="px-2 py-1">{rampUpWords(made)}</td>
+                  <td className="px-1">{takeOut(row, 'Take this ramp out', 'dumps-remove-ramp')}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <div className="flex flex-wrap items-center gap-3 border-t border-border px-3 py-2 first:border-t-0">
+        <PanelButton
+          row
+          disabled={!page?.ramp_up}
+          onClick={() => page?.ramp_up && write((now) => addRamp(now, page.ramp_up ?? ''))}
+          title={page?.ramp_up ? `Up ${page.ramp_up}, a lift a block, to change` : 'The dumps need a strip, a block and a lift level, in that order, and a block for each lift'}
+          data-slot="dumps-add-ramp"
+        >
+          <Plus className="size-3" /> Ramp
+        </PanelButton>
+        <span className="min-w-60 flex-1 text-muted-foreground">
+          Up is the blocks it goes up, like blocks 1 to 7, or blocks 5 to 2, then back 3 to 5; or a grade where the dumps have solids, like from block 1 east, at 10 %.
+        </span>
+      </div>
+    </Card>
+    </>
   );
 }

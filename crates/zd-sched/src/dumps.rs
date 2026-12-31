@@ -14,7 +14,7 @@
 //! - **Releases**, the scenario's own: `dump`, `after`, `process`, `after dump`, `lag` and `from`. The dump place opens
 //!   once everything in `after` is dug (by `process`, else every one) and everything in `after dump` is full, a lag after,
 //!   and not before `from`. `strip: same` there is the dump's own strip, by its name; `strip: +2` the second there is
-//!   after it, or the last there is.
+//!   after it, or the last there is. A row with a `ramp` and its way `up` keeps a ramp in the dumps instead ([`ramps`]).
 //!
 //! A lift opens once the one below it in its strip is full: a table whose last level is a lift or a bench has them in the
 //! order they're filled. Nothing goes by distance.
@@ -23,6 +23,7 @@
 //! to, and a unit with nowhere to tip stands until there is ([`crate::sequence`]).
 
 mod page;
+mod ramps;
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
@@ -34,16 +35,18 @@ use zd_core::{ColumnValues, FieldRule, Table, TableColumn};
 use crate::before::{Word, word_of};
 use crate::calendar::{Timeline, when};
 use crate::deps::Lag;
+use crate::ramps::{Ramps, StripGround};
 use crate::inputs::{column, maybe_date, numbers, words, words_or_empty};
 use crate::sequence::Event;
 use crate::setup::{Part, amount};
 use crate::tasks::Plan;
 
+pub use ramps::ramp_that_fits;
 pub use page::{Choice, LineFits, RanDumps, ReleaseOpens, Sent, Shut, Unsent};
 
 /// The columns of a table of where waste goes and of a releases table, in order.
 pub const TIP_COLUMNS: [&str; 8] = ["process", "where", "dumps", "from", "to", "pick", "swell#", "note"];
-pub const RELEASE_COLUMNS: [&str; 7] = ["dump", "after", "process", "after dump", "lag", "from", "note"];
+pub const RELEASE_COLUMNS: [&str; 9] = ["dump", "after", "process", "after dump", "lag", "from", "ramp", "up", "note"];
 /// The cubes a BCM makes in a dump, where a line doesn't say.
 pub const SWELL: f64 = 1.25;
 /// A dump block with less than this part of its room left is full.
@@ -93,6 +96,8 @@ pub struct DumpTables<'a> {
     pub releases: Option<&'a Table>,
     /// The processes table: one that loads coal isn't tipped, whatever its unit, but by a line that names it.
     pub processes: &'a Table,
+    /// Where the dump blocks' solids are along their strips, for a ramp at a grade: none where no release asks or none has one.
+    pub strips: Option<&'a StripGround>,
 }
 
 /// A scenario's dumps worked out against its table and its tasks.
@@ -122,6 +127,9 @@ pub struct Dumps {
     block_gates: Vec<Vec<u32>>,
     /// The gates' own dump blocks.
     opens: Vec<Vec<u32>>,
+    /// The ramps up them, a row a dump block, and how many blocks over one the other releases left out.
+    ramps: Ramps,
+    ramps_left_out: usize,
     line: Timeline,
 }
 
@@ -149,6 +157,8 @@ pub enum Unused {
     Later(f64),
     /// It holds nothing.
     NoRoom,
+    /// It's over a ramp that stays.
+    OverRamp { block: usize },
 }
 
 /// How a dump block filled, in clock hours.
@@ -296,12 +306,15 @@ impl Dumps {
             gates: Vec::new(),
             task_gates: HashMap::new(),
             opens: Vec::new(),
+            ramps: Ramps::default(),
+            ramps_left_out: 0,
             line: Timeline { start },
         };
         let coal = crate::trucks::coal_loaders(t.processes, plan);
         d.read_tips(&t, &coal, scheduled, plan, off).map_err(|e| (Part::Tips, e))?;
         d.lifts(t.dumps);
         if let Some(r) = t.releases {
+            d.roll_ramps(r, t.dumps, t.strips).map_err(|e| (Part::Releases, e))?;
             d.read_releases(r, t.dumps, scheduled, plan, off).map_err(|e| (Part::Releases, e))?;
         }
         for (g, gate) in d.gates.iter().enumerate() {
@@ -406,7 +419,9 @@ impl Dumps {
         for (t, task) in plan.tasks.iter().enumerate() {
             task.parts.iter().for_each(|&(r, _)| on_row[r].push(t as u32));
         }
-        for r in 0..table.rows() {
+        let ramp = words_or_empty(table, "ramp");
+        let mut left_out: BTreeSet<u32> = BTreeSet::new();
+        for r in (0..table.rows()).filter(|&r| ramp[r].is_empty()) {
             let what = format!("releases row {}", r + 1);
             if [&dump_cells[r], &after[r], &procs[r], &after_dump[r], &lags[r], &from[r]].iter().all(|w| w.is_empty()) {
                 continue;
@@ -459,7 +474,8 @@ impl Dumps {
                 let rows = fitting(dumps, &p.fixed, &what)?;
                 for (key, opens) in self.by_own_words(&p, &self.levels, &blocks, &what)? {
                     let Some(rows) = counted_rows(&p, &key, dumps, &self.levels, &self.words, rows.clone(), false, &what)? else { continue };
-                    let full: Vec<u32> = rows.iter().map(|&b| b as u32).collect();
+                    let (over, full): (Vec<u32>, Vec<u32>) = rows.iter().map(|&b| b as u32).partition(|&b| self.ramps.holds(b as usize));
+                    left_out.extend(over);
                     if let Some(b) = opens.iter().find(|b| full.contains(b)) {
                         return Err(format!("{what}: {} would wait for itself to be full", self.block_words(*b as usize)));
                     }
@@ -467,6 +483,7 @@ impl Dumps {
                 }
             }
         }
+        self.ramps_left_out = left_out.len();
         Ok(())
     }
 
@@ -534,10 +551,11 @@ impl Dumps {
         &self.blocks_of
     }
 
-    /// The cubes all of a scenario's tipped waste makes, by the first line that fits each task; and the room there is.
+    /// The cubes all of a scenario's tipped waste makes, by the first line that fits each task; and the room there is, but
+    /// what's over a ramp that stays.
     pub fn needs(&self, plan: &Plan) -> (f64, f64) {
         let loose = plan.tasks.iter().zip(&self.tips).filter_map(|(t, l)| l.first().map(|&l| t.quantity * self.rows[l as usize].swell)).sum();
-        (loose, self.room.iter().sum())
+        (loose, (0..self.room.len()).map(|b| self.holds_ever(b)).sum())
     }
 
     /// The dumps and what goes to them, in a sentence each.
@@ -569,6 +587,7 @@ impl Dumps {
                 out.push(format!("A {} opens once the one below it is full, {} before {}.", self.levels[k].to_lowercase(), self.words[g.0.blocks[0] as usize][k], self.words[g.1[0] as usize][k]));
             }
         }
+        out.extend(self.ramps_said());
         let rows: BTreeSet<usize> = self.gates.iter().filter_map(|g| g.row).chain(self.not_before.iter().flatten().map(|n| n.1)).collect();
         let held = (0..self.words.len()).filter(|&b| self.not_before[b].is_some() || self.gates_of[b].iter().any(|&g| self.gates[g as usize].row.is_some())).count();
         out.push(if rows.is_empty() { "Nothing in the pit holds them, so every one is open from the start.".into() } else { format!("{} of them wait for {} release{}.", amount(held as f64), rows.len(), if rows.len() == 1 { "" } else { "s" }) });
@@ -582,6 +601,10 @@ impl Dumps {
             Unused::NotNeeded => "Open, and nothing was sent here.".into(),
             Unused::NoRoad => "Open, and no road comes to it.".into(),
             Unused::NoRoom => "It holds nothing.".into(),
+            Unused::OverRamp { block } => match self.ramp_over(block) {
+                Some((row, name)) => format!("Left open over ramp {name}, with no strip after it to bury it (releases row {row})."),
+                None => "Left open over a ramp.".into(),
+            },
             Unused::AfterTask { row, task } => format!("Not open: {} isn't done (releases row {row}).", plan.task_words(task)),
             Unused::AfterDump { row: Some(row), block } => format!("Not open: {} isn't full (releases row {row}).", self.block_words(block)),
             Unused::AfterDump { row: None, block } => format!("Not open: {} below it isn't full.", self.block_words(block)),
@@ -704,7 +727,8 @@ impl<'a> Filling<'a> {
             pouring: vec![0; n],
             fills: vec![Fill { loose: 0.0, opened: None, first: None, last: None, full: None, unused: None }; n],
             gate_left: dumps.gates.iter().map(|g| g.tasks.len() + g.blocks.len()).collect(),
-            waits: dumps.gates_of.iter().map(Vec::len).collect(),
+            // What's over a ramp that stays never opens: it waits for one more thing than there is.
+            waits: dumps.gates_of.iter().enumerate().map(|(b, g)| g.len() + usize::from(dumps.ramps.keeps(b))).collect(),
             at: dumps.not_before.iter().map(|n| n.map_or(0.0, |n| n.0.max(0.0))).collect(),
             opening: BinaryHeap::new(),
             open: vec![BTreeSet::new(); dumps.rows.len()],
@@ -861,6 +885,7 @@ impl<'a> Filling<'a> {
             f.unused = Some(match f.opened {
                 _ if d.room[b] <= 0.0 => Unused::NoRoom,
                 _ if d.lines_of[b].is_empty() => Unused::NoLine,
+                _ if d.ramps.keeps(b) => Unused::OverRamp { block: b },
                 Some(_) if !way(b) => Unused::NoRoad,
                 Some(_) => Unused::NotNeeded,
                 None => held().unwrap_or(Unused::Later(self.at[b].max(end))),

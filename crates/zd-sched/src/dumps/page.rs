@@ -71,6 +71,8 @@ pub enum Shut {
     /// A releases row opens it from a day.
     NotBefore { row: usize, until: f64 },
     NoRoom,
+    /// It's over a ramp that stays.
+    OverRamp,
     /// No road took this unit's load there that day (DH3).
     NoRoad,
 }
@@ -115,7 +117,7 @@ impl Dumps {
             .rows
             .iter()
             .zip(&self.blocks_of)
-            .map(|(r, b)| LineFits { row: r.row, tasks: 0, first: 0, bcm: 0.0, loose: 0.0, blocks: b.len(), room: b.iter().map(|&b| self.room[b as usize]).sum() })
+            .map(|(r, b)| LineFits { row: r.row, tasks: 0, first: 0, bcm: 0.0, loose: 0.0, blocks: b.len(), room: b.iter().map(|&b| self.holds_ever(b as usize)).sum() })
             .collect();
         for (task, lines) in plan.tasks.iter().zip(&self.tips) {
             for (k, &l) in lines.iter().enumerate() {
@@ -147,7 +149,7 @@ impl Dumps {
 
     /// What each releases row opens, `show` of its places in words.
     pub fn release_opens(&self, plan: &Plan, show: usize) -> Vec<ReleaseOpens> {
-        let rows: BTreeSet<usize> = self.gates.iter().filter_map(|g| g.row).chain(self.not_before.iter().flatten().map(|n| n.1)).collect();
+        let rows: BTreeSet<usize> = self.gates.iter().filter_map(|g| g.row).chain(self.not_before.iter().flatten().map(|n| n.1)).chain(self.ramps().lines.iter().map(|l| l.rule)).collect();
         rows.into_iter()
             .map(|row| {
                 let mine: Vec<usize> = (0..self.gates.len()).filter(|&g| self.gates[g].row == Some(row)).collect();
@@ -184,6 +186,9 @@ impl Dumps {
     fn shut(&self, ran: &RanDumps, b: usize, at: f64) -> Option<Shut> {
         if self.room[b] <= 0.0 {
             return Some(Shut::NoRoom);
+        }
+        if self.ramps().keeps(b) {
+            return Some(Shut::OverRamp);
         }
         if ran.full[b].is_some_and(|f| f <= at) {
             return Some(Shut::Full);
@@ -246,6 +251,7 @@ impl Dumps {
         match *why {
             Shut::Full => "Full".into(),
             Shut::NoRoom => "It holds nothing".into(),
+            Shut::OverRamp => "Left open over the last ramp".into(),
             Shut::NoRoad => "No road to it that day".into(),
             Shut::Task { row, task, until } => format!("{} {}{}", plan.task_words(task), until.map_or("was never done".into(), |h| format!("wasn't done until {}", day(h))), by(row)),
             Shut::Dump { row, block, until } => format!("{} {}{}", self.block_words(block), until.map_or("was never full".into(), |h| format!("wasn't full until {}", day(h))), if row.is_none() { ", the one below it".into() } else { by(row) }),

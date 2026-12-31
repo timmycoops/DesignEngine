@@ -400,7 +400,7 @@ export const NUMBER_COLUMNS: Record<string, readonly string[]> = {
   trucks: ['trucks', 'waste', 'coal', 'fixed minutes', 'site factor'],
   cycles: ['minutes'],
   tips: ['from', 'to', 'pick', 'swell'],
-  releases: ['lag', 'from'],
+  releases: ['lag', 'from', 'up'],
   roads: ['limit', 'resistance', 'from', 'to'],
   speeds: ['loaded', 'empty'],
   costs: ['rate'],

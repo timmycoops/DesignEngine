@@ -13,7 +13,7 @@ use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const WASTE: &str = "Scheduled\\Waste\\volume";
 const TIPS: [&str; 8] = ["process", "where", "dumps", "from", "to", "pick", "swell", "note"];
-const RELEASES: [&str; 7] = ["dump", "after", "process", "after dump", "lag", "from", "note"];
+const RELEASES: [&str; 9] = ["dump", "after", "process", "after dump", "lag", "from", "ramp", "up", "note"];
 
 fn import(s: &mut Session, name: &str, csv: &str) -> ObjectId {
     s.run("table.import", json!({ "name": name, "csv": csv })).unwrap().outputs[0].id

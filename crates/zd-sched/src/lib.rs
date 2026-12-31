@@ -57,6 +57,8 @@ pub mod deps;
 pub mod dumps;
 #[cfg(test)]
 mod dumps_cases;
+#[cfg(test)]
+mod dump_ramps_cases;
 pub mod fields;
 pub mod groups;
 pub mod haul_best;

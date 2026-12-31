@@ -452,13 +452,16 @@ fn timing_dumps_at_the_large_mine_s_size() {
     c.rates = EX.iter().map(|u| [*u, "Waste dig", "", "3000"]).chain(LD.iter().map(|u| [*u, "Coal dig", "", "2000"])).collect();
     c.share = TruckShare::Soonest;
     let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e3;
-    for with in [false, true] {
-        if with {
+    for with in ["no dumps", "dumps", "a ramp up them"] {
+        if with != "no dumps" {
             c.dumps = Some(table.clone());
             c.tips = vec![["", "", "", "", "", "", ""]];
             c.releases = vec![["", "strip: -8", "", "", "", ""]];
             c.cycles = vec![["", "Waste dig", "", "", "", "18"], ["", "Waste dig", "", "", "", "27"], ["", "", "", "", "", "30"]];
             c.cycle_dumps = vec!["strip: 1-30", "strip: 31-60", ""];
+        }
+        if with == "a ramp up them" {
+            c.ramps = vec![["", "Dump road", "blocks 1 to 10"]];
         }
         let t = std::time::Instant::now();
         let read = c.check();
@@ -467,6 +470,6 @@ fn timing_dumps_at_the_large_mine_s_size() {
         let at = read.prepared.unwrap();
         let t = std::time::Instant::now();
         let s = crate::sequence::sequence_with(&at.plan, &at.reach, &at.clocks, &at.line, at.haulage.as_deref(), true, at.dumps.as_deref());
-        println!("dumps {with}: {} tasks, {} pieces, {} left, checked in {checked:.0} ms, run in {:.0} ms", at.plan.tasks.len(), s.events.len(), s.undone.len(), ms(t));
+        println!("{with}: {} tasks, {} pieces, {} left, checked in {checked:.0} ms, run in {:.0} ms", at.plan.tasks.len(), s.events.len(), s.undone.len(), ms(t));
     }
 }

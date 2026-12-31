@@ -30,7 +30,7 @@ use crate::deps::{Lag, Order, Rule, RuleKind, default_rules};
 use crate::groups::Groups;
 use crate::names::{Levels, NameRow, Names, Stand};
 use crate::params::Params;
-use crate::ramps::{Asked, Ramps, Rolls, StripGround};
+use crate::ramps::{Asked, Ramps, Rolls, Side, StripGround};
 use crate::sets::{RuleSet, SetRow, Sets};
 use crate::inputs::Process;
 use crate::release::{ReleaseLogic, release_logic};
@@ -448,7 +448,7 @@ pub(crate) fn asked_ramp<'r>(lv: &Levels<'_>, rules: &'r [Rule], i: usize, sets:
         .map(|r| &r.order)
         .find(|o| **o != Order::Forward)
         .unwrap_or(&Order::Forward);
-    Ok(Asked { rule: i, of: rule, pits, keep, within, order })
+    Ok(Asked { rule: i, name: &rule.name, way: rule.down.as_ref(), side: Side::Pit, pits, keep, within, order })
 }
 
 /// What the rolling ramps switched on leave standing, and what waits for what (0142), worked out before any task is made.

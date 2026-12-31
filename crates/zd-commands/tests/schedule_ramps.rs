@@ -6,7 +6,7 @@ use serde_json::json;
 use zd_commands::Session;
 use std::sync::Arc;
 
-use zd_commands::builtin::{CaseChange, DugIn, schedule_dump_choices, schedule_haul_route, schedule_hauls_best, schedule_ramp_options, schedule_try_changes, schedule_ramp_ground, schedule_release, schedule_release_why, schedule_results, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_way_out};
+use zd_commands::builtin::{CaseChange, DugIn, schedule_case_output, schedule_dump_choices, schedule_dumps_page, schedule_haul_route, schedule_hauls_best, schedule_ramp_options, schedule_try_changes, schedule_ramp_ground, schedule_release, schedule_release_why, schedule_results, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_way_out};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const DEPS: &str = "rule,ramp,down\ndown the stack,,\nrolling ramp,West,\"from block B1 east, at 10 %\"\n";
@@ -24,13 +24,20 @@ fn table(s: &Session, name: &str) -> Table {
     (**t).clone()
 }
 
-/// A piece as a box, with its words.
+/// A piece of the pit.
 fn piece(s: &mut Session, strip: usize, block: usize, bench: usize) {
-    let (x, y, z) = ((block - 1) as f64 * 100.0, strip as f64 * 100.0, -(bench as f64) * 10.0);
+    let at = [(block - 1) as f64 * 100.0, strip as f64 * 100.0, -(bench as f64) * 10.0];
+    slab(s, "Pit", at, [("Strip", format!("S{strip}")), ("Block", format!("B{block}")), ("Horizon", format!("H{bench}"))]);
+}
+
+/// A box 100 m square and 10 m high from its lowest corner, named by its words.
+fn slab(s: &mut Session, layer: &str, [x, y, z]: [f64; 3], words: [(&str, String); 3]) {
     let v: Vec<[f64; 3]> = (0..8).map(|i| [x + if i & 1 == 1 { 100.0 } else { 0.0 }, y + if i >> 1 & 1 == 1 { 100.0 } else { 0.0 }, z + if i >> 2 & 1 == 1 { 10.0 } else { 0.0 }]).collect();
     let t = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
-    let made = s.run("solid.from_mesh", json!({ "name": format!("{strip} {block} {bench}"), "layer": "Pit", "vertices": v, "triangles": t })).unwrap().outputs[0].id;
-    let cells: Vec<_> = [("Strip", format!("S{strip}")), ("Block", format!("B{block}")), ("Horizon", format!("H{bench}"))].iter().map(|(k, w)| json!({ "object": made, "attribute": k, "value": w })).collect();
+    // The pit's are called by their numbers.
+    let name = words.iter().map(|(_, w)| if layer == "Pit" { &w[1..] } else { w }).collect::<Vec<_>>().join(" ");
+    let made = s.run("solid.from_mesh", json!({ "name": name, "layer": layer, "vertices": v, "triangles": t })).unwrap().outputs[0].id;
+    let cells: Vec<_> = words.iter().map(|(k, w)| json!({ "object": made, "attribute": k, "value": w })).collect();
     s.run("object.set_attributes", json!({ "cells": cells })).unwrap();
 }
 
@@ -275,6 +282,77 @@ fn a_run_s_loads_go_up_the_ramp_and_are_read_back_the_same() {
     // Room for all in both, so each went to its nearest: nothing to better.
     let best = schedule_hauls_best(s.setups(), s.project(), id).unwrap().whole.unwrap();
     assert!((best.hours - best.least).abs() < 1e-6 && best.moves.is_empty(), "{} and {}", best.hours, best.least);
+}
+
+/// The mine with dumps behind it of the same shape turned over: three strips of three blocks and three lifts, a BCM making a
+/// cube. The pit's ramp leaves 300,000 BCM and the dumps' 300,000 m³, so what's dug just fits.
+fn dumped(solids: bool, up: &str) -> (Session, ObjectId) {
+    let (mut s, id) = mine(true, DEPS);
+    let mut csv = String::from("Strip,Block,Lift,room (m3)\n");
+    for (strip, block, lift) in (0..27).map(|i| (i / 9 + 1, i / 3 % 3 + 1, i % 3 + 1)) {
+        csv.push_str(&format!("D{strip},B{block},L{lift},100000\n"));
+        if solids {
+            slab(&mut s, "Dumps", [(block - 1) as f64 * 100.0, -1000.0 + strip as f64 * 100.0, lift as f64 * 10.0], [("Strip", format!("D{strip}")), ("Block", format!("B{block}")), ("Lift", format!("L{lift}"))]);
+        }
+    }
+    let d = import(&mut s, "Spoil", &csv);
+    s.run("table.levels", json!({ "table": d, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Lift" }] })).unwrap();
+    let tips = import(&mut s, "Tips", "process,pick,swell\nDig,order,1\n");
+    let releases = import(&mut s, "Releases", &format!("dump,ramp,up\n,Haul road,\"{up}\"\n"));
+    let processes = named(&s, "Processes");
+    s.run("table.set_rows", json!({ "table": processes, "columns": ["process", "field", "order", "digs", "truck load"], "rows": [["Dig", "Volume", "1", "yes", "waste"]] })).unwrap();
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "dumps": d, "tips": tips, "releases": releases } })).unwrap();
+    (s, id)
+}
+
+#[test]
+fn a_ramp_up_the_dumps_is_read_from_their_solids_and_a_run_leaves_it_open() {
+    let (mut s, id) = dumped(true, "from block B1 east, at 10 %");
+    let page = schedule_dumps_page(s.setups(), s.project(), id).unwrap();
+    let ramp = page.releases[0].ramp.clone().expect("a ramp");
+    assert_eq!((ramp.strips, ramp.pieces, ramp.stays), (3, 9, 3));
+    assert!((ramp.grade.unwrap() - 10.0).abs() < 1e-9 && (ramp.step.unwrap() - 10.0).abs() < 1e-9, "{ramp:?}");
+    assert_eq!((page.room, page.over_ramps, page.ramp_up.as_deref()), (2_400_000.0, 300_000.0, Some("blocks B1 to B3")));
+
+    let said = s.run("schedule.run", json!({ "schedule": id })).unwrap().messages.join("\n");
+    assert!(said.contains("A way up the dumps for trucks: ") && !said.contains("no way up"), "{said}");
+    assert!(said.contains("Dumps: 2,400,000 m³ tipped in 24 of 27 dump blocks, 100 % of their 2,400,000 m³"), "{said}");
+    let page = schedule_dumps_page(s.setups(), s.project(), id).unwrap();
+    let run = page.run.unwrap();
+    let left: Vec<&str> = run.blocks.name.iter().zip(&run.blocks.first).filter(|(_, f)| f.is_empty()).map(|(n, _)| n.as_str()).collect();
+    assert_eq!(left, ["D3 › B1 › L2", "D3 › B1 › L3", "D3 › B2 › L3"]);
+    assert!(run.blocks.why.iter().filter(|w| !w.is_empty()).all(|w| w.contains("Left open over ramp Haul road")), "{:?}", run.blocks.why);
+
+    // A case that moves the ramp is the scenario written that way, to the last digit.
+    let change = CaseChange { part: "releases".into(), place: "ramp: Haul road".into(), column: "up".into(), how: "to".into(), to: "blocks B3 to B1".into(), ..CaseChange::default() };
+    let case = schedule_case_output(s.setups(), s.project(), id, &[change]).unwrap();
+    let (mut other, id) = dumped(true, "blocks B3 to B1");
+    other.run("schedule.run", json!({ "schedule": id })).unwrap();
+    assert_eq!(case.columns, table(&other, "Base output").columns);
+}
+
+/// A solid moved or gone is read again, and without solids a grade says to name the blocks.
+#[test]
+fn a_dump_s_ramp_goes_by_its_solids_as_they_are() {
+    let (mut s, id) = dumped(true, "from block B1 east, at 10 %");
+    let open = |s: &Session| schedule_dumps_page(s.setups(), s.project(), id).unwrap().releases.first().and_then(|r| r.ramp.clone()).map(|r| r.pieces);
+    assert_eq!(open(&s), Some(9));
+    let releases = named(&s, "Releases");
+    s.run("table.set_rows", json!({ "table": releases, "columns": ["dump", "ramp", "up"], "rows": [["", "Haul road", "from block B1 east, at 20 %"]] })).unwrap();
+    assert_eq!(open(&s), Some(3), "20 m up by block 1's end, 40 by block 2's: only block 1's top lift is left open");
+    let gone = named(&s, "D2 B3 L1");
+    s.run("object.delete", json!({ "object": gone })).unwrap();
+    assert_eq!(open(&s), None);
+    let v = schedule_setup(s.project(), id).unwrap();
+    assert!(v.check.iter().any(|l| !l.ok && l.said.contains("D2 › B3 › L1") && l.said.contains("goes up")), "{:?}", v.check);
+    s.undo().unwrap();
+    assert_eq!(open(&s), Some(3));
+
+    let (s, id) = dumped(false, "from block B1 east, at 10 %");
+    let v = schedule_setup(s.project(), id).unwrap();
+    assert!(v.check.iter().any(|l| !l.ok && l.said.contains("releases row 1: ramp Haul road: which way is east needs")), "{:?}", v.check);
+    let (s, id) = dumped(false, "blocks B1 to B3");
+    assert_eq!(schedule_dumps_page(s.setups(), s.project(), id).unwrap().releases[0].ramp.as_ref().map(|r| (r.pieces, r.grade)), Some((9, None)));
 }
 
 #[test]

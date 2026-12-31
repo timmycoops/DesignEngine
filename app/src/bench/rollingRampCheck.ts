@@ -2,13 +2,14 @@
 // of eight 100 m blocks and five 10 m benches, the last of them coal. Down a bench a block from B1, a strip leaves 4 + 3 + 2 +
 // 1 = 10 pieces standing, and the last strip's 10 stay. A mistake said on its line; the line's figures; what it ties and
 // what stays on the pit; made from two picked blocks; its ground and the trucks' way out by step in Release logic and by
-// date in Play, off and on; and its waste hauled up it by truck, on the Hauls page. With `--pictures <folder>`, stills. Counts and timings only.
+// date in Play, off and on; its waste hauled up it by truck, on the Hauls page; and a ramp up dumps built in lifts. With `--pictures <folder>`, stills. Counts and timings only.
 // `--rolling-ramps time:<project.zdp>[|the line]`: a ramp line put on any project, on the pit and in Release logic, timed.
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
-import { type HaulRouteView, newProject, openProject, projectSummary, type ProjectSummary, runCommand, scheduleCases, scheduleHaulRoute, scheduleRelease, scheduleResults, scheduleSetup, setLayerVisible, tableModel, writePicture } from '../bridge';
+import { type HaulRouteView, newProject, openProject, projectSummary, type ProjectSummary, runCommand, scheduleCases, scheduleDumpsPage, scheduleHaulRoute, scheduleRelease, scheduleResults, scheduleSetup, setLayerVisible, tableModel, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { travelOf } from '../panels/haulSums';
+import { showDumpsSheet } from '../workspace/dumpsSheet';
 import { showHaulOnPit, showHaulsSheet } from '../workspace/haulsSheet';
 import { goToHour } from '../workspace/scheduleDate';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
@@ -455,6 +456,73 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
   expect('the ramp is a leg of the way', await until(() => q('[data-slot="hauls-route-body"]')?.dataset.at === longest.way.at && legRows().some((w) => /^Rolling ramp, up /.test(w)) && legRows().includes('Over the ground')), legRows());
   expect('and it is drawn on the pit', await until(() => viewport.routePoints === longest.way.legs.concat(longest.way.back).reduce((a, l) => a + l.points.length, 0) && viewport.routeInView), viewport.routePoints);
   await picture('12-hauled');
+
+  // ---- Up the dumps (RR5) ----
+  // Four strips of eight blocks and five 10 m lifts south of the pit, a ramp up a lift a block from B1. By hand a strip leaves
+  // lifts 2 to 5 of B1, 3 to 5 of B2, 4 and 5 of B3 and 5 of B4 open, and what's over a strip's ramp waits for the next strip to be as high.
+  const LIFTS = 5;
+  const over = (b: number, l: number) => l > b;
+  const dumpCells: typeof cells = [];
+  const dumpRows = ['Strip,Block,Lift,room (m3)'];
+  for (let s = 1; s <= STRIPS; s++)
+    for (let b = 1; b <= BLOCKS; b++)
+      for (let l = 1; l <= LIFTS; l++) {
+        const vertices = at(Array.from({ length: 8 }, (_, c) => [100 * (b - (c & 1 ? 0 : 1)), -150 - 80 * (s - (c & 2 ? 1 : 0)), 200 + 10 * (l - (c & 4 ? 0 : 1))]));
+        const object = (await runCommand('solid.from_mesh', { name: `D${s} B${b} L${l}`, layer: 'Dumps\\with a ramp', vertices, triangles: FACES })).record.outputs[0].id;
+        dumpCells.push(...Object.entries({ strip: `D${s}`, block: `B${b}`, lift: `L${l}` }).map(([attribute, value]) => ({ object, attribute, value })));
+        dumpRows.push(`D${s},B${b},L${l},80000`);
+      }
+  await runCommand('object.set_attributes', { cells: dumpCells });
+  const built = await table('Dump in lifts', `${dumpRows.join('\n')}\n`);
+  await runCommand('table.levels', { table: built, levels: [{ name: 'Strip' }, { name: 'Block' }, { name: 'Lift' }] });
+  await runCommand('schedule.set', {
+    schedule: id,
+    parts: {
+      dumps: built,
+      tips: await table('Tips in order', 'process,where,dumps,pick,swell\nWaste,,,order,1.25\n'),
+      releases: await table('Dump releases', 'dump,after dump,ramp,up\n,strip: same; lift: -1,,\n,,Dump road,"from block B1 east, at 10 %"\n'),
+      roads: null,
+      speeds: null,
+      trucks: null,
+    },
+  });
+  // The other dump goes, so the view is on these two.
+  await runCommand('object.delete', { object: spoil });
+  const ran = await runCommand('schedule.run', { schedule: id });
+  await show(await projectSummary());
+  const way = ran.record.messages.find((m) => m.startsWith('A way up the dumps')) ?? '';
+  expect('every load on the dumps has a way up', /every dump block tipped in had a way up/.test(way), way);
+  const dumpPage = await scheduleDumpsPage(id);
+  const upDumps = dumpPage.releases[1]?.ramp;
+  expect('ten blocks left open a strip, at 10 % from the solids', upDumps?.pieces === 10 * STRIPS && upDumps.stays === 10 && Math.abs((upDumps.grade ?? 0) - 10) < 1e-6, upDumps);
+  const filled = dumpPage.run!.blocks;
+  const block = (s: number, b: number, l: number) => filled.name.indexOf(`D${s} › B${b} › L${l}`);
+  const early: string[] = [];
+  let buried = 0;
+  for (let s = 1; s <= STRIPS; s++)
+    for (let b = 1; b <= BLOCKS; b++)
+      for (let l = 1; l <= LIFTS; l++) {
+        const first = filled.first[block(s, b, l)];
+        if (!over(b, l) || !first) continue;
+        buried++;
+        const next = Array.from({ length: BLOCKS }, (_, k) => k + 1).filter((k) => !over(k, l));
+        if (s === STRIPS || next.some((k) => !filled.full[block(s + 1, k, l)] || filled.full[block(s + 1, k, l)] > first)) early.push(filled.name[block(s, b, l)]);
+      }
+  results.dump_ramp = { used: filled.first.filter(Boolean).length, of: filled.name.length, buried };
+  expect("nothing is tipped over a strip's ramp till the next strip is as high, and some is after", early.length === 0 && buried > 0, { early, buried });
+  click('[data-slot="scenario-tab"][data-part="play"]');
+  await until(() => q('[data-slot="schedule-timeline"]')?.dataset.visible === 'yes', 20_000);
+  viewport.fitView();
+  const runEnd = Number(q('[data-slot="schedule-timeline"]')?.dataset.end);
+  for (const share of [0.25, 0.5, 0.75]) {
+    goToHour(runEnd * share);
+    expect(`the dumps rise with it at ${100 * share} %`, await until(() => viewport.dumpsNow().there > 0));
+    await picture(`13-dumps-${100 * share}`);
+  }
+  focusPart(id, 'dumps');
+  showDumpsSheet('releases');
+  await until(() => q('[data-slot="dumps-ramp"]')?.dataset.open === String(10 * STRIPS));
+  await picture('14-dump-releases');
   expect('the check still passes', (await scheduleSetup(id)).check.every((l) => l.ok || !l.refuses));
   return { ...results, failed };
 }
