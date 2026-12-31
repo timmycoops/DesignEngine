@@ -92,6 +92,8 @@ import { listenForChords } from './workspace/chords';
 import { FindCommand } from './workspace/FindCommand';
 import { FootLine } from './workspace/Frame';
 import { Ribbon, type StageId } from './workspace/Ribbon';
+import { rememberProject } from './workspace/recents';
+import { StartPage } from './workspace/StartPage';
 import { keepStage, rememberSide, rememberStage, sideOf, stageOf } from './workspace/stage';
 import { nameOnOpen, openItem, setTableView } from './workspace/tablesSide';
 import { OpeningChanged } from './panels/OpeningChanged';
@@ -191,6 +193,16 @@ export default function App() {
   const [log, setLog] = useState<LogEntry[]>([]);
   const [stats, setStats] = useState<FrameStats | null>(null);
   const [backend, setBackend] = useState('starting…');
+  /**
+   * The start page (decision 0147), over the app until a project is open or a new one started; never on the app's own
+   * checks but the one that's for it, and gone by itself once there's anything in the project.
+   */
+  const [starting, setStarting] = useState(true);
+  const [openingPath, setOpeningPath] = useState<string | null>(null);
+  useEffect(() => {
+    void benchConfig().then((config) => config && !config.first_minute && setStarting(false));
+  }, []);
+  const started = !starting || !!summary?.path || (summary?.objects.length ?? 0) > 0;
   const [status, setStatus] = useState<Status>({ text: 'Open a project or import a surface to start.' });
   const [mode, setModeState] = useState<Mode>('select');
   const [plan, setPlan] = useState(false);
@@ -560,6 +572,8 @@ export default function App() {
   const [addingTo, setAddingTo] = useState<AddingTo | null>(null);
   const [toolAsk, setToolAsk] = useState<{ panel: PanelId; mode?: string; n: number } | null>(null);
   const openTool = useCallback((panel: PanelId, mode?: string) => {
+    // Asked for by a key or Find a command over the start page: it opens on an empty project, never behind the page.
+    setStarting(false);
     if (dockRef.current) showPanel(dockRef.current, panel);
     setToolAsk((was) => ({ panel, mode, n: (was?.n ?? 0) + 1 }));
   }, []);
@@ -879,6 +893,7 @@ export default function App() {
         : `Saved ${reply.path}: ${(reply.bytes / 1e6).toFixed(1)} MB in ${reply.ms.toFixed(0)} ms`,
     });
     if (path) keepStage(summary?.path ?? null, path);
+    rememberProject(reply.path);
     show(await projectSummary());
     return true;
   };
@@ -955,17 +970,31 @@ export default function App() {
     }
   };
 
-  /** Opens a `.zdp` project file, or an older `.zdproj` folder, which saves as a `.zdp` beside it (decision 0058). */
-  const onOpen = (folder: boolean) =>
+  /**
+   * Opens a `.zdp` project file, or an older `.zdproj` folder, which saves as a `.zdp` beside it (decision 0058): asked
+   * for, or one of the recent projects by its path (decision 0147).
+   */
+  const onOpen = (from: 'file' | 'folder' | { path: string }) =>
     attempt(async () => {
       if (!(await keepWork('opening another'))) return;
-      const path = folder
-        ? await open({ directory: true, title: 'Open an older project folder (.zdproj)' })
-        : await open({ title: 'Open project', filters: [{ name: 'Project', extensions: ['zdp'] }] });
+      const path =
+        typeof from === 'object'
+          ? from.path
+          : from === 'folder'
+            ? await open({ directory: true, title: 'Open an older project folder (.zdproj)' })
+            : await open({ title: 'Open project', filters: [{ name: 'Project', extensions: ['zdp'] }] });
       if (!path) return;
       setStatus({ text: `Opening ${path}…` });
+      setOpeningPath(path);
+      let opened: ProjectSummary;
+      try {
+        opened = await openProject(path);
+      } finally {
+        setOpeningPath(null);
+      }
       select(null);
-      const opened = await openProject(path);
+      rememberProject(path);
+      setStarting(false);
       show(opened);
       setStatus({ text: `Opened ${path}` });
       if (opened.locked_by)
@@ -981,6 +1010,7 @@ export default function App() {
       if (!(await keepWork('starting a new one'))) return;
       select(null);
       show(await newProject());
+      setStarting(false);
       setStatus({ text: 'New project' });
     });
 
@@ -1536,8 +1566,8 @@ export default function App() {
   /** What App does for each tool that opens no panel (the tool list, decision 0076). One with nothing here doesn't compile. */
   const toolActions: Record<ToolAction, () => unknown> = {
     'project.new': onNew,
-    'project.open': () => onOpen(false),
-    'project.open_folder': () => onOpen(true),
+    'project.open': () => onOpen('file'),
+    'project.open_folder': () => onOpen('folder'),
     'project.save': () => onSave(false),
     'project.save_as': () => onSave(true),
     'edit.undo': onUndo,
@@ -1632,9 +1662,12 @@ export default function App() {
   return (
     <WordsSaid.Provider value={wordsSaid}><TooltipProvider delayDuration={400}>
       <div className="flex h-full flex-col">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        {/* Kept made behind the start page, so the view is ready as a project opens. */}
+        <div className="flex min-h-0 flex-1 flex-col" inert={!started}>
         {/* The ribbon reads the workspace too: on Tables it holds the case and its Run (decision 0108, workstream 4). */}
         <WorkspaceContext.Provider value={workspace}>
-          <Ribbon projectName={projectName} projectPath={summary?.path ?? null} side={side} onSide={setSide} stage={stage} onStage={setStage} onFind={() => setFinding(true)} use={toolUse} />
+          <Ribbon projectName={projectName} projectPath={summary?.path ?? null} side={side} onSide={setSide} stage={stage} onStage={setStage} onFind={() => setFinding(true)} onRecent={(path) => void onOpen({ path })} use={toolUse} />
         </WorkspaceContext.Provider>
         <FindCommand open={finding} onOpenChange={setFinding} use={toolUse} />
 
@@ -1647,6 +1680,18 @@ export default function App() {
             </ViewToolsContext.Provider>
           </WorkspaceContext.Provider>
         </main>
+        </div>
+        {!started && (
+          <StartPage
+            opening={openingPath}
+            problem={status.error ? status.text : null}
+            onOpen={(path) => void onOpen({ path })}
+            onBrowse={() => void onOpen('file')}
+            onFolder={() => void onOpen('folder')}
+            onNew={() => void onNew()}
+          />
+        )}
+        </div>
 
         <footer className="flex shrink-0 items-center gap-3 border-t bg-card px-3 py-1 text-xs">
           <FootLine status={{ ...status, text: wordsSaid(status.text) }} />

@@ -453,6 +453,8 @@ pub struct TableListed {
     pub schedule_ready: bool,
     pub schedule_missing: Vec<String>,
     pub schedule_said: String,
+    /// `calendars` or `downtime` for one of those, which opens as a plain grid (decision 0147); none for any other.
+    pub plain: Option<&'static str>,
 }
 
 /// The commands that run a table: what "last run" counts.
@@ -506,6 +508,7 @@ pub fn tables_list(project: &zd_core::Project, log: &[crate::LogEntry]) -> Vec<T
                 schedule_ready: ready.ready,
                 schedule_missing: ready.missing,
                 schedule_said: ready.said,
+                plain: super::schedule_setup::plain_part(project, o.id, t),
             })
             }
             _ => None,

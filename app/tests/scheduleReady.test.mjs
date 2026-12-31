@@ -6,6 +6,7 @@ import { listedScheduleWords, readyFix, readyHeadline } from '../src/panels/sche
 
 test('the Tables list says ready with a tick, what is missing in orange, and a dash with no rows', () => {
   assert.deepEqual(listedScheduleWords({ rows: 0, schedule_ready: false, schedule_said: '4 missing: levels, names, coal and waste, qualities' }), { mark: '', words: '–', tone: 'none' });
+  assert.deepEqual(listedScheduleWords({ rows: 3, schedule_ready: false, schedule_said: '4 missing', plain: 'calendars' }), { mark: '', words: 'Calendars', tone: 'none' }, 'never one to dig from');
   assert.deepEqual(listedScheduleWords({ rows: 1436, schedule_ready: true, schedule_said: 'ready' }), { mark: '✓', words: 'ready', tone: 'ok' });
   assert.deepEqual(listedScheduleWords({ rows: 3, schedule_ready: true, schedule_said: 'ready for coal and waste only; 1 check fails' }), { mark: '✓', words: 'ready for coal and waste only; 1 check fails', tone: 'ok' });
   assert.deepEqual(listedScheduleWords({ rows: 622, schedule_ready: false, schedule_said: '2 missing: levels, coal and waste' }), { mark: '!', words: '2 missing: levels, coal and waste', tone: 'warning' });

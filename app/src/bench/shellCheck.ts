@@ -522,7 +522,7 @@ export async function checkShell(
       await closeMenu();
       return menus.length > 1 ? found : [];
     };
-    expect("the project's name is a label; the project menu holds New, Open, Save as, Import, Export, Licence and View controls", projectTop.join('|') === 'New|Open|Save as|Import|Export|Licence|View controls' && document.querySelector('[data-slot="project-name"]')?.tagName === 'SPAN' && !document.querySelector('[role="tab"][data-stage="project"]'), {
+    expect("the project's name is a label; the project menu holds New, Open, Open recent, Save as, Import, Export, Licence and View controls", projectTop.join('|') === 'New|Open|Open recent|Save as|Import|Export|Licence|View controls' && document.querySelector('[data-slot="project-name"]')?.tagName === 'SPAN' && !document.querySelector('[role="tab"][data-stage="project"]'), {
       menu: projectTop,
     });
     const projectMenu = await withinProject('Open');

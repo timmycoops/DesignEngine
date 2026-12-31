@@ -1,9 +1,9 @@
-import { BookmarkPlus, CalendarPlus, Copy, CopyPlus, Eye, FileUp, SquareArrowOutUpRight, Grid3x3, Link2, ListPlus, Plus, RotateCw, Scissors, SquareFunction, Trash2, TriangleAlert, UserMinus, UserPlus, X } from 'lucide-react';
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { BookmarkPlus, Copy, CopyPlus, Eye, SquareArrowOutUpRight, Grid3x3, Link2, ListPlus, Plus, RotateCw, Scissors, SquareFunction, Trash2, TriangleAlert, UserMinus, UserPlus } from 'lucide-react';
+import { type ComponentProps, createContext, type ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
-import { type CheckLineView, type ObjectSummary, type RecordsReport, recordsPreview, scheduleLoop, scheduleNamesOnPit, schedulePathMap, scheduleReach, scheduleRunState, type ScheduleSetupView, scheduleSetup, type SetupTableView, type UpdateRecordsParams } from '@/bridge';
-import { Card, CellInput, Check, Choice, ObjectMenu, ok, PageHead, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
+import { type CheckLineView, type ObjectSummary, scheduleLoop, scheduleNamesOnPit, schedulePathMap, scheduleReach, scheduleRunState, type ScheduleSetupView, scheduleSetup, type SetupTableView } from '@/bridge';
+import { Card, Check, Choice, ObjectMenu, ok, PageHead, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
@@ -16,6 +16,8 @@ import { showTrucksSheet } from '@/workspace/trucksSheet';
 import { setCasesLook } from '@/workspace/casesSheet';
 import { BlendPage, BlendRibbon, type BlendHeld, type BlendLook, NEW_BLEND_LOOK, useBlend, WashabilityPage } from './ScheduleBlend';
 import { startingSurfaces } from './minedOut';
+import { CalendarsCard, DowntimeCard } from './Calendars';
+import { allRows, cellIn, cellOf, colIndex, lastRowOf, lower, namesOf, operatingDay, rowOf, rowsWhere, rowsWritten, same, SetupCell, SetupGrid as PlainGrid } from './SetupGrid';
 import { besideRun, ranOf } from './scheduleRan';
 import { DumpsPage, useDumps } from './ScheduleDumps';
 import { CostsPage, useCosts } from './ScheduleCosts';
@@ -260,13 +262,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
     write: (t, next, more = []) =>
       inTurn(async () => {
         const now = latest.current?.tables.find((x) => x.id === t.id) ?? t;
-        // Columns the table hasn't yet go after its own, each row padded for them (0131: older Paths tables get the new
-        // columns as they're first written).
-        const extra = more.filter((c) => colIndex(now, c) < 0);
-        const rows = next(now.rows.map((r) => [...r, ...extra.map(() => '')]));
-        const own = now.columns.filter((c) => !c.calculated);
-        const at = [...own.map((c) => now.columns.indexOf(c)), ...extra.map((_, k) => now.columns.length + k)];
-        const outcome = await runRecord('table.set_rows', { table: now.id, columns: [...own.map((c) => c.name), ...extra], rows: rows.map((r) => at.map((i) => r[i] ?? '')) });
+        const outcome = await runRecord('table.set_rows', rowsWritten(now, next, more));
         if (outcome.error) {
           setSaid(refused(outcome.error));
           return false;
@@ -1470,19 +1466,6 @@ function RatesGrid({
   );
 }
 
-function DowntimeCard({ view, edit, picked = null, onPick }: { view: ScheduleSetupView; edit: Edit; picked?: number | null; onPick?: (row: number) => void }) {
-  const t = view.tables.find((x) => x.part === 'downtime');
-  if (!t) return <Empty words="No downtime table: make or pick one in its Settings." />;
-  const units = unitsOf(view);
-  const who = [...new Set([...calendarNames(view), ...units.map((u) => u.cls).filter(Boolean), ...units.map((u) => u.name), ...(view.tables.some((x) => x.part === 'plant') ? ['Plant'] : [])])];
-  return (
-    <div className="flex flex-col gap-1" data-slot="downtime-body">
-      <p className="text-muted-foreground">Each row to a calendar (every unit on it), a class, a unit or the wash plant, from and to a day (both in), hours lost a day or empty for the whole day.</p>
-      <SetupGrid t={t} rows={allRows(t)} edit={edit} choices={{ who: ['', ...who] }} addLabel="+ Downtime" picked={picked} onPick={onPick} />
-    </div>
-  );
-}
-
 /** The rules a dependencies row may be, and what each reads besides `on`, `processes` and `where`. */
 const RULES: readonly (readonly [string, string])[] = [
   ['process order', "a leaf's task after its next lower order (drill, charge, blast, dig); lag"],
@@ -2375,9 +2358,9 @@ function InputPage({ view, edit, role, id, ribbonSlot, blend }: { view: Schedule
     role === 'washability' ? (
       <WashabilityPage view={view} t={view.tables.find((x) => x.part === 'washability' && x.id === id) ?? null} edit={edit} held={blend} ribbonSlot={ribbonSlot} onOpen={open} />
     ) : role === 'calendars' ? (
-      <CalendarsCard view={view} edit={edit} ribbonSlot={inner} />
+      <CalendarsPart view={view} edit={edit} ribbonSlot={inner} />
     ) : role === 'downtime' ? (
-      <DowntimeCard view={view} edit={edit} picked={picked} onPick={setPick} />
+      <DowntimePart view={view} edit={edit} picked={picked} onPick={setPick} />
     ) : role === 'deposit' ? (
       deposit ? (
         <div className="flex flex-col gap-2" data-slot="input-deposit" data-rows={deposit.rows}>
@@ -2495,182 +2478,20 @@ function InputPage({ view, edit, role, id, ribbonSlot, blend }: { view: Schedule
   );
 }
 
-function CalendarsCard({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
+/** The calendars a scenario reads, with the units on each. */
+function CalendarsPart({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
   const t = view.tables.find((x) => x.part === 'calendars');
-  const [only, setOnly] = useState('All');
-  const [box, setBox] = useState<'csv' | 'fill' | null>(null);
   if (!t) return <Empty words="No calendars table: make or pick one in its Settings." />;
-  const names = calendarNames(view);
-  const shown = only === 'All' ? names : [only];
-  const rows = allRows(t)
-    .filter((i) => only === 'All' || same(t.rows[i][colIndex(t, 'calendar')], only))
-    .sort((a, b) => (t.rows[a][colIndex(t, 'calendar')] + t.rows[a][colIndex(t, 'from')]).localeCompare(t.rows[b][colIndex(t, 'calendar')] + t.rows[b][colIndex(t, 'from')]));
-  const users = (c: string) => unitsOf(view).filter((u) => same(u.calendar, c)).map((u) => u.name);
-  return (
-    <div className="flex flex-col gap-1" data-slot="calendars-body">
-      <p className="text-muted-foreground">{`${numbered(t.rows.length, 'row')}, ${numbered(names.length, 'calendar')}. A row a calendar a date, as many dates as wanted: each holds from its date to the next of its calendar. A unit names its calendar.`}</p>
-      {ribbonSlot &&
-        createPortal(
-          <>
-            <RibbonButton icon={<FileUp />} pressed={box === 'csv'} onClick={() => setBox(box === 'csv' ? null : 'csv')} title="Rows read from a CSV, matched on calendar and from, what it would change said before anything's written" slot="calendars-csv">
-              Read a CSV…
-            </RibbonButton>
-            <RibbonButton icon={<CalendarPlus />} pressed={box === 'fill'} onClick={() => setBox(box === 'fill' ? null : 'fill')} title="A row on the first of each month for a calendar, each a copy of its last row, to edit" slot="calendars-fill">
-              Fill dates…
-            </RibbonButton>
-          </>,
-          ribbonSlot,
-        )}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="ml-auto">
-          <Choice value={only} options={['All', ...names]} onChange={setOnly} label="Show one calendar, or all" />
-        </span>
-      </div>
-      {box === 'csv' && <ReadCalendars t={t} edit={edit} onDone={() => setBox(null)} />}
-      {box === 'fill' && <FillDates t={t} names={names} first={only === 'All' ? (names[0] ?? '') : only} edit={edit} onDone={() => setBox(null)} />}
-      <MonthStrips t={t} names={shown} />
-      <SetupGrid t={t} rows={rows} edit={edit} fresh={() => lastRowOf(t, only === 'All' ? (names[0] ?? '') : only, {})} addLabel="+ From a date" extra={operatingDay} />
-      <div className="mt-2 text-muted-foreground" data-slot="calendars-used-by">Used by: {names.map((c) => `${c} → ${users(c).join(', ') || 'no unit'}`).join(' · ')}</div>
-    </div>
-  );
+  return <CalendarsCard t={t} users={(c) => unitsOf(view).filter((u) => same(u.calendar, c)).map((u) => u.name)} edit={edit} ribbonSlot={ribbonSlot} />;
 }
 
-/** A calendars CSV read in: matched on calendar and from, what it would change said before anything's written. */
-function ReadCalendars({ t, edit, onDone }: { t: SetupTableView; edit: Edit; onDone: () => void }) {
-  const { runRecord } = useWorkspace();
-  const file = useRef<HTMLInputElement>(null);
-  const [csv, setCsv] = useState<{ name: string; text: string } | null>(null);
-  const [mode, setMode] = useState<'update' | 'named' | 'all'>('update');
-  const [report, setReport] = useState<RecordsReport | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const params: UpdateRecordsParams | null = csv ? { target: { of: 'table', table: t.id }, csv: csv.text, key: ['calendar', 'from'], mode: 'update', add: true, remove: mode === 'all' ? 'all' : mode === 'named' ? { within: 'calendar' } : null } : null;
-  const ask = csv ? `${csv.name}:${csv.text.length}:${mode}:${t.id}` : '';
-  useEffect(() => {
-    if (!params) return setReport(null);
-    let live = true;
-    recordsPreview(params)
-      .then((r) => live && (setReport(r), setProblem(null)))
-      .catch((e) => live && (setReport(null), setProblem(String(e))));
-    return () => {
-      live = false;
-    };
-    // `ask` stands for the file, the mode and the table.
-  }, [ask]);
-  const read = async () => {
-    if (!params) return;
-    const outcome = await runRecord('table.update_records', params as unknown as Record<string, unknown>);
-    if (outcome.error) return edit.say(refused(outcome.error));
-    edit.say(ok(`${outcome.record?.messages?.[0] ?? 'Read in'}; one undo puts it back`));
-    onDone();
-  };
-  const blocked = !report || report.refused.length > 0 || report.changed + report.added + report.removed === 0;
-  const MODES = { update: 'Update and add', named: 'Replace the calendars it names', all: 'Replace the whole table' } as const;
-  return (
-    <div className="mt-2 flex flex-col gap-1.5 rounded-md border border-primary/40 bg-selection/40 p-2" data-slot="calendars-read">
-      <div className="flex flex-wrap items-center gap-2">
-        <input ref={file} type="file" accept=".csv,text/csv" className="hidden" aria-label="The calendars CSV" onChange={(e) => void e.target.files?.[0]?.text().then((text) => setCsv({ name: e.target.files?.[0]?.name ?? 'file', text }))} />
-        <PanelButton row onClick={() => file.current?.click()} title="A header of calendar, from, and any of hours, availability, utilisation, count, note; a row a calendar a date">
-          <FileUp className="size-3" /> {csv ? csv.name : 'Choose a CSV…'}
-        </PanelButton>
-        <Choice value={mode} options={['update', 'named', 'all'] as const} labels={MODES} onChange={setMode} label="Update and add: rows matched on calendar and from take the file's values (a blank cell leaves one) and new dates are added. Replace the calendars it names: those take exactly the file's rows. Replace the whole table: it takes exactly the file's rows." />
-        <TextButton className="ml-auto" onClick={onDone}>
-          <X className="size-3" />
-        </TextButton>
-      </div>
-      {problem && <SaidLine said={refused(problem)} />}
-      {report && (
-        <div className="flex flex-wrap items-center gap-2" data-slot="calendars-read-report" data-changed={report.changed} data-added={report.added} data-removed={report.removed}>
-          {report.refused.length > 0 ? (
-            <SaidLine said={refused(report.refused.join(' '))} />
-          ) : (
-            <span>
-              {report.rows} rows read: <b>{report.changed} values changed, {report.added} dates added{report.removed ? `, ${report.removed} removed` : ''}</b>
-            </span>
-          )}
-          <PanelButton row variant="default" className="ml-auto" disabled={blocked} onClick={() => void read()} data-slot="calendars-read-go">
-            Read it in
-          </PanelButton>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** A row on the first of each month for a calendar, each a copy of its last row, to edit. */
-function FillDates({ t, names, first, edit, onDone }: { t: SetupTableView; names: string[]; first: string; edit: Edit; onDone: () => void }) {
-  const [calendar, setCalendar] = useState(first);
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const go = async () => {
-    const [a, b] = [monthOf(from), monthOf(to)];
-    if (!a || !b || b < a) return edit.say(refused('From and to are months, yyyy-mm, to no earlier than from'));
-    const have = new Set(rowsWhere(t, 'calendar', calendar).map((i) => t.rows[i][colIndex(t, 'from')]));
-    const added: string[][] = [];
-    for (let m = a; m <= b; m++) {
-      const day = `${Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, '0')}-01`;
-      if (!have.has(day)) added.push(rowOf(t, { ...lastRowOf(t, calendar, {}), from: day }));
-    }
-    if (!added.length) return edit.say(refused(`${calendar} has a row on each of those months already`));
-    if (await edit.write(t, (rows) => [...rows, ...added])) onDone();
-  };
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-selection/40 p-2" data-slot="calendars-fill-box">
-      A row on the first of each month for
-      <Select className="h-6 w-32" aria-label="The calendar" value={calendar} onChange={(e) => setCalendar(e.target.value)}>
-        {names.map((n) => (
-          <option key={n} value={n}>
-            {n}
-          </option>
-        ))}
-      </Select>
-      from
-      <TextInput size="sm" className="w-20" label="The first month, yyyy-mm" placeholder="yyyy-mm" value={from} onChange={setFrom} />
-      to
-      <TextInput size="sm" className="w-20" label="The last month, yyyy-mm" placeholder="yyyy-mm" value={to} onChange={setTo} />
-      , each a copy of its last row
-      <PanelButton row variant="default" onClick={() => void go()}>
-        Add the rows
-      </PanelButton>
-      <TextButton className="ml-auto" onClick={onDone}>
-        <X className="size-3" />
-      </TextButton>
-    </div>
-  );
-}
-
-/** Each calendar's operating hours a day along three years from its first date, a bar a month, the count included. */
-function MonthStrips({ t, names }: { t: SetupTableView; names: string[] }) {
-  const firstYear = Math.min(...t.rows.map((r) => Number(r[colIndex(t, 'from')]?.slice(0, 4))).filter((y) => y > 1900));
-  if (!Number.isFinite(firstYear) || names.length === 0) return null;
-  const top = Math.max(1, ...t.rows.map((r) => operatingDay.value(r, t) * countOf(r, t)));
-  return (
-    <div className="mt-2 grid grid-cols-[5rem_1fr] items-end gap-x-2 gap-y-1" data-slot="calendar-strips">
-      <span />
-      <span className="grid grid-cols-3 text-xs text-muted-foreground">
-        {[0, 1, 2].map((k) => (
-          <span key={k}>{firstYear + k}</span>
-        ))}
-      </span>
-      {names.map((n) => {
-        const own = rowsWhere(t, 'calendar', n)
-          .map((i) => t.rows[i])
-          .sort((a, b) => a[colIndex(t, 'from')].localeCompare(b[colIndex(t, 'from')]));
-        return [
-          <span key={`${n}-name`} className="truncate text-muted-foreground">
-            {n}
-          </span>,
-          <span key={`${n}-strip`} className="grid h-6 grid-cols-[repeat(36,1fr)] items-end gap-px rounded-sm bg-muted/40 p-px">
-            {Array.from({ length: 36 }, (_, m) => {
-              const day = `${firstYear + Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, '0')}-15`;
-              const r = [...own].reverse().find((x) => x[colIndex(t, 'from')] && x[colIndex(t, 'from')] <= day);
-              const h = r ? operatingDay.value(r, t) * countOf(r, t) : 0;
-              return <i key={m} className="block rounded-[1px] bg-foreground/60" style={{ height: `${Math.min(100, (h / top) * 100)}%` }} title={`${monthWords(day.slice(0, 7))}: ${h.toFixed(1)} operating h a day`} />;
-            })}
-          </span>,
-        ];
-      })}
-    </div>
-  );
+/** The downtime a scenario reads, a row to any of its calendars, classes and units, or its wash plant. */
+function DowntimePart({ view, edit, picked, onPick }: { view: ScheduleSetupView; edit: Edit; picked: number | null; onPick: (row: number) => void }) {
+  const t = view.tables.find((x) => x.part === 'downtime');
+  if (!t) return <Empty words="No downtime table: make or pick one in its Settings." />;
+  const units = unitsOf(view);
+  const who = [...new Set([...calendarNames(view), ...units.map((u) => u.cls).filter(Boolean), ...units.map((u) => u.name), ...(view.tables.some((x) => x.part === 'plant') ? ['Plant'] : [])])];
+  return <DowntimeCard t={t} who={who} edit={edit} picked={picked} onPick={onPick} />;
 }
 
 /**
@@ -2917,174 +2738,6 @@ function CheckColumn({ view }: { view: ScheduleSetupView }) {
   );
 }
 
-// ---- A setup table edited in place ---------------------------------------------------------------------------------
-
-/** A column worked out beside a table's own, from its row. */
-interface Extra {
-  name: string;
-  value: (row: string[], t: SetupTableView) => string | number;
-}
-
-const operatingDay = {
-  name: 'operating h a day',
-  value: (row: string[], t: SetupTableView): number => {
-    const n = (w: string | undefined, blank: number) => (w === undefined || w.trim() === '' ? blank : Number(w));
-    const v = n(cellIn(t, row, 'hours'), 0) * (n(cellIn(t, row, 'availability'), 100) / 100) * (n(cellIn(t, row, 'utilisation'), 100) / 100);
-    return Number.isFinite(v) ? v : 0;
-  },
-};
-
-const countOf = (row: string[], t: SetupTableView) => {
-  const w = cellIn(t, row, 'count');
-  return w.trim() === '' ? 1 : Number(w) || 0;
-};
-
-/**
- * Rows of a setup table, edited in place: a cell kept when it's left, a row taken out with its ✕, `+` a row with `fresh`'s
- * values; calculated columns shown worked out, their formula in the tip. Each edit writes the table's rows whole.
- */
-function SetupGrid({
-  t,
-  rows,
-  hide = [],
-  edit,
-  fresh,
-  addLabel,
-  extra,
-  choices = {},
-  suggest = {},
-  empty,
-  picked,
-  onPick,
-  onCell,
-  onRemove,
-}: {
-  t: SetupTableView;
-  rows: number[];
-  /** A cell changed or a row taken out some other way than by writing the table's rows; false where it's written. */
-  onCell?: (row: number, column: string, value: string) => boolean;
-  onRemove?: (row: number) => void;
-  /** The row picked (from 0), lit; clicking a row picks it (0132, P2: the page's side card says it). */
-  picked?: number | null;
-  onPick?: (row: number) => void;
-  hide?: string[];
-  edit: Edit;
-  fresh?: () => Record<string, string>;
-  addLabel: string;
-  extra?: Extra;
-  choices?: Record<string, string[]>;
-  suggest?: Record<string, string[]>;
-  empty?: string;
-}) {
-  const columns = t.columns.map((c, i) => ({ ...c, i })).filter((c) => !hide.some((h) => same(h, c.name)));
-  const listId = useMemo(() => `suggest-${Math.random().toString(36).slice(2)}`, []);
-  const set = (row: number, col: number, value: string) => onCell?.(row, t.columns[col].name, value) || void edit.write(t, (rows) => rows.map((r, k) => (k === row ? r.map((w, j) => (j === col ? value : w)) : r)));
-  const remove = (row: number) => (onRemove ? onRemove(row) : void edit.write(t, (rows) => rows.filter((_, k) => k !== row)));
-  const add = () => void edit.write(t, (rows) => [...rows, rowOf(t, fresh?.() ?? {})]);
-  return (
-    <div className="mt-1 overflow-x-auto" data-slot="setup-grid" data-part={t.part} data-rows={rows.length}>
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="border-b border-border text-muted-foreground">
-            {columns.map((c) => (
-              <th key={c.name} className={cn('px-1 py-0.5 text-left font-medium whitespace-nowrap', c.numbers && 'text-right')} title={c.calculated ? `Calculated: ${c.formula}` : undefined}>
-                {c.name}
-                {c.unit ? ` (${unitName(c.unit)})` : ''}
-                {c.calculated ? ' ƒ' : ''}
-              </th>
-            ))}
-            {extra && <th className="px-1 py-0.5 text-right font-medium whitespace-nowrap">{extra.name}</th>}
-            {(t.part === 'rates' || t.part === 'paths') && <th className="w-6" />}
-            <th className="w-6" />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r} className={cn('border-b border-border/60', onPick && 'cursor-pointer', picked === r && 'bg-primary/10')} data-slot="setup-row" data-row={r} data-picked={picked === r ? 'yes' : undefined} onClick={onPick ? () => onPick(r) : undefined}>
-              {columns.map((c) => (
-                <td key={c.name} {...numberCell(t.part, r, c.name)} className={cn('px-0.5', c.calculated && 'px-1 text-right text-muted-foreground tabular-nums')} title={c.calculated ? c.formula : undefined}>
-                  {c.calculated || !t.own_rows ? (
-                    (t.rows[r][c.i] ?? '')
-                  ) : choices[c.name] ? (
-                    <Select className="h-6 w-full min-w-24" style={{ minWidth: `${Math.min(32, Math.max(...choices[c.name].map((w) => w.length)) + 5)}ch` }} aria-label={`${c.name} of row ${r + 1}`} value={t.rows[r][c.i] ?? ''} onChange={(e) => set(r, c.i, e.target.value)}>
-                      {[...new Set([t.rows[r][c.i] ?? '', ...choices[c.name]])].map((w) => (
-                        <option key={w} value={w}>
-                          {w || '—'}
-                        </option>
-                      ))}
-                    </Select>
-                  ) : (
-                    <SetupCell value={t.rows[r][c.i] ?? ''} numeric={c.numbers} label={`${c.name} of row ${r + 1}`} list={suggest[c.name] ? listId + c.name : undefined} onCommit={(w) => set(r, c.i, w)} />
-                  )}
-                </td>
-              ))}
-              {extra && <td className="px-1 text-right whitespace-nowrap text-muted-foreground tabular-nums">{show(extra.value(t.rows[r], t))}</td>}
-              {t.part === 'rates' && (
-                <td className="w-6">
-                  <ShowReach row reach={{ ratesRow: r + 1 }} label={`The blocks rates row ${r + 1}'s where covers, on the pit`} />
-                </td>
-              )}
-              {t.part === 'paths' && (
-                <td className="w-6">
-                  <ShowReach row reach={{ pathRow: r + 1 }} label={`The blocks paths row ${r + 1}'s line takes, on the pit (pale where a line above took them)`} />
-                </td>
-              )}
-              <td>
-                {t.own_rows && (
-                  <TextButton tone="danger" title="Take this row out" onClick={() => remove(r)} data-slot="setup-row-remove">
-                    <X className="size-3" />
-                  </TextButton>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {Object.entries(suggest).map(([name, words]) => (
-        <datalist key={name} id={listId + name}>
-          {words.map((w) => (
-            <option key={w} value={w} />
-          ))}
-        </datalist>
-      ))}
-      {rows.length === 0 && empty && <div className="py-1 text-muted-foreground">{empty}</div>}
-      {t.own_rows ? (
-        <PanelButton row className="mt-1" onClick={add} data-slot="setup-add" data-part={t.part}>
-          {addLabel}
-        </PanelButton>
-      ) : (
-        <div className="mt-1 text-muted-foreground">{t.name}'s rows come from its run or its solids: edit them in its own tab.</div>
-      )}
-    </div>
-  );
-}
-
-/** A cell of a setup table: typed in, kept when it's left or Enter is pressed, Esc puts it back. */
-function SetupCell({ value, label, numeric, placeholder, list, onCommit }: { value: string; label: string; numeric?: boolean; placeholder?: string; list?: string; onCommit: (value: string) => void }) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
-  return (
-    <CellInput
-      value={text}
-      onChange={setText}
-      label={label}
-      numeric={numeric}
-      placeholder={placeholder}
-      list={list}
-      edited={text !== value}
-      // What the box holds when it's left, not the last render's words: a paste or a quick Tab keeps the same.
-      onBlur={(e) => {
-        const w = e.currentTarget.value.trim();
-        if (w !== value.trim()) onCommit(w);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur();
-        if (e.key === 'Escape') setText(value);
-      }}
-    />
-  );
-}
-
 function CardSection({ title, line, children }: { title: string; line: string; children: ReactNode }) {
   return (
     <section className="border-t border-border pt-2" data-slot="schedule-card-section" data-section={title}>
@@ -3117,38 +2770,17 @@ function Empty({ words }: { words: string }) {
   return <div className="text-muted-foreground">{words}</div>;
 }
 
-// ---- Rows and cells ---------------------------------------------------------------------------------------------------
-
-const lower = (w: string) => w.toLowerCase();
-const same = (a: string | undefined, b: string | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
-const colIndex = (t: SetupTableView, name: string) => t.columns.findIndex((c) => same(c.name, name));
-const cellIn = (t: SetupTableView, row: string[], name: string) => {
-  const i = colIndex(t, name);
-  return i < 0 ? '' : (row[i] ?? '');
-};
-const cellOf = (t: SetupTableView, row: number, name: string) => cellIn(t, t.rows[row] ?? [], name);
-const allRows = (t: SetupTableView) => t.rows.map((_, i) => i);
-const rowsWhere = (t: SetupTableView, column: string, value: string) => allRows(t).filter((i) => same(t.rows[i][colIndex(t, column)], value));
-/** A row of a table: each column's value from `values` by name, the rest empty. */
-const rowOf = (t: SetupTableView, values: Record<string, string>) => t.columns.map((c) => Object.entries(values).find(([k]) => same(k, c.name))?.[1] ?? '');
-/** A calendar's last row by date as values by name (its from left empty to type), with `over` on top. */
-function lastRowOf(t: SetupTableView, calendar: string, over: Record<string, string>): Record<string, string> {
-  const fi = colIndex(t, 'from');
-  const last = rowsWhere(t, 'calendar', calendar)
-    .map((i) => t.rows[i])
-    .sort((a, b) => (a[fi] ?? '').localeCompare(b[fi] ?? ''))
-    .at(-1);
-  const values: Record<string, string> = { calendar };
-  if (last) t.columns.forEach((c, i) => !c.calculated && !same(c.name, 'from') && !same(c.name, 'note') && (values[c.name] = last[i] ?? ''));
-  return { ...values, ...over };
-}
-const calendarNames = (view: ScheduleSetupView) => {
-  const t = view.tables.find((x) => x.part === 'calendars');
-  return t ? [...new Set(t.rows.map((r) => cellIn(t, r, 'calendar')).filter(Boolean))] : [];
-};
+const calendarNames = (view: ScheduleSetupView) => namesOf(view.tables.find((x) => x.part === 'calendars'));
 const firstCalendar = (view: ScheduleSetupView) => calendarNames(view)[0] ?? null;
-const monthOf = (w: string) => {
-  const m = w.trim().match(/^(\d{4})-(\d{2})/);
-  return m ? Number(m[1]) * 12 + Number(m[2]) - 1 : null;
-};
-const show = (v: string | number) => (typeof v === 'number' ? fmt(v, 1) : v);
+
+/** A scenario's setup table in place, a rates or paths row ending with a button that shows its blocks on the pit. */
+function SetupGrid(props: ComponentProps<typeof PlainGrid>) {
+  const part = props.t.part;
+  const rowEnd =
+    part === 'rates'
+      ? (r: number) => <ShowReach row reach={{ ratesRow: r + 1 }} label={`The blocks rates row ${r + 1}'s where covers, on the pit`} />
+      : part === 'paths'
+        ? (r: number) => <ShowReach row reach={{ pathRow: r + 1 }} label={`The blocks paths row ${r + 1}'s line takes, on the pit (pale where a line above took them)`} />
+        : undefined;
+  return <PlainGrid {...props} rowEnd={rowEnd} />;
+}

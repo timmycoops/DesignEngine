@@ -66,6 +66,7 @@ import { checkProject } from './projectCheck';
 import { checkRamp } from './rampCheck';
 import { checkRampStart } from './rampStartCheck';
 import { checkSelect } from './selectCheck';
+import { checkFirstMinute } from './firstMinuteCheck';
 import { checkLod } from './lodCheck';
 import { checkShell } from './shellCheck';
 import { checkWorkflow } from './workflowCheck';
@@ -127,7 +128,7 @@ export async function runChecks(
       results.lod = await checkLod(viewport, config.lod, log, show);
     } else if (config.section_guide) {
       results.section_guide = await checkSectionGuide(viewport, log, show, section, strings, !!config.pictures);
-    } else if (config.pictures && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.plant && !config.washability && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend && !config.dumps && !config.hauls && !config.costs && !config.colours && !config.colours_on && !config.trucks && !config.deadheads && config.rolling_ramps === null && !config.cases && !config.reports && !config.report_pictures && !config.compare) {
+    } else if (config.pictures && !config.first_minute && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.plant && !config.washability && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend && !config.dumps && !config.hauls && !config.costs && !config.colours && !config.colours_on && !config.trucks && !config.deadheads && config.rolling_ramps === null && !config.cases && !config.reports && !config.report_pictures && !config.compare) {
       const take = config.palettes ? takePalettePictures : takePictures;
       results.pictures = await take(viewport, config.surfaces, config.strings, log, show);
     } else if (config.design_lines) {
@@ -186,6 +187,8 @@ export async function runChecks(
       results.reports = await checkReports(viewport, config.reports, log, show, dock, !!config.pictures);
     } else if (config.release_logic) {
       results.release_logic = await checkRelease(viewport, config.release_logic, log, show, dock, pick, !!config.pictures);
+    } else if (config.first_minute) {
+      results.first_minute = await checkFirstMinute(viewport, config.first_minute, log, show, dock, !!config.pictures);
     } else if (config.path_pad) {
       results.path_pad = await checkPathPad(viewport, config.path_pad, log, show, dock, pick, !!config.pictures);
     } else if (config.ready) {

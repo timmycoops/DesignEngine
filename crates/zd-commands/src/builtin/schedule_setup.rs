@@ -1212,6 +1212,101 @@ pub fn schedule_setup(project: &Project, id: ObjectId) -> Result<ScheduleSetupVi
     setup_page(&SetupCache::default(), project, &[], id)
 }
 
+/// A setup table's rows as its page shows and writes them: every column but the one naming its input, what it calculates
+/// worked out, and whether its rows may be written.
+fn rows_as_written(project: &Project, part: &str, id: ObjectId, name: String, t: &Table) -> SetupTableView {
+    let (worked, _) = crate::table_calc::with_worked_out(t, &|_| true, project).unwrap_or((None, Vec::new()));
+    let shown = worked.as_ref().unwrap_or(t);
+    let columns: Vec<SetupColumnView> = shown
+        .columns
+        .iter()
+        .filter(|c| c.name != INPUT_COLUMN)
+        .map(|c| {
+            let calc = t.calculated.iter().find(|k| k.name == c.name);
+            SetupColumnView { name: c.name.clone(), numbers: matches!(c.values, ColumnValues::Number(_)), unit: c.unit.clone(), calculated: calc.is_some(), formula: calc.map(|k| k.script.clone()).unwrap_or_default() }
+        })
+        .collect();
+    let rows = (0..shown.rows()).map(|r| columns.iter().map(|c| shown.column(&c.name).map(|k| words_of(&k.values, r)).unwrap_or_default()).collect()).collect();
+    SetupTableView { part: part.into(), id, name, columns, rows, own_rows: own_rows(t) }
+}
+
+/// Whether a table's rows may be written: read from a CSV or typed, with no steps to write them again.
+fn own_rows(t: &Table) -> bool {
+    t.steps.is_empty() && t.inputs.iter().all(|i| matches!(i, TableIn::Csv(_) | TableIn::ByHand))
+}
+
+/// A plain table (decision 0147): `calendars` or `downtime`, when a schedule reads it as one, or when none does and its
+/// columns are one's. None for any other, and for one whose rows a run writes: those need a table's whole set of tools.
+pub(crate) fn plain_part(project: &Project, id: ObjectId, t: &Table) -> Option<&'static str> {
+    if t.objects || !own_rows(t) {
+        return None;
+    }
+    let schedules = || project.objects().filter_map(|o| if let Body::Schedule(s) = &o.body { Some(s) } else { None });
+    if schedules().any(|s| s.table == Some(id) || s.dumps == Some(id)) {
+        return None;
+    }
+    let read_as = |part: &str| schedules().any(|s| part_of(s, part) == Some(id));
+    let has = |names: &[&str]| names.iter().all(|n| t.columns.iter().any(|c| c.name.trim().eq_ignore_ascii_case(n)));
+    if read_as("calendars") || has(&["calendar", "from", "hours"]) {
+        Some("calendars")
+    } else if read_as("downtime") || has(&["who", "from", "to"]) {
+        Some("downtime")
+    } else {
+        None
+    }
+}
+
+/// A plain table's page on the Tables side (decision 0147): its rows, the schedules that read it, and the names a
+/// downtime row may be for, from those schedules: their calendars, classes and units, and the wash plant.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlainTableView {
+    pub table: SetupTableView,
+    pub readers: Vec<PlainReader>,
+    pub who: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlainReader {
+    pub id: ObjectId,
+    pub name: String,
+}
+
+/// The table `id` as a plain page, or none when it isn't a calendars or downtime table.
+pub fn plain_table(project: &Project, id: ObjectId) -> Option<PlainTableView> {
+    let o = project.object(id)?;
+    let Body::Table(t) = &o.body else { return None };
+    let part = plain_part(project, id, t)?;
+    let mut readers = Vec::new();
+    let (mut calendars, mut classes, mut units, mut plant) = (Vec::new(), Vec::new(), Vec::new(), false);
+    let take = |into: &mut Vec<String>, table: Option<ObjectId>, column: &str| {
+        let Some(Body::Table(t)) = table.and_then(|id| project.object(id)).map(|o| &o.body) else { return };
+        let Some(c) = t.columns.iter().find(|c| c.name.trim().eq_ignore_ascii_case(column)) else { return };
+        for w in (0..t.rows()).map(|r| words_of(&c.values, r)).filter(|w| !w.trim().is_empty()) {
+            if !into.contains(&w) {
+                into.push(w);
+            }
+        }
+    };
+    for o in project.objects() {
+        let Body::Schedule(s) = &o.body else { continue };
+        if part_of(s, part) != Some(id) {
+            continue;
+        }
+        readers.push(PlainReader { id: o.id, name: o.name.clone() });
+        take(&mut calendars, s.calendars, "calendar");
+        take(&mut classes, s.equipment, "class");
+        take(&mut units, s.equipment, "unit");
+        plant |= part_of(s, "plant").is_some_and(|p| project.object(p).is_some());
+    }
+    let mut who: Vec<String> = Vec::new();
+    for w in calendars.into_iter().chain(classes).chain(units).chain(plant.then(|| "Plant".to_string())) {
+        if !who.contains(&w) {
+            who.push(w);
+        }
+    }
+    Some(PlainTableView { table: rows_as_written(project, part, id, o.name.clone(), t), readers, who })
+}
+
 fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id: ObjectId) -> Result<ScheduleSetupView, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
@@ -1233,20 +1328,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         if part == "table" || part == "dumps" {
             continue;
         }
-        let (worked, _) = crate::table_calc::with_worked_out(&t, &|_| true, project).unwrap_or((None, Vec::new()));
-        let shown = worked.as_ref().unwrap_or(&t);
-        let columns: Vec<SetupColumnView> = shown
-            .columns
-            .iter()
-            .filter(|c| c.name != INPUT_COLUMN)
-            .map(|c| {
-                let calc = t.calculated.iter().find(|k| k.name == c.name);
-                SetupColumnView { name: c.name.clone(), numbers: matches!(c.values, ColumnValues::Number(_)), unit: c.unit.clone(), calculated: calc.is_some(), formula: calc.map(|k| k.script.clone()).unwrap_or_default() }
-            })
-            .collect();
-        let rows = (0..shown.rows()).map(|r| columns.iter().map(|c| shown.column(&c.name).map(|k| words_of(&k.values, r)).unwrap_or_default()).collect()).collect();
-        let own_rows = t.steps.is_empty() && t.inputs.iter().all(|i| matches!(i, TableIn::Csv(_) | TableIn::ByHand));
-        tables.push(SetupTableView { part: part.into(), id: pid.expect("found"), name, columns, rows, own_rows });
+        tables.push(rows_as_written(project, part, pid.expect("found"), name, &t));
     }
 
     // The starting surface (0123, SS3): a surface or grid, not a table, listed with the parts.

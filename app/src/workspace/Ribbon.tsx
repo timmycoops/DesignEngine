@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, PictureInPicture2, Search, SquareArrowOutUpRight } from 'lucide-react';
+import { Fragment, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, History, PictureInPicture2, Search, SquareArrowOutUpRight } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/design-system/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
@@ -10,6 +10,7 @@ import { PANELS } from './panels';
 import { CaseRun } from '@/panels/CaseRun';
 import { useSyncExternalStore } from 'react';
 import { FrameGroups, FrameRight, setFrameHost } from './Frame';
+import { placeOf, recents } from './recents';
 import { onItem, popBack, popOut, poppedNow } from './tablesSide';
 import { BarTool, RowMenuItems, RowToolItem, type ToolUse } from './ToolMenu';
 import { IconNamed } from './toolIcons';
@@ -164,15 +165,30 @@ function ToolRow({ items, use }: { items: readonly RowItem[]; use: ToolUse }) {
   );
 }
 
+/** The projects opened on this machine, read as the menu opens (decision 0147); the one open is left out. */
+function RecentItems({ open, onRecent }: { open: string | null; onRecent: (path: string) => void }) {
+  const [list] = useState(() => recents().filter((r) => r.path !== open));
+  if (list.length === 0) return <DropdownMenuItem disabled>None opened on this machine yet</DropdownMenuItem>;
+  return list.map((r) => {
+    const { name, folder } = placeOf(r.path);
+    return (
+      <DropdownMenuItem key={r.path} title={r.path} onSelect={() => onRecent(r.path)} data-slot="recent-project" data-path={r.path}>
+        <span className="max-w-56 truncate">{name}</span>
+        <span className="ml-auto max-w-64 truncate pl-4 text-xs text-muted-foreground">{folder}</span>
+      </DropdownMenuItem>
+    );
+  });
+}
+
 /**
- * The project menu (☰, decision 0108): New, Open, Save as, Import, Export, Licence and View controls, drawn from the
- * tool list's `PROJECT_MENU`, Open, Import and Export as menus within it.
+ * The project menu (☰, decision 0108): New, Open, Open recent, Save as, Import, Export, Licence and View controls, drawn
+ * from the tool list's `PROJECT_MENU`, Open, Import and Export as menus within it, and the recent projects after Open.
  */
-function ProjectMenu({ use }: { use: ToolUse }) {
+function ProjectMenu({ use, open, onRecent }: { use: ToolUse; open: string | null; onRecent: (path: string) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-6 px-1.5" title="The project: New, Open, Save as, Import, Export, Licence and View controls" data-slot="project-menu" aria-label="Project menu">
+        <Button variant="ghost" size="sm" className="h-6 px-1.5" title="The project: New, Open, Open recent, Save as, Import, Export, Licence and View controls" data-slot="project-menu" aria-label="Project menu">
           <IconNamed name="menu" />
         </Button>
       </DropdownMenuTrigger>
@@ -181,14 +197,26 @@ function ProjectMenu({ use }: { use: ToolUse }) {
           if (item === '|') return <DropdownMenuSeparator key={k} />;
           if (typeof item !== 'string') {
             return (
-              <DropdownMenuSub key={item.label}>
-                <DropdownMenuSubTrigger title={item.tip} data-row-menu={item.label}>
-                  <IconNamed name={item.icon} /> {item.label}
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <RowMenuItems menu={item} use={use} />
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
+              <Fragment key={item.label}>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger title={item.tip} data-row-menu={item.label}>
+                    <IconNamed name={item.icon} /> {item.label}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <RowMenuItems menu={item} use={use} />
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                {item.menu === 'open' && (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger title="A project opened on this machine before" data-row-menu="Open recent">
+                      <History /> <span className="whitespace-nowrap">Open recent</span>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <RecentItems open={open} onRecent={onRecent} />
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                )}
+              </Fragment>
             );
           }
           const tool = toolByKey(item);
@@ -260,6 +288,7 @@ export function Ribbon({
   stage,
   onStage,
   onFind,
+  onRecent,
   use,
 }: {
   projectName: string;
@@ -269,6 +298,8 @@ export function Ribbon({
   stage: StageId;
   onStage: (stage: StageId) => void;
   onFind: () => void;
+  /** A project opened from the recent list. */
+  onRecent: (path: string) => void;
   use: ToolUse;
 }) {
   const design = side === 'design';
@@ -277,7 +308,7 @@ export function Ribbon({
   return (
     <header data-slot="ribbon" data-side={side} className="side-frame relative z-20 shrink-0 border-b">
       <div data-slot="tab-row" className="frame-left flex min-w-0 items-center gap-0.5 pl-2">
-        <ProjectMenu use={use} />
+        <ProjectMenu use={use} open={projectPath} onRecent={onRecent} />
         <span className="max-w-48 truncate px-1.5 text-sm font-semibold" title={projectPath ?? 'Not saved yet'} data-slot="project-name">
           {projectName}
         </span>
