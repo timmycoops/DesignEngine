@@ -210,6 +210,11 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
   await until(() => state() === 'written' && /standing/.test(said()) && !/40 pieces/.test(said()));
   results.at_8 = said();
   await picture('3-at-a-grade');
+  // Part way along it goes down both ways: 19 pieces a strip.
+  put(`${was}\nrolling ramp Middle: blocks B4 to B8`);
+  expect('a ramp that starts part way goes down both ways', await until(() => state() === 'written' && /76 pieces left standing/.test(said())), said());
+  await until(() => q('[data-slot="dependency-key"]') && /57 leaves wait by it/.test(document.body.textContent ?? ''));
+  await picture('3a-both-ways');
   // ---- Blocks kept level ----
   // On its own, each bench below the first waits for the one above it in each block beside: 7 pairs a strip both ways, 4
   // benches, 4 strips.
@@ -296,7 +301,7 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
       else if (run.tasks.start[k] <= hour) digging.push([s, b]);
     });
     const down = gone.map((strip) => strip.map((h) => (h.includes(false) ? h.indexOf(false) : BENCHES)));
-    const open = down.map((strip) => strip.map((d, b) => d === 0 || (d === 1 && (b === 0 || b === BLOCKS - 1))));
+    const open = down.map((strip, s) => strip.map((d, b) => d === 0 || (d === 1 && (b === 0 || b === BLOCKS - 1 || s === 0 || s === STRIPS - 1))));
     for (let more = true; more; ) {
       more = false;
       for (let s = 0; s < STRIPS; s++)
@@ -362,7 +367,8 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
   await until(() => state() === 'written' && text() === ramped);
 
   // ---- Options side by side (RR3) ----
-  // By hand: from block k down 5 benches, everything behind it stands too, 5 pieces a block, so a strip leaves 10 + 5(k - 1).
+  // By hand: from block k down 5 benches a strip leaves 4 + 3 + 2 + 1 pieces, and as many again behind it, 4 in the first block
+  // there, 3 in the next, as far as the strip goes: 10, 14, 17 and 19.
   click('[data-slot="scenario-tab"][data-part="dependencies"]');
   await until(() => q('[data-slot="dependency-text"] .cm-content') && said(), 20_000);
   const last = editor().state.doc.length;
@@ -372,7 +378,7 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
   expect('the ramp line offers its other first blocks', await until(other), all('[data-slot="dependency-act"]').map((b) => b.textContent));
   other()?.click();
   const starts = () => all('[data-slot="ramp-start"]').map((r) => `${r.dataset.block} ${r.dataset.can} ${r.dataset.pieces}`);
-  expect('each first block is tried, and what it leaves standing', await until(() => q('[data-slot="ramp-cases"]')?.dataset.state === 'shown', 20_000) && JSON.stringify(starts().slice(0, 4)) === JSON.stringify(['B1 no 40', 'B2 yes 60', 'B3 yes 80', 'B4 yes 100']) && q('[data-slot="ramp-cases"]')?.dataset.on === '3', starts());
+  expect('each first block is tried, and what it leaves standing', await until(() => q('[data-slot="ramp-cases"]')?.dataset.state === 'shown', 20_000) && JSON.stringify(starts().slice(0, 4)) === JSON.stringify(['B1 no 40', 'B2 yes 56', 'B3 yes 68', 'B4 yes 76']) && q('[data-slot="ramp-cases"]')?.dataset.on === '3', starts());
   expect('those that run out of blocks say so', all('[data-slot="ramp-start"][data-can="no"]').slice(1).every((r) => (r.lastElementChild?.textContent ?? '').length > 5) && starts().length === 8, all('[data-slot="ramp-start"]').map((r) => r.lastElementChild?.textContent));
   await picture('9-options');
   made = await changes();

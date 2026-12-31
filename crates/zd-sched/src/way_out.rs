@@ -7,7 +7,8 @@
 //! truck also gets between two floors no further apart than the ramp's grade over a block's length.
 //! Ground not dug yet is the surface, and the surface is the way out; so is the end of a strip a step below it: no further
 //! below its block's own surface than a truck climbs over the block, as a surface that isn't flat starts blocks benches
-//! apart. Where no solids say, it's the end block's own first piece.
+//! apart. The sides of the pit, along its first and last strips, are edges the same way. Where no solids say, it's the
+//! block's own first piece.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -53,7 +54,8 @@ pub struct WaysOut {
     pub digging: Vec<(u32, Stop, bool)>,
     /// The way out from each of them, block to block toward the surface, a leg two of them share given once.
     pub legs: Vec<[Stop; 2]>,
-    /// Where they leave a strip off its end: the block before the last where there's one, the last, and its top (m).
+    /// Where they leave off a strip's end or over the side of the pit: the block before the last where there's one, the last,
+    /// and its top (m).
     pub ends: Vec<(Option<Stop>, Stop, f64)>,
 }
 
@@ -116,12 +118,14 @@ impl<'a> Pit<'a> {
         a.top.max(b.top) - a.under.min(b.under) <= to.step || (a.at - b.at).abs() <= to.climb
     }
 
-    /// Whether a block is the way out itself: the surface, or the end of a strip a step below it.
+    /// Whether a block is the way out itself: the surface, or the edge of the pit a step below it.
     fn out(&self, b: usize) -> bool {
         let (block, floor) = (self.blocks[b], self.floor[b]);
         let below = block.floors[0] - floor.at;
         let a_step = floor.top == 0 || if below.is_nan() { Some(&floor.top) == block.place.first() } else { below <= block.climb + ON_THE_LEVEL };
-        floor.top < 0 || a_step && self.from.iter().any(|&f| f == b || f == b + 1)
+        // The pit's first and last strips have ground that's never dug along their outer sides.
+        let outer = b < self.from[1] || b >= self.from[self.from.len() - 2];
+        floor.top < 0 || a_step && (outer || self.from.iter().any(|&f| f == b || f == b + 1))
     }
 
     fn way(&mut self, from: usize) -> bool {
@@ -227,8 +231,14 @@ pub fn ways_out(ramps: &Ramps, dug: &[Dug], at: f64) -> WaysOut {
                     out.legs.push([pit.stop(b), pit.stop(next)]);
                     b = next;
                 } else if pit.floor[b].top >= 0 {
-                    let last = pit.from.contains(&(b + 1));
-                    let before = if last { b.checked_sub(1).filter(|_| !pit.from.contains(&b)) } else { Some(b + 1) };
+                    let (first, last) = (pit.from.contains(&b), pit.from.contains(&(b + 1)));
+                    let before = match (first, last) {
+                        // Over the side of the pit, from the strip beside it.
+                        (false, false) => pit.next[b].iter().find(|n| n.step == 0).map(|n| n.block as usize),
+                        (true, true) => None,
+                        (_, true) => Some(b - 1),
+                        _ => Some(b + 1),
+                    };
                     out.ends.push((before.map(|x| pit.stop(x)), pit.stop(b), pit.blocks[b].floors[0]));
                 }
             }

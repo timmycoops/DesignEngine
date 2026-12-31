@@ -91,6 +91,14 @@ It's shown twice: on the check, dug as early as it's released, and on the run, b
   - **Off a strip's end**: a truck was let off the end only from the pit's first bench, so where the surface isn't flat an end block starting lower had no way
     out by itself. Now it's by height under that block's own surface, no more than a truck climbs over the block. With no solids it's that block's own first piece.
   - The file version is 26: an older build would refuse the rule.
+- **Down both ways** (31 December 2026, branch `schedule/ramp-both-sides`; Tim: "dig both sides"): a ramp that starts part way along a strip goes down behind its
+  start too, the other way from the same place, a bench a block or at its grade, to the end of the strip. So the strip is dug on both sides of the ramp's top and
+  each side has its way out up to it. It isn't refused where the strip is too short that way: what the ramp doesn't get down to there stands, as it all did.
+  Its steepest grade is the worse of the two sides. Digging everything behind the start straight down was tried and left more stuck, with no road into it.
+  - **A switchback stays one way**: its way back runs under what's behind its start, so digging there first leaves a hole with no road.
+  - **Out over the side of the pit**: the first and last strips have ground that's never dug along their outer sides, so a truck gets out over them by the same height
+    as off a strip's end. Before, once every block of the last strip had its thin top piece dug, the whole pit was said to be stuck with the ramp's top only a step down.
+  - A schedule with such a ramp changes when it's next run. Nothing in the file does.
 
 Tests, by hand, pieces and links exact: two strips of three blocks and benches (3 pieces standing, release steps 3, 5, 3, 2, 2); the mine the plan was
 drawn on (126 pieces and 3,066 links, 252 with two ramps); 10 % the same as a bench a block at 10 m over 100 m, and 5 % a bench every two; more than 40 straight
@@ -106,18 +114,19 @@ it's drawn). Release logic opens in 1.6 s and the ramps are on it 0.1 to 0.2 s l
 on show and 54 with them off, 44 M triangles drawn. A ramp line written is on the page in 6.3 s the first time, as every solid's floor is read, and in 4.3 s when
 changed after that, 0.7 s of it the pause in typing: what any line takes there (3.1 to 4.5 s), nearly 2 s of it the check, so not the second aimed for.
 RR3, the same mine, blocks B1 to B40: every first block both ways tried in 1.4 s (198, 120 of them fit), and eight cases of them run in 4.8 s, about 0.6 s
-each. Tested by hand on three strips of five blocks and three benches: 9, 18 and 27 pieces standing from blocks 1, 2 and 3, the other way the
+each. Tested by hand on three strips of five blocks and three benches: 9, 15 and 18 pieces standing from blocks 1, 2 and 3, the other way the
 same; a ramp moved digs what its line typed in digs, to the last digit; each strip's dates and amounts against the run's own output. Blocks level, by hand: three blocks of three benches (8 links within one bench, 4 within two, none within three); a block that starts a bench lower; one line
 that wants the opposite (1 link left out); a ramp's own ground apart (9 links); random links against a plain search. On the made-up pit of the screen check
 the same ramp has 8 pieces found stuck over 24 dates without it and none with it, worked out again apart from the engine, for 4 % more hours. On the mine of 140,220 pieces it makes
-267,885 links and adds 0.14 s to a check of 2.7 s. On a real pit benched at 4 m, a 10 % ramp from nine starts in four scenarios: 282 to 1,260 pieces stuck without it, 184 to 752 within
-two benches, and within one 24 to 98 from seven of the starts and 460 to 575 from the other two; about 6 % of the links left out within one bench.
-Those two starts are well along the strip, and nine in ten of what's stuck there is the ground left standing behind the ramp's start (the first limit below).
+267,885 links and adds 0.14 s to a check of 2.7 s. On a real pit benched at 4 m, a 10 % ramp from nine starts in four scenarios, within one bench: 24 to 98 pieces stuck from seven of the starts and 460 to 575
+from the other two, which was the way out's fault, not the ramp's (below); about 6 % of the links left out.
+Down both ways, the same nine starts in the same four scenarios: 1 to 102 pieces stuck within one bench, 152 to 497 within two (one scenario), 239 to 1,293 with no line.
+Against one way with the same way out, stuck pieces are much the same (at most 98 one way, 102 both ways in one scenario), with less coal held in the ramps and left under the last.
 The screen check makes seven cases
 on its made-up pit and finds the coal left under the last ramp as worked out by hand, 280,000 to 490,000 t.
 
-Known limits: a ramp that starts part way along a strip leaves everything behind its start standing until the next strip is dug, so a ramp in the
-middle of a pit holds back the far side; digging both sides of it is still to be decided. On that made-up mine a turned ramp in the middle warns of 9,914 pieces,
+Known limits: a switchback that starts part way along a strip leaves everything behind its start standing until the next strip is dug, as its
+way back runs under there. On that made-up mine a turned ramp in the middle warns of 9,914 pieces,
 as its overburden is one piece up to 120 m thick and is a wall beside a block not dug yet. Hauls don't go up the ramp yet (RR4).
 A ramp with no line along the strip beside it makes many more links there (3.2 million, a check of 7.6 s), as each piece waits for every block it's behind.
 With no `blocks level` line nothing holds a strip's blocks level, so a run can put a digger in a hole a ramp doesn't reach: it's shown red, never stopped. The line goes along a strip, not across: what's

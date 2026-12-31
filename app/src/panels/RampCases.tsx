@@ -139,7 +139,7 @@ export function RampCasesDialog({ from, view, page, held, onClose }: { from: num
                 </tbody>
               </table>
             </div>
-            <p className="text-muted-foreground">A ramp that starts part way along a strip leaves everything behind its start standing until the next strip is dug, so the further along it starts, the more it holds.</p>
+            <p className="text-muted-foreground">A ramp that starts part way along a strip goes down both ways from there. A switchback goes one way, and what's behind its start stands until the next strip is dug.</p>
           </>
         )}
       </div>

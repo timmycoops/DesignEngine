@@ -124,17 +124,17 @@ fn a_ramp_that_can_t_be_moved_there_says_why() {
     }
 }
 
-/// By hand a first block further along holds back all three benches of each block behind it too: 3, 6 and 9 pieces a strip
-/// from blocks 1, 2 and 3; and the same from the other end.
+/// By hand a ramp leaves 2 + 1 pieces a strip, and a first block further along as many again behind it as the strip goes: 3, 5
+/// and 6 from blocks 1, 2 and 3; and the same from the other end.
 #[test]
 fn every_first_block_a_ramp_could_have_is_tried_both_ways() {
     let (s, id) = mine("blocks B1 to B3");
     let v = schedule_ramp_options(s.setups(), s.project(), id, None).unwrap();
     assert_eq!((v.ramps.len(), v.ramp, v.ramps[0].row, v.place.as_str(), v.level.as_str(), v.refused.as_deref()), (1, Some(0), 1, "ramp: West", "Block", None));
     let same: Vec<_> = v.starts.iter().filter(|x| !x.other_way).map(|x| (x.to.as_str(), x.pieces, x.own, x.refused.is_some())).collect();
-    assert_eq!(same, [("B1", 9, true, false), ("B2", 18, false, false), ("B3", 27, false, false), ("B4", 0, false, true), ("B5", 0, false, true)]);
+    assert_eq!(same, [("B1", 9, true, false), ("B2", 15, false, false), ("B3", 18, false, false), ("B4", 0, false, true), ("B5", 0, false, true)]);
     let back: Vec<_> = v.starts.iter().filter(|x| x.other_way && x.refused.is_none()).map(|x| (x.block.as_str(), x.to.as_str(), x.pieces)).collect();
-    assert_eq!(back, [("B3", "blocks B3 to B1", 27), ("B4", "blocks B4 to B2", 18), ("B5", "blocks B5 to B3", 9)]);
+    assert_eq!(back, [("B3", "blocks B3 to B1", 18), ("B4", "blocks B4 to B2", 15), ("B5", "blocks B5 to B3", 9)]);
     assert!(v.starts.iter().all(|x| x.grade.is_none()), "no solids, so no grade");
     // Each fits: a case made of it runs, and leaves standing what was said.
     let fits: Vec<_> = v.starts.iter().filter(|x| x.refused.is_none()).collect();

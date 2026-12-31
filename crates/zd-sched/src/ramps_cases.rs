@@ -192,10 +192,10 @@ fn the_way_out_goes_up_the_ramp_and_off_the_end_of_the_strip() {
     let [deep, two, one] = [stop(["1", "3", "3"], -20.0), stop(["1", "2", "3"], -20.0), stop(["1", "1", "2"], -10.0)];
     assert_eq!(ways.legs[..2], [[deep, two], [two, one]]);
     assert_eq!(ways.ends[0], (Some(two), one, 0.0));
-    // Strip 2's block 3 is at an end already; block 2 is a block from either, and goes out by block 1.
-    let [middle, west, east] = [stop(["2", "2", "2"], -10.0), stop(["2", "1", "2"], -10.0), stop(["2", "3", "2"], -10.0)];
-    assert_eq!(ways.legs[2..], [[middle, west]]);
-    assert_eq!(ways.ends[1..], [(Some(middle), west, 0.0), (Some(middle), east, 0.0)]);
+    // Strip 2's block 3 is at an end already; block 2 goes out over the side of the pit, away from strip 1.
+    let [middle, east] = [stop(["2", "2", "2"], -10.0), stop(["2", "3", "2"], -10.0)];
+    assert_eq!(ways.legs.len(), 2);
+    assert_eq!(ways.ends[1..], [(Some(two), middle, 0.0), (Some(middle), east, 0.0)]);
     // Halfway through a step is the same moment; once all is dug nothing is.
     assert_eq!(ways_out(&p.ramps, &dug, 2.5), ways);
     assert_eq!(ways_out(&p.ramps, &dug, 5.0), Default::default());
@@ -287,6 +287,53 @@ fn a_grade_digs_each_bench_from_the_first_block_far_enough_down() {
     // The other way, from the last block.
     let p = planned(&t, &lines(2, &[("East", "", "from block 3 west, at 10 %")], &[]), Some(ground(&t, 100.0, &[10.0, 20.0]))).unwrap();
     assert_eq!(held(&p, "1"), ["2/2", "3/2"]);
+}
+
+/// A ramp from block 3 of six goes down both ways: a bench a block to block 5, and the same through blocks 2 and 1.
+#[test]
+fn a_ramp_that_starts_part_way_goes_down_behind_its_start_too() {
+    let t = whole(2, 6, 3);
+    let both = ["1/3", "2/2", "2/3", "3/2", "3/3", "4/3"];
+    let g = ground(&t, 100.0, &[10.0; 3]);
+    for down in ["blocks 3 to 5", "from block 3 east, at 10 %"] {
+        let p = planned(&t, &lines(3, &[("West", "", down)], &[]), Some(g.clone())).unwrap();
+        assert_eq!(held(&p, "1"), both, "{down}");
+        assert_eq!(no_way_out(&p.ramps, &by_step(&p)), Vec::<usize>::new(), "{down}");
+        assert!((p.ramps.lines[0].grade.as_ref().unwrap().0 - 0.1).abs() < 1e-9 && (p.ramps.lines[0].step.unwrap() - 10.0).abs() < 1e-9, "{down}");
+    }
+    // From the other end, block 4 going west, it's the same turned round.
+    let p = ramp(&t, 3, "blocks 4 to 2").unwrap();
+    assert_eq!(held(&p, "1"), ["3/3", "4/2", "4/3", "5/2", "5/3", "6/3"]);
+    // Block 2 only 50 m long: its bench is 10 m down in 50, and at 10 % it waits for block 1 to be 150 m on.
+    let mut short = g;
+    let words = t.level_words();
+    for r in (0..t.rows()).filter(|&r| words[1][r] == "2") {
+        short.leaves[r].as_mut().unwrap().along[0] += 50.0;
+    }
+    let p = planned(&t, &lines(3, &[("West", "", "blocks 3 to 5")], &[]), Some(short.clone())).unwrap();
+    assert!((p.ramps.lines[0].grade.as_ref().unwrap().0 - 0.2).abs() < 1e-9, "{:?}", p.ramps.lines[0].grade);
+    let p = planned(&t, &lines(3, &[("West", "", "from block 3 east, at 10 %")], &[]), Some(short)).unwrap();
+    assert_eq!(held(&p, "1"), ["1/3", "2/1", "2/2", "2/3", "3/2", "3/3", "4/3"]);
+}
+
+/// Three strips of three blocks, all dug a bench or more, so none of it is the surface: a truck a bench down gets out over the
+/// sides of the pit, along its first and last strips, and not from the strip between them.
+#[test]
+fn trucks_get_out_over_the_sides_of_the_pit_a_step_down() {
+    let t = whole(3, 3, 3);
+    let p = ramp(&t, 3, "blocks 1 to 3").unwrap();
+    let words = t.level_words();
+    for (strip, trapped) in [("1", 0), ("2", 1), ("3", 0)] {
+        // All dug out but the strip's middle block, which is a bench down and dug on.
+        let dug: Vec<Option<[f64; 2]>> = (0..t.rows())
+            .map(|r| match (words[0][r] == strip && words[1][r] == "2", words[2][r].as_str()) {
+                (false, _) | (true, "1") => Some([f64::NEG_INFINITY, 0.0]),
+                (true, "2") => Some([1.0, 2.0]),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ways_out(&p.ramps, &dug, 1.0).digging.iter().filter(|d| !d.2).count(), trapped, "strip {strip}");
+    }
 }
 
 #[test]
@@ -492,16 +539,17 @@ fn fits(starts: &[RampStart], other_way: bool) -> Vec<(String, String, usize)> {
 }
 
 /// Three benches over five blocks: a ramp three blocks long starts at 1, 2 or 3, and the other way at 5, 4 or 3. Its strips
-/// each leave 1 + 2 pieces on its own blocks, and three more in every block behind its start.
+/// each leave 1 + 2 pieces on its own blocks, and the same again behind its start as far as the strip goes.
 #[test]
 fn a_ramp_is_tried_from_every_block_and_both_ways() {
     let t = whole(2, 5, 3);
     let starts = tried(&t, "", "blocks 1 to 3", None).unwrap();
     assert_eq!(starts.len(), 10);
     let row = |b: &str, d: &str, n: usize| (b.to_string(), d.to_string(), n);
-    // From 1: benches 2 and 3 in block 1, bench 3 in block 2, in both strips. From 2 block 1 is left whole as well.
-    assert_eq!(fits(&starts, false), [row("1", "blocks 1 to 3", 6), row("2", "blocks 2 to 4", 12), row("3", "blocks 3 to 5", 18)]);
-    assert_eq!(fits(&starts, true), [row("3", "blocks 3 to 1", 18), row("4", "blocks 4 to 2", 12), row("5", "blocks 5 to 3", 6)]);
+    // From 1: benches 2 and 3 in block 1, bench 3 in block 2, in both strips. From 2, benches 2 and 3 in
+    // block 1 as well, and from 3 two in block 2 and one in block 1: down both ways.
+    assert_eq!(fits(&starts, false), [row("1", "blocks 1 to 3", 6), row("2", "blocks 2 to 4", 10), row("3", "blocks 3 to 5", 12)]);
+    assert_eq!(fits(&starts, true), [row("3", "blocks 3 to 1", 12), row("4", "blocks 4 to 2", 10), row("5", "blocks 5 to 3", 6)]);
     let why = |b: &str, other: bool| starts.iter().find(|s| s.block == b && s.other_way == other).unwrap().refused.clone().unwrap();
     assert_eq!(why("4", false), "rolling ramp West from block 4 would go past block 5, the last it has");
     assert_eq!(why("2", true), "rolling ramp West from block 2 the other way would go past block 1, the first it has");
