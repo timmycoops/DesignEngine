@@ -137,6 +137,7 @@ test('a date is written one way, by format.ts and nowhere else', () => {
   assert.equal(periodWords('2027'), '2027');
   assert.equal(periodWords('Budget 2027-01'), 'Budget 2027-01', 'a name of its own');
   assert.equal(datesSaid('Base: 96 tasks, 2027-01-01 00:00 to 2027-09-16 08:24 (3 ms)'), 'Base: 96 tasks, 1 Jan 2027 00:00 to 16 Sep 2027 08:24 (3 ms)');
+  assert.equal(datesSaid('ran 2026-12-31 02:38 UTC'), `ran ${doneWords(Date.UTC(2026, 11, 31, 2, 38), true)}`, "by this machine's clock");
   assert.equal(datesSaid('2027-02 Waste dig'), 'Feb 2027 Waste dig');
   assert.equal(datesSaid('Survey 2026-12-31 lowered to 2027-03-31', ['Survey 2026-12-31']), 'Survey 2026-12-31 lowered to 31 Mar 2027', 'a name keeps its date');
   for (const w of ['PIT-2027-01-A', 'blocks 1010-20', '1200-1300 m', 'RL 2015-13']) assert.equal(datesSaid(w), w, 'not a date');

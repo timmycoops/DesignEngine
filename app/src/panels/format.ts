@@ -44,14 +44,14 @@ export function spanWords(from: string, to: string): string {
 }
 /**
  * A sentence of the engine's with its dates as the app writes them. `names` are left as they are wherever they're said, so an
- * object called `Survey 2026-12-31` keeps its name.
+ * object called `Survey 2026-12-31` keeps its name. A time it gives in UTC is told by this machine's clock.
  */
 export function datesSaid(text: string, names: readonly string[] | (() => readonly string[]) = []): string {
   if (!/\d{4}-\d{2}/.test(text)) return text;
   const kept = (typeof names === 'function' ? names() : names).filter((n) => /\d{4}-\d{2}/.test(n) && text.includes(n)).sort((a, b) => b.length - a.length);
   const month = String.raw`(?<![\w-])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])`;
-  const all = [...kept.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), String.raw`${month}-\d{2}(?: \d{2}:\d{2})?(?![\w-])`, String.raw`${month}(?![\w-])`];
-  return text.replace(new RegExp(all.join('|'), 'g'), (w) => (kept.includes(w) ? w : periodWords(w)));
+  const all = [...kept.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), String.raw`${month}-\d{2}(?: \d{2}:\d{2}(?: UTC)?)?(?![\w-])`, String.raw`${month}(?![\w-])`];
+  return text.replace(new RegExp(all.join('|'), 'g'), (w) => (kept.includes(w) ? w : w.endsWith(' UTC') ? doneWords(Date.parse(`${w.slice(0, 10)}T${w.slice(11, 16)}Z`), true) : periodWords(w)));
 }
 /** When something was done on this machine, by its own clock: `31 Dec 2026`, with `time` `31 Dec 2026 14:05`. */
 export function doneWords(unixMs: number, time = false): string {

@@ -5,6 +5,7 @@ import { MENU_SURFACE, StatusBadge } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { rangeWords, toRun } from './flowStages';
+import { datesSaid } from './format';
 
 /**
  * The case's dataflows as a chain on the header (Case tab layout plan, decision 3): in run order, the reserves one named
@@ -27,7 +28,7 @@ export function DataflowChain({ state, open, addOns, fallback, onOpen }: { state
         const tip = [
           `${i + 1} of ${dataflows.length}: ${d.name}, ${d.reserves ? 'makes the rows' : `rows, on ${rangeWords(d)}`}`,
           d.tables.length ? `Reads ${d.tables.join(', ')}` : '',
-          d.up_to_date ? `Up to date${d.ran ? `, ran ${d.ran}` : ''}` : `Out of date: ${d.why.join('; ')}`,
+          d.up_to_date ? `Up to date${d.ran ? `, ran ${datesSaid(d.ran)}` : ''}` : `Out of date: ${d.why.join('; ')}`,
         ]
           .filter(Boolean)
           .join('\n');
@@ -104,8 +105,8 @@ export function CaseSwitcher({ state, open, running, onRun, compact = false }: {
                   {d.tables.length > 0 ? `, ${d.tables.join(', ')}` : ''}
                 </div>
                 {d.up_to_date ? (
-                  <StatusBadge tone="ok" title={d.ran ? `Ran ${d.ran}` : undefined}>
-                    ✓ Up to date{d.ran ? ` · ran ${d.ran}` : ''}
+                  <StatusBadge tone="ok" title={d.ran ? `Ran ${datesSaid(d.ran)}` : undefined}>
+                    ✓ Up to date{d.ran ? ` · ran ${datesSaid(d.ran)}` : ''}
                   </StatusBadge>
                 ) : (
                   <div className="text-warning" data-slot="case-why">
