@@ -61,6 +61,17 @@ It's shown twice: on the check, dug as early as it's released, and on the run, b
     red. A caption counts them. Ramps in either takes them off. A report's pictures leave them out.
   - A picked piece that stays says which ramp leaves it. With the cursor on the line, what stays has its own colour beside first and waits.
   - `schedule_ramp_ground` and `schedule_way_out` answer the view and write nothing. In Play both go by the dependencies as they are now and the run's dates.
+- **RR3, options side by side** (branch `schedule/ramp-options`):
+  - **A ramp moved is a change in a case** (0137): on the line's `down`, by a number of whole blocks along the strip, to another first block with the
+    rest of the line as written, or to a whole new way down. By a per cent is refused. A lever's low and high can be a block either way.
+  - **Ramp options…** on the Cases page, or Try other first blocks… on the ramp's line, tries every first block both ways along the strip: what each
+    leaves standing, its steepest grade and tallest step, and why one doesn't fit. It makes a case for each one ticked, in one undo. Run cases ranks them.
+    Nothing picks a ramp: the planner does, from the figures.
+  - **Figures a run**: when each strip's ramp stands and what's in it, a process at a time, what the next strip lets go apart from what stays for good; the most
+    coal in ramps at a month's end and month by month; the coal left under the last ramps; and the pieces dug with no way out. They're in
+    Cases, Compare and the report (a Ramps section on its page and in its workbook, left out where the scenario has none).
+  - Cases that leave different coal say so by the finish, as one that leaves more has less to dig.
+  - The file version is 25: an older build would misread a case that moves a ramp.
 
 Tests, by hand, pieces and links exact: two strips of three blocks and benches (3 pieces standing, release steps 3, 5, 3, 2, 2); the mine the plan was
 drawn on (126 pieces and 3,066 links, 252 with two ramps); 10 % the same as a bench a block at 10 m over 100 m, and 5 % a bench every two; more than 40 straight
@@ -75,6 +86,10 @@ RR2, the same mine, a ramp of 31,497 pieces: the ramp ground 51 ms, the way out 
 it's drawn). Release logic opens in 1.6 s and the ramps are on it 0.1 to 0.2 s later. Playing: 54 frames a second before the ramp line, 54 with ramps
 on show and 54 with them off, 44 M triangles drawn. A ramp line written is on the page in 6.3 s the first time, as every solid's floor is read, and in 4.3 s when
 changed after that, 0.7 s of it the pause in typing: what any line takes there (3.1 to 4.5 s), nearly 2 s of it the check, so not the second aimed for.
+RR3, the same mine, blocks B1 to B40: every first block both ways tried in 1.4 s (198, 120 of them fit), and eight cases of them run in 4.8 s, about 0.6 s
+each. Tested by hand on three strips of five blocks and three benches: 9, 18 and 27 pieces standing from blocks 1, 2 and 3, the other way the
+same; a ramp moved digs what its line typed in digs, to the last digit; each strip's dates and amounts against the run's own output. The screen check makes seven cases
+on its made-up pit and finds the coal left under the last ramp as worked out by hand, 280,000 to 490,000 t.
 
 Known limits: a ramp that starts part way along a strip leaves everything behind its start standing until the next strip is dug, so a ramp in the
 middle of a pit holds back the far side; digging both sides of it is still to be decided. On that made-up mine a turned ramp in the middle warns of 9,914 pieces,

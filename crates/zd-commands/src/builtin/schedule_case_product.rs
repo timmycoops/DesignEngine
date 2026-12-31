@@ -65,6 +65,8 @@ pub(super) fn add_product(project: &Project, id: ObjectId, by: &str, figures: &m
         figures.from.push(from.clone());
         figures.done.iter_mut().chain(&mut figures.fields).chain(&mut figures.costs).for_each(|s| s.months.push(None));
         figures.waiting.push(0.0);
+        // Nothing is still standing that the next strip would let go.
+        figures.ramps.iter_mut().flat_map(|r| &mut r.waiting).for_each(|s| s.months.push(Some(0.0)));
     }
 
     let mut made = vec![vec![0.0; months.edges.len()]; w.rows.len()];

@@ -6,7 +6,7 @@
  * plays one on the pit and Make a scenario makes it one of its own (CL3). Nothing runs until Run cases; the page
  * works out no figure of its own.
  */
-import { CopyPlus, FilePlus2, Play, Plus, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
+import { CopyPlus, FilePlus2, Play, TrendingDown, Plus, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { type CaseChange, type CaseView, type ScheduleCasesView, type ScheduleSetupView, scheduleCases, scheduleSetup } from '@/bridge';
@@ -16,10 +16,11 @@ import { type CasesSheet, casesLook, type MeasureKey, onCasesLook, setCasesLook 
 import { useWorkspace } from '@/workspace/context';
 import { focusPart, publishCases } from '@/workspace/scheduleSide';
 import { alike, BlendCard, Box, partOf, rowsFor, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
-import { apart, apartShort, apartWords, CASE_COLUMNS, changeWords, copied, type End, freeName, LEVER_COLUMNS, type LeverRow, leverLead, leverRows, type Measure, MEASURE_WORDS, measureOf, measuresFor, moveWords, nextCase, nothing, placeWords, removeChange, renamed, type Rows, rowsNamed, setRow, toneOf, valueWords, without, wordsOf } from './caseSums';
+import { apart, apartShort, apartWords, CASE_COLUMNS, changeWords, copied, type End, freeName, LEVER_COLUMNS, type LeverRow, leavesMore, leverLead, leverRows, type Measure, MEASURE_WORDS, measureOf, measuresFor, moveWords, nextCase, nothing, placeWords, removeChange, renamed, type Rows, rowsNamed, setRow, toneOf, valueWords, without, wordsOf } from './caseSums';
 import type { NumberAsk } from './CaseNumber';
 import { comparePicks, CompareSheet } from './CompareCases';
 import { fmt } from './format';
+import { hasRamp, RampCasesDialog, RampsCard } from './RampCases';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
@@ -134,6 +135,11 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet
                 <RibbonButton icon={<CopyPlus />} onClick={newCase} title={`A case with nothing changed yet: ${view.name}, until it has a change`} slot="cases-new">
                   New case
                 </RibbonButton>
+                {hasRamp(view) && (
+                  <RibbonButton icon={<TrendingDown />} onClick={() => setCasesLook({ ramps: { row: null } })} title="A case for each first block a rolling ramp could have, to run together and rank" slot="cases-ramps">
+                    Ramp options…
+                  </RibbonButton>
+                )}
                 <RibbonButton icon={<RefreshCw />} primary disabled={!canRun} onClick={() => void run.run()} title={!view.ready ? 'Fix the check first' : toRun ? `Runs ${view.name} as it is, and what isn't of what's set now: ${fmt(toRun)} to run. Its own output schedule is left alone` : page?.runs ? 'Every case and lever is up to date' : 'Add a lever or a case first'} slot="cases-run">
                   {run.running ? 'Running…' : 'Run cases'}
                 </RibbonButton>
@@ -172,6 +178,7 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet
           </>,
           ribbonSlot,
         )}
+      {look.ramps && <RampCasesDialog key={look.ramps.row} from={look.ramps.row} view={view} page={page} held={held} onClose={() => setCasesLook({ ramps: null })} />}
       <div ref={(el) => {
           if (el) setDark(!!el.closest('.dark'));
         }} className="flex gap-3" data-slot="cases-page" data-sheet={look.sheet} data-measure={measure} data-runs={page?.runs ?? 0} data-to-run={toRun} data-changed={page?.changed ?? ''} data-pick={picked?.name ?? ''}>
@@ -443,7 +450,7 @@ function LeverTable({ view, rows, m, edit }: { view: ScheduleSetupView; rows: Le
 
 function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; page: ScheduleCasesView; picked: CaseView | null; edit: PathEdit; ask: (what: NumberAsk) => void }) {
   const waits = [page.base, ...page.cases.map((c) => c.run)].some((r) => (r?.measures?.waited ?? 0) > 0) || view.truck_limit;
-  const shown = measuresFor(page).filter((k) => (k !== 'waited' || waits) && (k !== 'waste' || page.waste.length > 0) && (k !== 'ratio' || (page.waste.length > 0 && page.coal.length > 0)) && (k !== 'coal' || page.coal.length > 0 || !page.base)).map((k) => measureOf(page, k));
+  const shown = measuresFor(page).filter((k) => (k !== 'waited' || waits) && (k !== 'waste' || page.waste.length > 0) && (k !== 'ratio' || (page.waste.length > 0 && page.coal.length > 0)) && (k !== 'coal' || page.coal.length > 0 || !page.base) && ((k !== 'in_ramps' && k !== 'left') || page.coal.length > 0)).map((k) => measureOf(page, k));
   const click = (name: string) => ({ tabIndex: 0, onClick: () => setCasesLook({ pick: name }), onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && setCasesLook({ pick: name }) });
   const figures = (run: CaseView['run'], base: boolean) =>
     run?.refused && !run.changed ? (
@@ -495,6 +502,11 @@ function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; pag
             })}
           </tbody>
         </table>
+        {page.cases.some((c) => page.base && c.run && leavesMore(page.base, c.run, c.name).length > 0) && (
+          <p className="border-t border-border px-2 py-1.5 text-muted-foreground" data-slot="cases-left-note">
+            These don't all dig the same coal: a case that leaves more under its last ramps has less to dig, so can finish sooner for that alone. Judge its finish beside the coal it leaves.
+          </p>
+        )}
       </BlendCard>
       <div className="grid items-start gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 24rem), 1fr))' }}>
         {picked ? <CaseCard key={picked.name} view={view} page={page} c={picked} edit={edit} ask={ask} /> : (
@@ -502,6 +514,7 @@ function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; pag
             <p className="max-w-[60ch] text-muted-foreground">This is the scenario itself. Change it on its own pages, and every case is out of date until you run them again. Pick a case to see what it changes, or make one with New case.</p>
           </BlendCard>
         )}
+        {(picked ? picked.run : page.base)?.figures?.ramps && <RampsCard runs={[(picked ? picked.run : page.base)!]} names={[picked?.name ?? view.name]} coal={page.coal} />}
         <BlendCard slot="cases-how" title="What happens to it">
           <p className="mb-2 max-w-[60ch]">A case keeps its list of changes and its figures by month. Change {view.name} and the case changes with it.</p>
           {page.base?.figures?.product && (
@@ -534,7 +547,7 @@ function CaseCard({ view, page, c, edit, ask }: { view: ScheduleSetupView; page:
         </span>
         <span className="flex items-center gap-1" title={moveWords(x.how ?? '', x.to ?? '')}>
           <span className="shrink-0 text-muted-foreground">{alike(x.how ?? '', 'add like') ? 'add' : alike(x.how ?? '', 'use') ? 'use' : /^by/i.test(x.how ?? '') ? 'by' : 'to'}</span>
-          <Box value={x.to ?? ''} label={`${x.change || placeWords(x)}: ${alike(x.how ?? '', 'add like') ? "the new unit's name" : alike(x.how ?? '', 'use') ? 'what the case uses' : 'how far it goes'}`} numeric={!alike(x.how ?? '', 'use')} onCommit={(w) => w && void write((now) => setRow(now, row, { to: w }))} />
+          <Box value={x.to ?? ''} label={`${x.change || placeWords(x)}: ${alike(x.how ?? '', 'add like') ? "the new unit's name" : alike(x.how ?? '', 'use') ? 'what the case uses' : 'how far it goes'}`} numeric={!alike(x.how ?? '', 'use') && !alike(x.column ?? '', 'down')} onCommit={(w) => w && void write((now) => setRow(now, row, { to: w }))} />
           {alike(x.how ?? '', 'by %') && <span className="shrink-0">%</span>}
         </span>
         <TextButton tone="danger" title="Take this change out" onClick={() => void write((now) => removeChange(now, row))} data-slot="case-change-remove">

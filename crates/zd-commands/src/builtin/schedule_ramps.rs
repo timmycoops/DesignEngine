@@ -11,7 +11,7 @@ use zd_sched::{Dug, Plan, Stop};
 
 use super::schedule_held::{SetupCache, middles};
 use super::schedule_release::logic;
-use super::schedule_results::ScheduleResultsView;
+use super::schedule_results::{ProcessDoneView, ScheduleResultsView, TasksView};
 use super::schedule_setup::checked_plan;
 use super::solid_values::material_of;
 
@@ -51,14 +51,22 @@ pub struct WayOutView {
     pub legs: Vec<[[f64; 3]; 2]>,
 }
 
+/// A kept run's tasks and what they're of.
+pub(super) struct RunTasks<'a> {
+    pub levels: &'a [String],
+    pub leaves: &'a [Vec<String>],
+    pub processes: &'a [ProcessDoneView],
+    pub tasks: &'a TasksView,
+}
+
 /// When each leaf is dug in a run, by the plan's rows: the run's leaves are its own, matched by their words.
-fn dug_in_run(plan: &Plan, run: &ScheduleResultsView) -> Vec<Dug> {
+pub(super) fn dug_in_run(plan: &Plan, run: RunTasks<'_>) -> Vec<Dug> {
     let low = |w: &String| w.trim().to_lowercase();
     let order: Vec<Option<usize>> = plan.levels.iter().map(|l| run.levels.iter().position(|x| x.eq_ignore_ascii_case(l))).collect();
     let rows: HashMap<Vec<String>, usize> = plan.words.iter().enumerate().map(|(r, w)| (w.iter().map(low).collect(), r)).collect();
     let row: Vec<Option<usize>> = run.leaves.iter().map(|leaf| rows.get(&order.iter().map(|k| k.and_then(|k| leaf.get(k)).map(low).unwrap_or_default()).collect::<Vec<_>>()).copied()).collect();
     let mut out: Vec<Dug> = vec![None; plan.words.len()];
-    let t = &run.tasks;
+    let t = run.tasks;
     for k in 0..t.leaf.len() {
         // The runs of an earlier version don't say which processes dig, so there all of them count.
         let digs = run.processes.get(t.process[k] as usize).is_none_or(|p| p.digs != Some(false));
@@ -74,7 +82,7 @@ fn dug(held: &SetupCache, plan: &Arc<Plan>, by: DugIn<'_>) -> Result<Arc<Vec<Dug
             let step = logic(held, plan, off)?.logic;
             Ok(plan.dug(|t| Some([step.step[t] as f64, step.step[t] as f64 + 1.0])))
         }
-        DugIn::Run(run) => Ok(dug_in_run(plan, run)),
+        DugIn::Run(run) => Ok(dug_in_run(plan, RunTasks { levels: &run.levels, leaves: &run.leaves, processes: &run.processes, tasks: &run.tasks })),
     })
 }
 

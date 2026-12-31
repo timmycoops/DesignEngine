@@ -1721,7 +1721,53 @@ export interface CaseFigures {
   /** What each cost with a rate came to, $; or why they can't be worked out (0139). */
   costs: CaseSeries[];
   not_costed: string | null;
+  /** What its rolling ramps came to (0142); none where it has none. */
+  ramps: RunRamps | null;
 }
+/** One strip's ramp in a run: when it stands, in clock hours, and an amount a process of what the next strip lets go (`holds`)
+ * and what stays for good (`left`). */
+export interface StripRampFigures {
+  ramp: string;
+  strip: string;
+  pieces: number;
+  from: number | null;
+  until: number | null;
+  stays: boolean;
+  holds: number[];
+  left: number[];
+}
+export interface RunRamps {
+  processes: { name: string; unit: string }[];
+  strips: StripRampFigures[];
+  ramps: { ramp: string; grade: number | null; on: string; step: number | null }[];
+  /** What's standing at each month's end for the next strip to let go, a series a process. */
+  waiting: CaseSeries[];
+  /** Pieces dug with no way out for trucks. */
+  no_way_out: number;
+}
+/** A first block a ramp could have: `to` is what a case's change to its way down says. */
+export interface RampStart {
+  block: string;
+  other_way: boolean;
+  to: string;
+  down: string;
+  /** Whether the scenario's own starts there. */
+  own: boolean;
+  refused: string | null;
+  pieces: number;
+  grade: number | null;
+  step: number | null;
+}
+/** A scenario's rolling ramps by their row of the dependencies, and every first block the one at `ramp` could have. */
+export interface RampOptions {
+  ramps: { row: number; name: string; down: string; on: boolean }[];
+  ramp: number | null;
+  where: string;
+  level: string;
+  starts: RampStart[];
+  refused: string | null;
+}
+export const scheduleRampOptions = (schedule: string, row: number | null) => invoke<RampOptions>('schedule_ramp_options', { schedule, row });
 /** What a run's coal makes, by its months (0137, CL4): `answer` is the one that counts, what the plant can run (`plan`), the
  * best of the table's own plant, or perfect cuts. */
 export interface CaseProduct {
@@ -1746,6 +1792,11 @@ export interface CaseMeasures {
   /** $ over those months, and $ a BCM of their waste, where it has costs. */
   cost: number | null;
   a_bcm: number | null;
+  /** The most coal standing in ramps at a month's end and what's left under the last ones, in the whole run, and the pieces dug
+   * with no way out, where it has a ramp. */
+  in_ramps: number;
+  left: number;
+  no_way_out: number | null;
 }
 export interface CaseRunView {
   kind: 'base' | 'case' | 'low' | 'high';
@@ -1787,12 +1838,14 @@ export interface ScheduleCasesView {
   coal: string[];
   waste: string[];
   /** The levers with the most say first, for each measure. */
-  ranked: Partial<Record<'later' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth' | 'cost' | 'a_bcm', string[]>>;
+  ranked: Partial<Record<'later' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth' | 'cost' | 'a_bcm' | 'in_ramps' | 'left' | 'no_way_out', string[]>>;
   /** Whether its cases are blended, so are judged by their product too; and whether that has prices. */
   blended: boolean;
   priced: boolean;
   /** Whether any run has costs, so they're judged by those too. */
   costed: boolean;
+  /** Whether the scenario, or a case of it, has a rolling ramp (0142). */
+  ramped: boolean;
 }
 export const scheduleCases = (schedule: string) => invoke<ScheduleCasesView>('schedule_cases', { schedule });
 /** Something a run's dates hang on that has changed since: `id` is the table, or none where it's gone. */

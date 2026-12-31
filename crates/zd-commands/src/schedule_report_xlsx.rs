@@ -12,8 +12,8 @@ use rust_xlsxwriter::{Chart, ChartFormat, ChartLegendPosition, ChartLine, ChartS
 use serde::Serialize;
 use zd_core::ObjectId;
 
-use crate::builtin::{COAL, GanttBar, PRODUCT, PictureAt, PicturesTaken, ReportAsk, ReportCases, ReportCheck, ReportGantt, ReportRow, ReportSection, ReportSheet, ReportTasks, RowMade, RowsOf, ScheduleReportView, SheetOf, WASTE, schedule_report_tasks};
-use crate::schedule_report_html::{COALS, GREY, PRODUCTS, PageMade, RATIO_MOST, WASTES, capital, case_said, day, dug_by, is_amount, list, months_words, part_colours, places_of, thousands, unit_words, when};
+use crate::builtin::{COAL, GanttBar, PRODUCT, PictureAt, PicturesTaken, RampFigures, ReportAsk, ReportCases, ReportCheck, ReportGantt, ReportRow, ReportSection, ReportSheet, ReportTasks, RowMade, RowsOf, ScheduleReportView, SheetOf, WASTE, schedule_report_tasks};
+use crate::schedule_report_html::{COALS, GREY, PRODUCTS, PageMade, RATIO_MOST, WASTES, capital, case_said, day, dug_by, is_amount, list, months_words, most_standing, no_way_out_words, part_colours, places_of, steepness_words, thousands, unit_words, when};
 use crate::report_html::fixed;
 use crate::schedule_report_sheet::{ReportFrom, ReportPreview};
 use crate::{CommandError, Session};
@@ -846,12 +846,20 @@ fn pictures(w: &mut Page<'_>, days: &[PictureAt], taken: &PicturesTaken, l: &Loo
 /// Each case against the scenario as it is, how much later worked out from their finishes.
 fn cases(w: &mut Page<'_>, c: &ReportCases, l: &Looks) -> Result<(), XlsxError> {
     let mut note = format!("Tonnes, BCM and what they make are of {}.", months_words(c));
+    if c.ramped {
+        note.push_str(" Coal waiting in ramps is the most at any month's end, and that left under the last ones is the whole run's.");
+    }
     if let Some(what) = &c.changed {
         note = format!("The cases were run before {what} changed: run them again for figures that match. {note}");
     }
     say(w, LABELS, 0, &note, if c.changed.is_some() { &l.warn } else { &l.mut_ })?;
     let of = |unit: &Option<String>| unit.as_deref().map(unit_words).unwrap_or_default();
-    let heads = ["Case".into(), "Finish".into(), "Days later".into(), format!("Waste, {}", of(&c.waste)), format!("Coal, {}", of(&c.coal)), "Strip ratio".into(), "Product, t".into(), "Worth, $".into(), "Cost, $".into(), "Cost a BCM of waste, $".into(), "Waited for trucks, h".into(), "What it changes".to_string()];
+    let heads = ["Case".into(), "Finish".into(), "Days later".into(), format!("Waste, {}", of(&c.waste)), format!("Coal, {}", of(&c.coal)), "Strip ratio".into(), "Product, t".into(), "Worth, $".into(), "Cost, $".into(), "Cost a BCM of waste, $".into(), "Waited for trucks, h".into()];
+    let mut heads: Vec<String> = heads.into();
+    if c.ramped {
+        heads.extend([format!("Coal waiting in ramps, {}", of(&c.coal)), format!("Coal left under the last ramps, {}", of(&c.coal)), "Pieces dug with no way out".into()]);
+    }
+    heads.push("What it changes".to_string());
     for (k, words) in heads.iter().enumerate() {
         say(w, TASK_HEADS, k as u16, words, if k == 0 || k + 1 == heads.len() { &l.head } else { &l.head_right })?;
     }
@@ -871,7 +879,7 @@ fn cases(w: &mut Page<'_>, c: &ReportCases, l: &Looks) -> Result<(), XlsxError> 
             {
                 put(w, row, 2, &format!("=B{row}-B${base}"), Some(apart), &days)?;
             }
-            for (at, v) in [(3, m.waste), (4, m.coal), (6, m.product), (7, m.worth), (8, m.cost), (10, Some(m.waited))] {
+            for (at, v) in [(3, m.waste), (4, m.coal), (6, m.product), (7, m.worth), (8, m.cost), (10, Some(m.waited)), (11, c.ramped.then_some(m.in_ramps)), (12, c.ramped.then_some(m.left)), (13, m.no_way_out)] {
                 if let Some(v) = v {
                     figure(w, row, at, v, &whole)?;
                 }
@@ -883,12 +891,48 @@ fn cases(w: &mut Page<'_>, c: &ReportCases, l: &Looks) -> Result<(), XlsxError> 
                 put(w, row, 5, &over(&format!("D{row}"), &format!("E{row}"), 1.0), m.ratio, &ratio)?;
             }
         }
-        say(w, row, 11, &case_said(r, k == 0), &l.text)?;
+        say(w, row, heads.len() as u16 - 1, &case_said(r, k == 0), &l.text)?;
     }
-    for (k, width) in [28.0, 17.0, 11.0, 15.0, 15.0, 11.0, 13.0, 15.0, 15.0, 21.0, 19.0, 90.0].into_iter().enumerate() {
+    let ramps: &[f64] = if c.ramped { &[24.0, 30.0, 22.0] } else { &[] };
+    for (k, &width) in [28.0, 17.0, 11.0, 15.0, 15.0, 11.0, 13.0, 15.0, 15.0, 21.0, 19.0].iter().chain(ramps).chain(&[90.0]).enumerate() {
         w.widths(k as u16, k as u16, width)?;
     }
     w.ws.set_freeze_panes(TASK_HEADS, 1)?;
+    Ok(())
+}
+
+/// The rolling ramps, a row a strip of each: when it stands, what's in it for the next strip to let go, and what stays for good.
+fn ramps(w: &mut Page<'_>, v: &ScheduleReportView, r: &RampFigures, first_day: f64, l: &Looks) -> Result<(), XlsxError> {
+    let mut said: Vec<String> = r.ramps.iter().filter_map(steepness_words).collect();
+    said.extend(Some(most_standing(v, r)).filter(|m| !m.is_empty()).map(|m| format!("The most waiting in ramps at a month's end: {}", list(&m))));
+    said.push(no_way_out_words(r.no_way_out));
+    say(w, LABELS, 0, &format!("{}.", said.join(". ")), &l.mut_)?;
+    let mut heads: Vec<String> = ["Ramp", "Strip", "Stands from", "Until", "Stays for good", "Pieces"].map(String::from).into();
+    let words = |unit: &str| if unit.is_empty() { String::new() } else { format!(", {}", unit_words(unit)) };
+    heads.extend(r.processes.iter().map(|p| format!("{} waiting{}", p.name, words(&p.unit))));
+    heads.extend(r.processes.iter().map(|p| format!("{} left{}", p.name, words(&p.unit))));
+    for (k, words) in heads.iter().enumerate() {
+        say(w, TASK_HEADS, k as u16, words, if k < 2 { &l.head } else { &l.head_right })?;
+    }
+    let whole = l.text.clone().places(0);
+    for (k, s) in r.strips.iter().enumerate() {
+        let row = TASK_HEADS + 1 + k as u32;
+        say(w, row, 0, &s.ramp, &l.text)?;
+        say(w, row, 1, &s.strip, &l.text)?;
+        for (c, hour) in [(2, s.from), (3, s.until)] {
+            if let Some(hour) = hour {
+                figure(w, row, c, stamp(first_day, hour), &l.stamp)?;
+            }
+        }
+        say(w, row, 4, if s.stays { "yes" } else { "no" }, &l.text)?;
+        for (c, amount) in std::iter::once(&(s.pieces as f64)).chain(&s.holds).chain(&s.left).enumerate() {
+            figure(w, row, 5 + c as u16, *amount, &whole)?;
+        }
+    }
+    w.widths(0, 1, 24.0)?;
+    w.widths(2, 3, 17.0)?;
+    w.widths(4, heads.len() as u16 - 1, 24.0)?;
+    w.ws.set_freeze_panes(TASK_HEADS, 2)?;
     Ok(())
 }
 
@@ -1032,16 +1076,18 @@ fn workbook(v: &ScheduleReportView, t: &ReportTasks, made: &PageMade, rows_a_she
         periods(&mut page, p, &l)?;
         kept.push(page.kept);
     }
-    for section in [ReportSection::Gantt, ReportSection::Pictures, ReportSection::Cases].into_iter().filter(|s| has(*s)) {
+    for section in [ReportSection::Ramps, ReportSection::Gantt, ReportSection::Pictures, ReportSection::Cases].into_iter().filter(|s| has(*s)) {
         let title = match section {
             ReportSection::Gantt => "What each unit digs, and when",
             ReportSection::Pictures => "The pit as it goes",
+            ReportSection::Ramps => "The ramps left standing, strip by strip",
             _ => "What would change the plan",
         };
         let mut page = Page::new(book.add_worksheet(), upto);
         begin(&mut page, section.words(), title, &of, old, &l)?;
         match (section, &v.gantt, &v.cases) {
             (ReportSection::Gantt, Some(g), _) => gantt(&mut page, v, g, t.first_day, &l)?,
+            (ReportSection::Ramps, ..) => v.ramps.iter().try_for_each(|r| ramps(&mut page, v, r, t.first_day, &l))?,
             (ReportSection::Cases, _, Some(c)) => cases(&mut page, c, &l)?,
             _ => pictures(&mut page, &v.pictures, &made.pictures, &l)?,
         }

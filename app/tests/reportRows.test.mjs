@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { added, byWords, cellName, changed, copied, gridOf, holds, listed, moved, REPORT_COLUMNS, rowsSaid, runsOn, SECTION_WORDS, ticked, written } from '../src/panels/reportRows.ts';
 
-const ALL = ['Summary', 'Physicals', 'Charts', 'By pit', 'Equipment', 'Trucks', 'Gantt', 'Pit pictures', 'Cases', 'Checks'];
+const ALL = ['Summary', 'Physicals', 'Charts', 'By pit', 'Equipment', 'Trucks', 'Ramps', 'Gantt', 'Pit pictures', 'Cases', 'Checks'];
 const plan = { name: 'Mine plan', sections: ['Summary', 'Trucks', 'Physicals', 'Checks'], by: 'months then quarters', year_starts: 'July', view: '', look: '' };
 
 test('every section is listed, one not ticked where it would go', () => {
   const l = listed(plan.sections, ALL);
-  assert.deepEqual(l.map((s) => s.section), ['Summary', 'Trucks', 'Gantt', 'Pit pictures', 'Cases', 'Physicals', 'Charts', 'By pit', 'Equipment', 'Checks']);
+  assert.deepEqual(l.map((s) => s.section), ['Summary', 'Trucks', 'Ramps', 'Gantt', 'Pit pictures', 'Cases', 'Physicals', 'Charts', 'By pit', 'Equipment', 'Checks']);
   assert.deepEqual(l.filter((s) => s.on).map((s) => s.section), plan.sections);
   assert.deepEqual(listed([], ALL).map((s) => s.section), ALL);
   assert.ok(ALL.every((s) => SECTION_WORDS[s]));

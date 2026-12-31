@@ -13,7 +13,9 @@ use crate::groups::Groups;
 use crate::inputs::Process;
 use crate::inputs::tests::{table, text};
 use crate::params::Params;
-use crate::ramps::StripGround;
+use crate::ramp_starts::{RampStart, ramp_blocks, ramp_starts};
+use crate::ramps::{Down, StripGround};
+use crate::setup::SetupTables;
 use crate::tasks::tests::{find, waits};
 use crate::tasks::{Naming, Plan, plan_tasks_named};
 use crate::way_out::{Stop, no_way_out, ways_out};
@@ -404,4 +406,100 @@ fn a_blast_unit_half_on_a_ramp_is_split_there() {
     assert_eq!(p.tasks.iter().filter(|t| t.process == 0).count(), 5 + 3);
     let q: f64 = p.tasks.iter().filter(|t| t.process == 0).map(|t| t.quantity).sum();
     assert_eq!(q, 15_000.0);
+}
+
+#[test]
+fn a_way_down_is_written_as_its_row_says_it() {
+    for said in ["blocks 1 to 7", "blocks 5 to 2, then back 3 to 5", "blocks B1 to B4, then back to B2, at 10 %", "blocks 1 to 7, at 7.25 %", "from block 1 east, at 8 %", "from block 1 north-east, at 12.5 %"] {
+        let down = Down::read(said).unwrap();
+        assert_eq!(down.to_string(), said);
+        assert_eq!(Down::read(&down.to_string()).unwrap(), down);
+    }
+    // Said another way, it's written the plain one.
+    assert_eq!(Down::read("Block 1 to 7 , at 10%").unwrap().to_string(), "blocks 1 to 7, at 10 %");
+}
+
+/// The setup a ramp is tried on: its table, one digging process and the ramp's line.
+fn tried(t: &Table, wh: &str, down: &str, ground: Option<StripGround>) -> Result<Vec<RampStart>, String> {
+    with_setup(t, wh, down, ground, |s| ramp_starts(s, 2).map(|x| x.1))
+}
+
+fn with_setup<T>(t: &Table, wh: &str, down: &str, ground: Option<StripGround>, then: impl FnOnce(SetupTables<'_>) -> T) -> T {
+    let processes = table(vec![text("process", &["Dig"]), text("field", &["Volume"]), text("order", &["1"]), text("digs", &["yes"])]);
+    let deps = table(vec![text("rule", &["down the stack", "rolling ramp"]), text("where", &["", wh]), text("ramp", &["", "West"]), text("down", &["", down])]);
+    let none = Table::default();
+    let ground = ground.map(Arc::new);
+    then(SetupTables { table: t, processes: &processes, rates: &none, paths: None, sorts: None, equipment: None, calendars: &none, downtime: None, dependencies: Some(&deps), sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: ground.as_ref() })
+}
+
+fn fits(starts: &[RampStart], other_way: bool) -> Vec<(String, String, usize)> {
+    starts.iter().filter(|s| s.other_way == other_way && s.refused.is_none()).map(|s| (s.block.clone(), s.down.as_ref().unwrap().to_string(), s.pieces)).collect()
+}
+
+/// Three benches over five blocks: a ramp three blocks long starts at 1, 2 or 3, and the other way at 5, 4 or 3. Its strips
+/// each leave 1 + 2 pieces on its own blocks, and three more in every block behind its start.
+#[test]
+fn a_ramp_is_tried_from_every_block_and_both_ways() {
+    let t = whole(2, 5, 3);
+    let starts = tried(&t, "", "blocks 1 to 3", None).unwrap();
+    assert_eq!(starts.len(), 10);
+    let row = |b: &str, d: &str, n: usize| (b.to_string(), d.to_string(), n);
+    // From 1: benches 2 and 3 in block 1, bench 3 in block 2, in both strips. From 2 block 1 is left whole as well.
+    assert_eq!(fits(&starts, false), [row("1", "blocks 1 to 3", 6), row("2", "blocks 2 to 4", 12), row("3", "blocks 3 to 5", 18)]);
+    assert_eq!(fits(&starts, true), [row("3", "blocks 3 to 1", 18), row("4", "blocks 4 to 2", 12), row("5", "blocks 5 to 3", 6)]);
+    let why = |b: &str, other: bool| starts.iter().find(|s| s.block == b && s.other_way == other).unwrap().refused.clone().unwrap();
+    assert_eq!(why("4", false), "rolling ramp West from block 4 would go past block 5, the last it has");
+    assert_eq!(why("2", true), "rolling ramp West from block 2 the other way would go past block 1, the first it has");
+    // What each leaves is what a plan with that line leaves.
+    for s in starts.iter().filter(|s| s.refused.is_none()) {
+        let p = ramp(&t, 3, &s.down.as_ref().unwrap().to_string()).unwrap();
+        assert_eq!(p.ramps.lines[0].pieces, s.pieces, "{s:?}");
+    }
+}
+
+/// By the grade a ramp needs 300 m at 10 % for 30 m: from blocks 1 to 3 of five going east, and from 5 to 3 going west.
+#[test]
+fn a_ramp_at_a_grade_is_tried_to_the_end_of_the_strip() {
+    let t = whole(2, 5, 3);
+    let starts = tried(&t, "", "from block 1 east, at 10 %", Some(ground(&t, 100.0, &[10.0; 3]))).unwrap();
+    let blocks = |other: bool| fits(&starts, other).into_iter().map(|f| f.1).collect::<Vec<_>>();
+    assert_eq!(blocks(false), ["from block 1 east, at 10 %", "from block 2 east, at 10 %", "from block 3 east, at 10 %"]);
+    assert_eq!(blocks(true), ["from block 3 west, at 10 %", "from block 4 west, at 10 %", "from block 5 west, at 10 %"]);
+    let why = starts.iter().find(|s| s.block == "4" && !s.other_way).unwrap().refused.clone().unwrap();
+    assert!(why.contains("at 10 % it's 20 m down by Block 5") && why.contains("30 m down"), "{why}");
+    assert!((starts[0].grade.unwrap() - 0.1).abs() < 1e-9 && (starts[0].step.unwrap() - 10.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_ramp_moves_by_blocks_in_the_tables_order_with_its_turn() {
+    let t = whole(2, 6, 3);
+    with_setup(&t, "strip: 1", "blocks 4 to 2, then back 3 to 4", None, |s| {
+        let b = ramp_blocks(s, 2).unwrap();
+        assert_eq!((b.name.as_str(), b.level.as_str(), b.blocks.join(",").as_str()), ("rolling ramp West", "Block", "1,2,3,4,5,6"));
+        let moved = |by: i64| b.moved(&b.down, by).map(|d| d.to_string());
+        assert_eq!(moved(1).unwrap(), "blocks 5 to 3, then back 4 to 5");
+        assert_eq!(moved(-1).unwrap(), "blocks 3 to 1, then back 2 to 3");
+        assert_eq!(moved(-2).unwrap_err(), "rolling ramp West from block 2 would go past block 1, the first it has");
+        assert_eq!(moved(3).unwrap_err(), "rolling ramp West would start past block 6, the last it has");
+        assert_eq!(b.starting_at(&b.down, "6", false).unwrap().unwrap().to_string(), "blocks 6 to 4, then back 5 to 6");
+        assert_eq!(b.starting_at(&b.down, "3", true).unwrap().unwrap().to_string(), "blocks 3 to 5, then back 4 to 3");
+        assert!(b.starting_at(&b.down, "7", false).is_none());
+        let other = Down::read("blocks 9 to 2").unwrap();
+        assert_eq!(b.moved(&other, 1).unwrap_err(), "rolling ramp West names block 9, which none of its strips has");
+        assert_eq!(ramp_blocks(s, 1).unwrap_err(), "dependencies row 1 isn't a rolling ramp");
+    });
+}
+
+/// The small mine by its five release steps: the first strip's ramp stands from the first until the last, and the second's
+/// from the step after, as its top bench waits for the first strip's, for good. Each holds three pieces of 1,000 m3.
+#[test]
+fn each_strips_ramp_says_how_long_it_stands_and_what_it_holds() {
+    let p = ramp(&whole(2, 3, 3), 3, "blocks 1 to 3").unwrap();
+    let by_strip = p.ramps.by_strip(&by_step(&p));
+    let held = |g: &[u32]| g.iter().flat_map(|&r| p.ramps.amounts_in(r)).map(|a| a.2).sum::<f64>();
+    let rows: Vec<_> = by_strip.iter().map(|s| (s.line, s.ground.len(), s.from, s.until, s.stays, held(&s.ground))).collect();
+    assert_eq!(rows, [(0, 3, Some(0.0), Some(5.0), false, 3_000.0), (0, 3, Some(1.0), None, true, 3_000.0)]);
+    // A strip nothing is dug on has no time it stands from.
+    let none = p.ramps.by_strip(&vec![None; p.words.len()]);
+    assert_eq!(none.iter().map(|s| (s.from, s.until)).collect::<Vec<_>>(), [(None, None); 2]);
 }

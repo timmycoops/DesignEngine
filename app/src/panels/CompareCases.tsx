@@ -18,6 +18,7 @@ import { cssColour } from './AnalyseView';
 import { alike, BlendCard, escaped, Seconds, Swatch, TDN, TH, THN } from './blendKit';
 import { apartWords, bridgeRows, type BridgeRow, compareLead, DUG_COLOURS, dugWords, type Measure, measureOf, monthsOf, ofBlend, pitApart, seriesNames, toneOf, valueWords, type Worth, wordsOf, worthOf } from './caseSums';
 import { fmt } from './format';
+import { RampsCard } from './RampCases';
 import { useChart } from './ScheduleResults';
 
 echarts.use([LineChart]);
@@ -131,6 +132,7 @@ function Compared({ c, names, measure, colours }: { c: CasesCompared; names: [st
           </BlendCard>
           <WorthCard rows={worthOf(c, m)} m={m} names={names} c={c} />
           <MonthsCard c={c} names={names} colours={colours} />
+          <RampsCard runs={[c.runs[0], c.runs[1]]} names={names} coal={c.coal} />
         </>
       )}
     </>

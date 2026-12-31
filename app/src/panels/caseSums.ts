@@ -22,15 +22,17 @@ const blank = (t: Rows) => t.columns.map(() => '');
 
 // ---- What a run is judged by ------------------------------------------------------------------------------------------
 
-export const MEASURES: readonly MeasureKey[] = ['finish', 'coal', 'waste', 'ratio', 'waited', 'product', 'worth', 'cost', 'a_bcm'];
+export const MEASURES: readonly MeasureKey[] = ['finish', 'coal', 'waste', 'ratio', 'waited', 'product', 'worth', 'cost', 'a_bcm', 'in_ramps', 'left', 'no_way_out'];
 /** Those of what the coal makes: only a scenario with a blend has them, and its worth only with prices. */
 export const ofBlend = (key: MeasureKey) => key === 'product' || key === 'worth';
 /** Those of what it costs, by its Costs table (0139). */
 export const ofCost = (key: MeasureKey) => key === 'cost' || key === 'a_bcm';
-export const measuresFor = (page: (Pick<ScheduleCasesView, 'blended' | 'priced'> & Partial<Pick<ScheduleCasesView, 'costed'>>) | null) => MEASURES.filter((k) => (ofCost(k) ? !!page?.costed : !ofBlend(k) || (!!page?.blended && (k === 'product' || page.priced))));
-export const MEASURE_WORDS: Record<MeasureKey, string> = { finish: 'Finish', coal: 'Coal, first 12 months', waste: 'Waste, first 12 months', ratio: 'Strip ratio, first 12 months', waited: 'Hours waited for trucks', product: 'Product, first 12 months', worth: 'Product worth, first 12 months', cost: 'Cost, first 12 months', a_bcm: 'Cost a BCM of waste, first 12 months' };
+/** Those of its rolling ramps (0142). */
+export const ofRamps = (key: MeasureKey) => key === 'in_ramps' || key === 'left' || key === 'no_way_out';
+export const measuresFor = (page: (Pick<ScheduleCasesView, 'blended' | 'priced'> & Partial<Pick<ScheduleCasesView, 'costed' | 'ramped'>>) | null) => MEASURES.filter((k) => (ofRamps(k) ? !!page?.ramped : ofCost(k) ? !!page?.costed : !ofBlend(k) || (!!page?.blended && (k === 'product' || page.priced))));
+export const MEASURE_WORDS: Record<MeasureKey, string> = { finish: 'Finish', coal: 'Coal, first 12 months', waste: 'Waste, first 12 months', ratio: 'Strip ratio, first 12 months', waited: 'Hours waited for trucks', product: 'Product, first 12 months', worth: 'Product worth, first 12 months', cost: 'Cost, first 12 months', a_bcm: 'Cost a BCM of waste, first 12 months', in_ramps: "Most coal in ramps at a month's end", left: 'Coal left under the last ramps', no_way_out: 'Pieces dug with no way out' };
 /** Whether more of it is better; waste and the strip ratio are neither, as waste moved early is work done ahead. */
-const MORE_IS: Record<MeasureKey, 'better' | 'worse' | ''> = { finish: 'worse', coal: 'better', waste: '', ratio: '', waited: 'worse', product: 'better', worth: 'better', cost: 'worse', a_bcm: 'worse' };
+const MORE_IS: Record<MeasureKey, 'better' | 'worse' | ''> = { finish: 'worse', coal: 'better', waste: '', ratio: '', waited: 'worse', product: 'better', worth: 'better', cost: 'worse', a_bcm: 'worse', in_ramps: 'worse', left: 'worse', no_way_out: 'worse' };
 /** Those in dollars, which are written before the number. */
 const inMoney = (key: MeasureKey) => key === 'worth' || ofCost(key);
 
@@ -49,6 +51,8 @@ export function measureOf(view: Pick<ScheduleCasesView, 'base' | 'waste'>, key: 
   const of = (unit: string, base: number | null | undefined) => ((base ?? 0) >= 1e6 ? { key, words, unit: `k${unit}`, over: 1e3 } : { key, words, unit, over: 1 });
   if (key === 'coal') return of('t', view.base?.measures?.coal);
   if (key === 'product') return of('t', view.base?.measures?.product);
+  if (key === 'in_ramps' || key === 'left') return of('t', view.base?.measures?.[key]);
+  if (key === 'no_way_out') return { key, words, unit: 'pieces', over: 1 };
   if (key === 'a_bcm') return { key, words, unit: '', over: 1 };
   if (key === 'worth' || key === 'cost') return Math.abs(view.base?.measures?.[key] ?? 0) >= 1e6 ? { key, words, unit: 'M', over: 1e6 } : { key, words, unit: '', over: 1 };
   if (key === 'waste') return of(waste, view.base?.measures?.waste);
@@ -66,7 +70,7 @@ const size = (m: Measure, v: number, apart = false) => {
   const x = Math.abs(v / m.over);
   if (m.key === 'a_bcm') return fmt(x, 2);
   if (m.key === 'worth' || m.key === 'cost') return fmt(x, m.over > 1 && x < (apart ? 10 : 100) ? 1 : 0);
-  return fmt(x, m.key === 'ratio' ? 2 : apart && x < 10 && (m.over > 1 || !['coal', 'waste', 'product'].includes(m.key)) ? 1 : 0);
+  return fmt(x, m.key === 'ratio' ? 2 : apart && x < 10 && (m.over > 1 || !['coal', 'waste', 'product', 'in_ramps', 'left', 'no_way_out'].includes(m.key)) ? 1 : 0);
 };
 /** A size with its unit: `154 kt`, `$3.4 M`. */
 const inUnit = (m: Measure, n: string) => (inMoney(m.key) ? `$${n}${m.unit && ` ${m.unit}`}` : `${n} ${m.unit}`);
@@ -123,6 +127,8 @@ export function moveWords(how: string, to: string): string {
 /** A change in a few words, by its name and how far it goes: `Ultra class trucks −6`, `Add EX4`. */
 export const changeWords = (c: CaseChange) => {
   const name = c.change?.trim() || placeWords(c);
+  // A ramp's whole way down is told from a first block by how it reads.
+  if (same(c.column ?? '', 'down') && same(c.how ?? '', 'to') && /^(from|blocks?)\s/i.test((c.to ?? '').trim())) return `${name} down ${c.to?.trim()}`;
   if (same(c.how ?? '', 'use')) return name.toLowerCase().includes((c.to ?? '').trim().toLowerCase()) ? name : `${name}: ${c.to}`;
   return same(c.how ?? '', 'add like') ? (name.toLowerCase().includes((c.to ?? '').trim().toLowerCase()) ? name : `${name}, ${c.to}`) : `${name} ${moveWords(c.how ?? '', c.to ?? '')}`;
 };
@@ -270,7 +276,13 @@ export function compareLead(c: CasesCompared, m: Measure, names: [string, string
   // The change just said to do the most, worth by itself what it does there: only what undoing it does is news.
   const again = most.length > 0 && gap && same(gap.words, big.words) && apartWords(m, gap.aloneBy) === apartWords(m, big.d);
   const hangs: Said = c.differences.length > 1 && gap && !nothing(m, gap.g) && gap.g > Math.abs(d ?? 0) / 20 ? [...(again ? [plain(` Undo it in ${b} and that's `)] : [plain(' '), strong(gap.words), plain(' on its own gives '), strong(apartWords(m, gap.aloneBy)), plain(`; undo it in ${b} and that's `)]), strong(apartWords(m, gap.outBy)), plain('.')] : [];
-  return [...first, ...most, ...hangs];
+  return [...first, ...most, ...hangs, ...(m.key === 'finish' ? leavesMore(c.runs[0], c.runs[1], b) : [])];
+}
+/** Where a ramp moved leaves another amount of coal for good, that a finish isn't like for like: it has less to dig, or more. */
+export function leavesMore(a: CaseRunView, b: CaseRunView, name: string): Said {
+  const d = (b.measures?.left ?? 0) - (a.measures?.left ?? 0);
+  if (!a.figures || !b.figures || Math.abs(d) < 0.5) return [];
+  return [plain(' '), strong(name), plain(` leaves ${fmt(Math.abs(d))} t ${d > 0 ? 'more' : 'less'} coal under its last ramps, so it has ${d > 0 ? 'less' : 'more'} to dig.`)];
 }
 
 /** A run by month: each process's work, the reporting fields, what its coal makes, altogether, by product and in money, then what it costs. */
@@ -279,7 +291,8 @@ function seriesOf(r: CaseRunView): CaseSeries[] {
   const made = p ? [{ name: 'Product made', unit: 't', months: (f?.months ?? []).map((_, k) => p.made.reduce((sum, m) => sum + (m.months[k] ?? 0), 0)) }, ...p.made.map((m) => ({ ...m, name: `Product made: ${m.name}` })), ...(p.worth.length ? [{ name: 'Product worth', unit: '$', months: p.worth }] : [])] : [];
   const costs = f?.costs ?? [];
   const cost = costs.length ? [{ name: 'Cost', unit: '$', months: (f?.months ?? []).map((_, k) => costs.reduce((sum, c) => sum + (c.months[k] ?? 0), 0)) }, ...costs.map((c) => ({ ...c, name: `Cost: ${c.name}` }))] : [];
-  return [...(f?.done ?? []), ...(f?.fields ?? []), ...made, ...cost];
+  const waiting = (f?.ramps?.waiting ?? []).map((w) => ({ ...w, name: `In ramps at the month's end: ${w.name}` }));
+  return [...(f?.done ?? []), ...(f?.fields ?? []), ...made, ...cost, ...waiting];
 }
 /** What can be read by month. */
 export const seriesNames = (c: CasesCompared): string[] => [...new Set(c.runs.slice(0, 2).flatMap((r) => seriesOf(r).map((s) => s.name)))];
@@ -397,7 +410,7 @@ export const NUMBER_COLUMNS: Record<string, readonly string[]> = {
   roads: ['limit', 'resistance', 'from', 'to'],
   speeds: ['loaded', 'empty'],
   costs: ['rate'],
-  dependencies: ['lag', 'on'],
+  dependencies: ['lag', 'on', 'down'],
   processes: ['on'],
   products: ['at least', 'at most', 'highest cut', 'least tonnes', 'most tonnes', 'efficiency', 'rank'],
   prices: ['price', 'base', 'off per 1'],
@@ -434,6 +447,8 @@ export const choicesFor = (column: string, calendars: string[] = []): string[] =
 /** How a cell may be changed: a word only to another, a day by days, a number, or what names one, any way. */
 export function howsFor(column: string, now: string): How[] {
   if (choicesFor(column).length || same(column, 'calendar') || !now.trim()) return ['to'];
+  // A ramp moves along its strip by blocks, or to another first one.
+  if (same(column, 'down')) return ['by', 'to'];
   return isDay(now) ? ['by', 'to'] : ['by %', 'by', 'to'];
 }
 /** What a change starts as: rates and cycle times 10 %, a calendar's shares 5 points, trucks 15 %, a day 30 days. */
@@ -442,6 +457,7 @@ export function firstMove(column: string, now: string): { how: How; low: string;
   const n = Number(now);
   if (hows.length === 1) return { how: 'to', low: '', high: choicesFor(column).find((c) => !same(c, now)) ?? '' };
   if (isDay(now)) return { how: 'by', low: '-30', high: '30' };
+  if (same(column, 'down')) return { how: 'by', low: '-1', high: '1' };
   // A limit moves a little, a cut by the step a washery is tested at.
   if (same(column, 'at least') || same(column, 'at most')) return { how: 'by %', low: '-5', high: '5' };
   if (same(column, 'density') || same(column, 'highest cut')) return { how: 'by', low: '-0.05', high: '0.05' };
@@ -460,6 +476,10 @@ export function nameFor(n: CaseNumbers, p: CasePlace | undefined, column: string
   if (how === 'add like') return to.trim() ? `Add ${to.trim()}` : 'Another unit';
   if (same(n.part, 'settings')) return column.charAt(0).toUpperCase() + column.slice(1);
   const on = (p?.on ?? []).filter((w) => !w.includes(':')).join(' ');
+  if (same(column, 'down') && on) {
+    const ramp = /^ramp\b/i.test(on) ? on : `Ramp ${on}`;
+    return /^(from|blocks?)\s/i.test(to.trim()) ? ramp : `${ramp}'s first block`;
+  }
   return on ? `${on} ${column}` : `Every ${column}`;
 }
 /** What a swap is of: `Deposit`, `EX1's path`, `Every path`. */

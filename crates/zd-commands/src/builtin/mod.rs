@@ -71,6 +71,7 @@ mod schedule_case_compare;
 mod schedule_case_made;
 mod schedule_case_picks;
 mod schedule_case_product;
+mod schedule_case_ramps;
 pub(crate) mod schedule_case_rows;
 mod schedule_case_swaps;
 mod schedule_cases;
@@ -175,6 +176,7 @@ pub use schedule_blend::{BLEND_TABLES, BlendSchedule, BlendScheduleParams, Blend
 pub use schedule_blend_plant::BlendPlant;
 pub use schedule_case_picks::{CaseNumbers, CasePlace, ChangeSaid, schedule_case_numbers, schedule_case_places, schedule_changes_said};
 pub use schedule_case_product::CaseProduct;
+pub use schedule_case_ramps::{CASE_RAMPS_TABLE, RampFigures, RampOptionsView, RampProcess, RampRowView, RampStartView, RampSteepness, StripRampFigures, schedule_ramp_options};
 pub use schedule_case_rows::CaseChange;
 pub use schedule_case_swaps::{CaseSwap, schedule_case_swaps};
 pub use schedule_case_compare::{CaseDifference, CaseStep, CasesCompared, schedule_compare_cases};

@@ -581,6 +581,34 @@ def a_scenario_is_read_by_name():
         assert "Base has no part haulage" in str(e), e
 
 
+def a_ramp_tried_from_every_first_block():
+    """Rolling ramps as options (0142) from Python: two strips of three blocks and three benches. From B1 a strip leaves
+    2 + 1 = 3 pieces, and the other way from B3 the same; from B2 or B3 the strip runs out of blocks. Counts exact."""
+    s = zd.Session()
+    waste = r"Scheduled\Waste\volume"
+    made = lambda name, csv: s.run("table.import", name=name, csv=csv)["outputs"][0]["id"]
+    rows = [f"S{t},B{b},H{h},1000" for t in (1, 2) for b in (1, 2, 3) for h in (1, 2, 3)]
+    table = made("Reserves", "\n".join([f"Strip,Block,Horizon,{waste} (m3)", *rows]) + "\n")
+    s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}, {"name": "Horizon"}])
+    parts = {
+        "processes": made("Processes", f"process,field,order\nWaste dig,{waste},1\n"),
+        "rates": made("Rates", "unit,process,rate\nEX1,Waste dig,1000\n"),
+        "equipment": made("Equipment", "unit,calendar\nEX1,Site\n"),
+        "calendars": made("Calendars", "calendar,from,hours\nSite,2027-01-01,24\n"),
+        "dependencies": made("Dependencies", "rule,ramp,down\ndown the stack,,\nrolling ramp,West,blocks B1 to B3\n"),
+    }
+    s.run("schedule.new", name="Base", table=table, **parts)
+    o = s.ramp_options("Base")
+    assert o["ramps"][o["ramp"]]["name"] == "West" and o["where"] == "ramp: West", o
+    fits = [(x["block"], x["other_way"], x["pieces"], x["own"]) for x in o["starts"] if not x["refused"]]
+    assert fits == [("B1", False, 6, True), ("B3", True, 6, False)], o
+    try:
+        s.ramp_options("Base", 0)
+        raise AssertionError("a row that isn't a ramp")
+    except zd.CommandError as e:
+        assert "isn't a rolling ramp" in str(e), e
+
+
 def a_scenario_s_waste_goes_to_its_dumps():
     """Dumps (0139) from Python: 100,000 BCM at 1,000 BCM/h swells to 125,000 m³. The first lift holds 100,000, so it's full
     at 80 h and the rest is in the second by 100 h, within 1e-6 h and 0.001 m³."""
@@ -905,6 +933,7 @@ def main():
     a_level_list_travels_with_the_schema_text()
     a_table_is_scheduled()
     a_scenario_is_read_by_name()
+    a_ramp_tried_from_every_first_block()
     a_scenario_s_waste_goes_to_its_dumps()
     a_scenario_s_waste_is_hauled_by_road()
     a_scenario_is_limited_by_its_trucks()

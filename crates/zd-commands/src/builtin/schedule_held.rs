@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use zd_core::{Body, ColumnValues, Object, ObjectId, Project, Table};
 use zd_sched::roads::{Ground, RoadString, road_names};
-use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, ReleaseLogic, Stacks, StripGround, Task, TruckShare, release_logic, tasks_without};
+use zd_sched::{Check, CheckBase, Params, PathTables, Places, Plan, Prepared, RampBlocks, RampStart, ReleaseLogic, SetupTables, Stacks, StripGround, Task, TruckShare, release_logic, tasks_without};
 
 use super::in_parallel;
 use super::schedule_ramps::DugIn;
@@ -26,6 +26,8 @@ use crate::table_calc::{ParameterLookup, ReadById};
 
 /// How many setups are kept: two scenarios looked at in turn.
 const KEPT: usize = 2;
+/// How many ramps the blocks are kept of.
+const KEPT_RAMPS: usize = 8;
 /// How many tables' readiness is kept: a scenario's own and those its cases could use.
 const TABLES_KEPT: usize = 8;
 /// How many tables' solids, and how many grounds.
@@ -409,6 +411,19 @@ struct KeptStrips {
     ground: Option<Arc<StripGround>>,
 }
 
+/// The tables that say which blocks a ramp's pits have.
+const RAMP_PARTS: [&str; 5] = ["table", "processes", "dependencies", "sets", "names"];
+
+/// The blocks a rolling ramp could go along, and what they were read from.
+struct KeptRamp {
+    generation: u64,
+    tables: Vec<Option<Arc<Table>>>,
+    groups: Option<Arc<Table>>,
+    params: Params,
+    row: usize,
+    blocks: Result<Arc<RampBlocks>, String>,
+}
+
 struct KeptPlaces {
     solids: Arc<Vec<Seen>>,
     table: Seen,
@@ -424,6 +439,8 @@ struct Held {
     leaves: Vec<Arc<KeptLeaves>>,
     grounds: Vec<Arc<KeptGround>>,
     strips: Vec<Arc<KeptStrips>>,
+    /// The ramps last moved, the last asked about first.
+    ramps: Vec<Arc<KeptRamp>>,
     places: Option<Arc<KeptPlaces>>,
     worked: Option<Arc<KeptWorked>>,
     /// Why tables can't be scheduled, the last asked about first.
@@ -713,6 +730,41 @@ impl SetupCache {
         held.strips.insert(0, Arc::new(KeptStrips { solids: survey.solids.clone(), tables: of.map(|o| o.map(Arc::downgrade)), ground: ground.clone() }));
         held.strips.truncate(KEPT);
         ground
+    }
+
+    /// The blocks the rolling ramp at a row (from 1) of a setup's dependencies could go along. A scenario's cases each ask
+    /// for the same ones, so the last few are kept.
+    pub(crate) fn ramp_blocks(&self, project: &Project, parts: &SetupParts, params: &Params, lookup: ParameterLookup<'_>, row: usize) -> Result<Arc<RampBlocks>, String> {
+        let generation = self.survey(project).generation;
+        let tables: Vec<Option<Arc<Table>>> = RAMP_PARTS.iter().map(|p| parts.part(p).cloned()).collect();
+        let same = |a: &Option<Arc<Table>>, b: &Option<Arc<Table>>| a.as_ref().map(Arc::as_ptr) == b.as_ref().map(Arc::as_ptr);
+        let is = |k: &&Arc<KeptRamp>| k.generation == generation && k.row == row && same(&k.groups, &parts.groups) && k.tables.iter().zip(&tables).all(|(a, b)| same(a, b)) && same_params(&k.params, params);
+        if let Some(k) = lock(&self.held).ramps.iter().find(is) {
+            return k.blocks.clone();
+        }
+        let blocks = self.on_a_ramp(project, parts, params, lookup, false, |s| zd_sched::ramp_blocks(s, row).map(Arc::new));
+        let kept = KeptRamp { generation, tables, groups: parts.groups.clone(), params: params.clone(), row, blocks: blocks.clone() };
+        let mut held = lock(&self.held);
+        held.ramps.insert(0, Arc::new(kept));
+        held.ramps.truncate(KEPT_RAMPS);
+        blocks
+    }
+
+    /// The rolling ramp at a row of a setup's dependencies tried from every block of its pits, both ways.
+    pub(crate) fn ramp_starts(&self, project: &Project, parts: &SetupParts, params: &Params, lookup: ParameterLookup<'_>, row: usize) -> Result<(RampBlocks, Vec<RampStart>), String> {
+        self.on_a_ramp(project, parts, params, lookup, true, |s| zd_sched::ramp_starts(s, row))
+    }
+
+    /// Something worked out of a ramp on a setup's tables with their formulas worked out, on its solids where it needs them.
+    fn on_a_ramp<T>(&self, project: &Project, parts: &SetupParts, params: &Params, lookup: ParameterLookup<'_>, on_solids: bool, then: impl FnOnce(SetupTables<'_>) -> Result<T, String>) -> Result<T, String> {
+        let survey = self.survey(project);
+        let object = survey.rest.iter().find(|o| matches!(&o.body, Body::Table(t) if Arc::ptr_eq(t, &parts.table)));
+        let places = object.filter(|_| parts.groups.as_deref().is_some_and(groups_in_plan)).map(|o| self.places(project, &survey, o, &parts.table));
+        let given = parts.given(places.as_deref(), params);
+        let mut worked = work_out_setup(given, lookup)?;
+        let strips = object.filter(|_| on_solids).and_then(|o| self.strip_ground(project, o, parts, worked.dependencies.as_ref()));
+        worked.table = work_out_table(&parts.table, &columns_named(given, &worked), lookup).map_err(|e| e.replace("{table}", object.map_or("its table", |o| &o.name)))?.0;
+        then(worked.tables(Given { strips: strips.as_ref(), ..given }))
     }
 
     /// Each block's place at its floor, and each dump block's at its top.

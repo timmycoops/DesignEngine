@@ -6,7 +6,7 @@ use serde_json::json;
 use zd_commands::Session;
 use std::sync::Arc;
 
-use zd_commands::builtin::{DugIn, schedule_ramp_ground, schedule_release, schedule_release_why, schedule_results, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_way_out};
+use zd_commands::builtin::{CaseChange, DugIn, schedule_ramp_options, schedule_try_changes, schedule_ramp_ground, schedule_release, schedule_release_why, schedule_results, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_way_out};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const DEPS: &str = "rule,ramp,down\ndown the stack,,\nrolling ramp,West,\"from block B1 east, at 10 %\"\n";
@@ -231,8 +231,22 @@ fn timing_a_ramp_on_a_big_mine() {
         lines.push(json!({ "rule": "rolling ramp", "ramp": "West", "down": down }));
         s.run("schedule.set_dependencies", json!({ "schedule": id, "set": "", "lines": lines })).unwrap();
         check(&s, down);
-        // On the pit: the logic, the ramp ground, then the way out at steps right through it.
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+        // Its options: every first block tried, twice as the page does, then a case for each of the first few that fit.
+        for _ in 0..2 {
+            let at = Instant::now();
+            let o = schedule_ramp_options(s.setups(), s.project(), id, None).unwrap();
+            println!("  its options {:.0} ms ({} tried, {} fit)", ms(at), o.starts.len(), o.starts.iter().filter(|x| x.refused.is_none()).count());
+        }
+        let o = schedule_ramp_options(s.setups(), s.project(), id, None).unwrap();
+        let fit: Vec<_> = o.starts.iter().filter(|x| x.refused.is_none() && !x.own).collect();
+        let sets: Vec<Vec<CaseChange>> = fit.iter().step_by((fit.len() / 8).max(1)).take(8).map(|x| vec![CaseChange { part: "dependencies".into(), place: o.place.clone(), column: "down".into(), how: "to".into(), to: x.to.clone(), ..CaseChange::default() }]).collect();
+        if !sets.is_empty() {
+            let at = Instant::now();
+            let runs = schedule_try_changes(s.setups(), s.project(), id, &sets).unwrap();
+            println!("  {} cases {:.0} ms ({} run, {} with ramp figures)", sets.len(), ms(at), runs.iter().filter(|r| r.figures.is_some()).count(), runs.iter().filter(|r| r.figures.as_ref().is_some_and(|f| f.ramps.is_some())).count());
+        }
+        // On the pit: the logic, the ramp ground, then the way out at steps right through it.
         let at = Instant::now();
         match schedule_release(s.setups(), s.project(), id, &[], None) {
             Err(e) => println!("  no logic{}", if words { format!(": {e}") } else { String::new() }),
