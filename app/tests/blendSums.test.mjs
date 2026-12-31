@@ -3,8 +3,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { answersOf, answerWords, coalAt, densitiesRunOut, leadView, madeAt, pastAsh, pickDensity, plantLeftOut, plantWords, washedAt } from '../src/panels/blendSums.ts';
-import { addDensity, addProduct, addSpec, blendNext, bypassTicks, bypassWords, campaignsOf, changeCell, costWords, csvOf, curvesOf, cutWords, dayWords, densityRuns, groupsWashed, kt, notWashed, notWashedWords, periodRows, periodWords, plannedWords, plantOf, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, setCell, setDensity, setOnProduct, setPlant, sinceWords, sourcesOf, specCell, sumOf, togetherOf, unfinished, withPair, worthWords, washWith, when, whyWords } from '../src/panels/blendSums.ts';
+import { addDensity, addProduct, addSpec, blendNext, bypassTicks, bypassWords, campaignsOf, changeCell, costWords, csvOf, curvesOf, cutWords, densityRuns, groupsWashed, notWashed, notWashedWords, periodRows, plannedWords, plantOf, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, setCell, setDensity, setOnProduct, setPlant, sinceWords, sourcesOf, specCell, sumOf, togetherOf, unfinished, withPair, worthWords, washWith, when, whyWords } from '../src/panels/blendSums.ts';
 import { tabMark, tabOfPart } from '../src/workspace/scheduleSide.ts';
+import { dayWords, kt, periodWords } from '../src/panels/format.ts';
 
 const near = (got, want, within = 1e-9) => assert.ok(Math.abs(got - want) <= within, `${got} is not ${want}`);
 const made = (tonnes, ash, spec, more = {}) => ({ tonnes, qualities: [ash], densest: 1.4, cut_costs: 0, why: '', specs: [spec], ...more });

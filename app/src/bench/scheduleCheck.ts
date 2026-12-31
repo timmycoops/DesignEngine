@@ -24,6 +24,7 @@ import { sideNow } from '../workspace/sideNow';
 import { showDependenciesSheet } from '../workspace/releaseSheet';
 import { windowPicture } from './windowPicture';
 import { play } from '../viewport/schedulePlay';
+import { offLook } from './lookScan';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Show = (summary: ProjectSummary) => Promise<void> | undefined;
@@ -1212,6 +1213,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const ribbonFits: Record<string, string> = {};
   const scrolls: string[] = [];
   let newLineOut = false;
+  const offIt = { sizes: [] as string[], dates: [] as string[] };
   for (const wide of [0, 1280]) {
     const box = ribbonBox();
     if (box) box.style.width = wide ? `${wide}px` : '';
@@ -1228,12 +1230,20 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
       const bar = q<HTMLElement>('.frame-groups');
       if (bar && bar.scrollWidth > bar.clientWidth + 1) scrolls.push(`${at}, the groups`);
       if (!wide && id === 'equipment') newLineOut = !!rowNow.querySelector('[data-group]:not([data-over]) [data-slot="schedule-new-line"]');
-      if (!wide && (id === 'play' || id === 'blend')) await picture?.(`schedule-6q-ribbon-${id}`);
+      if (!wide) {
+        const off = offLook();
+        offIt.sizes.push(...off.sizes.map((w) => `${id}: ${w}`));
+        offIt.dates.push(...off.dates.map((w) => `${id}: ${w}`));
+        await picture?.(`schedule-6q-ribbon-${id}`);
+      }
     }
     if (box) box.style.width = '';
   }
   expect('New line on the row at 1,600 px, not in More', innerWidth < 1590 || newLineOut, { innerWidth, equipment: ribbonFits[`equipment at ${innerWidth}`] });
   expect('no page has a tool or a group cut off, at this window or 1,280 px', scrolls.length === 0 && Object.keys(ribbonFits).length === 30, { scrolls, ribbonFits });
+
+  expect('every page is in the four text sizes', offIt.sizes.length === 0, offIt.sizes);
+  expect('every page writes a date as 31 May 2027', offIt.dates.length === 0, offIt.dates);
 
   // The output, from its tab again.
   showCard('Output');

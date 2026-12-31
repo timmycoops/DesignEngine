@@ -91,7 +91,7 @@ export function ParameterValues({ id, name, onRun, running, slot = 'parameter-va
             <div key={c.name} className={cn('grid grid-cols-[minmax(0,1fr)_6rem_3rem] items-center gap-2 rounded px-1 py-0.5', edited && 'bg-edited/10')} data-param={c.name} title={c.note}>
               <label htmlFor={`pv-${id}-${c.name}`} className="min-w-0">
                 <span className="block truncate">{paramLabel(c.name)}</span>
-                <small className="block truncate text-[10px] text-muted-foreground">
+                <small className="block truncate text-xs text-muted-foreground">
                   {c.name}
                   {edited ? ` · was ${saved === undefined ? 'not set' : saved}` : ''}
                 </small>

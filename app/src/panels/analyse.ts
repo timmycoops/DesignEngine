@@ -172,12 +172,12 @@ export const toldApart = (view: ChartView): string[] => (view.by === undefined ?
 /** ECharts' option for a chart worked out, and for a scatter each drawn series' rows (a click finds its row there). */
 export function drawing(view: ChartView, look: ChartLook): { option: Record<string, unknown>; rowsOf: number[][] | null } {
   const axisLine = { lineStyle: { color: look.border } };
-  const axisLabel = { color: look.muted, fontSize: 11 };
+  const axisLabel = { color: look.muted, fontSize: 12 };
   const splitLine = { lineStyle: { color: look.border, opacity: 0.6 } };
   const common = {
     animation: false,
     color: look.series,
-    textStyle: { color: look.text, fontSize: 11 },
+    textStyle: { color: look.text, fontSize: 12 },
     // Room under the axis for its name.
     grid: { left: 8, right: 16, top: 28, bottom: 28, containLabel: true },
   };

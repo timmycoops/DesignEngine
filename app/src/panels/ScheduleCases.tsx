@@ -70,7 +70,7 @@ type Colours = typeof LIGHT;
 const TONE = { better: 'text-ok', worse: 'text-destructive', '': 'text-muted-foreground' };
 const Head = ({ title, line }: { title: string; line: string }) => (
   <div className="flex flex-wrap items-baseline gap-x-3">
-    <h2 className="text-sm font-bold">{title}</h2>
+    <h2 className="text-base font-bold">{title}</h2>
     <p className="text-muted-foreground">{line}</p>
   </div>
 );
@@ -291,7 +291,7 @@ function Levers({ view, page, m, edit, ask, colours }: { view: ScheduleSetupView
   const lead = leverLead(rows, m);
   return (
     <>
-      <p className={cn('max-w-[82ch] text-sm', page.changed && 'opacity-60')} data-slot="levers-lead" data-lead={wordsOf(lead)}>
+      <p className={cn('max-w-[82ch] text-base', page.changed && 'opacity-60')} data-slot="levers-lead" data-lead={wordsOf(lead)}>
         {lead.map((s, k) => (s.strong ? <b key={k}>{s.words}</b> : <span key={k}>{s.words}</span>))}
       </p>
       <BlendCard
@@ -331,8 +331,8 @@ function LeverBars({ rows, m, colours }: { rows: LeverRow[]; m: Measure; colours
   const most = nothing(m, top) ? Number.POSITIVE_INFINITY : top;
   const span = 38;
   const bar = (r: LeverRow, e: End, colour: string, y: number, end: 'low' | 'high') => {
-    if (e.refused) return <text key={end} x="50.8%" y={y + 9.5} fontSize="11" fill="currentColor" className="text-destructive">can't be run</text>;
-    if (e.d === null) return <text key={end} x="50.8%" y={y + 9.5} fontSize="11" fill="currentColor" className="text-muted-foreground">{e.run?.figures ? apartWords(m, null, null, e.run) : e.words === '–' ? 'not tried' : 'not run'}</text>;
+    if (e.refused) return <text key={end} x="50.8%" y={y + 9.5} fontSize="12" fill="currentColor" className="text-destructive">can't be run</text>;
+    if (e.d === null) return <text key={end} x="50.8%" y={y + 9.5} fontSize="12" fill="currentColor" className="text-muted-foreground">{e.run?.figures ? apartWords(m, null, null, e.run) : e.words === '–' ? 'not tried' : 'not run'}</text>;
     const at = (e.d / most) * span;
     const show = (x: number, y: number) => setTip({ x, y, lines: [`${r.name}, ${e.words}`, e.value, apartWords(m, e.d), ...e.said] });
     return (
@@ -342,7 +342,7 @@ function LeverBars({ rows, m, colours }: { rows: LeverRow[]; m: Measure; colours
         }} onBlur={() => setTip(null)} data-slot="lever-bar" data-end={end} data-apart={e.d}>
         <rect x="0" width="100%" y={y - 2} height="15" fill="transparent" />
         <rect x={`${50 + Math.min(0, at)}%`} width={`${Math.max(0.3, Math.abs(at))}%`} y={y} height="11" rx="2" fill={colour} />
-        <text x={`${50 + at + (e.d < 0 ? -0.8 : 0.8)}%`} y={y + 9.5} fontSize="11" textAnchor={e.d < 0 ? 'end' : 'start'} fill="currentColor">
+        <text x={`${50 + at + (e.d < 0 ? -0.8 : 0.8)}%`} y={y + 9.5} fontSize="12" textAnchor={e.d < 0 ? 'end' : 'start'} fill="currentColor">
           {apartShort(m, e.d)}
         </text>
       </g>

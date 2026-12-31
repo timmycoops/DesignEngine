@@ -18,6 +18,7 @@ import { added, BY_PIT, byWords, cellName, changed, copied, freeName, gridOf, ho
 import { PICTURES, type PitNow, reportPictures } from './reportPictures';
 import type { BlendHeld } from './ScheduleBlend';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
+import { doneWords } from './format';
 
 /** The rows of each sheet a workbook's preview shows. */
 const ROWS = 60;
@@ -190,7 +191,7 @@ export function ReportSheet({ view, held, run, say, ribbonSlot }: { view: Schedu
         </RibbonRow>
       </RibbonGroup>
       <RibbonGroup name="Periods" slot="report-periods-group">
-        <div className="flex flex-col gap-1">
+        <div className="flex items-center gap-1">
           <Select className="h-6 w-44" aria-label="What the report is by" value={report.by} onChange={(e) => { const by = e.target.value; edit(() => ({ by }), `${report.name} is by ${by}`); }} data-slot="report-by">
             {list.by.map((b) => (
               <option key={b} value={b}>
@@ -342,7 +343,7 @@ function Made({ files, saved, say }: { files: ReportFile[]; saved: boolean; say:
         return (
           <button key={f.path} type="button" className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring" title={`Open ${f.path}`} onClick={() => void openReport(f.path).catch((e) => say(refused(words(e))))} data-slot="report-file" data-path={f.path}>
             {book ? <FileSpreadsheet className="size-3.5 shrink-0" /> : <FileText className="size-3.5 shrink-0" />}
-            <span className="truncate">{new Date(f.modified_unix_ms).toLocaleString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}</span>
+            <span className="truncate">{doneWords(f.modified_unix_ms, true)}</span>
             <span className="ml-auto text-muted-foreground">{book ? 'Excel' : 'Page'}</span>
           </button>
         );
@@ -437,7 +438,8 @@ function BookPreview({ sheets, look, pictures }: { sheets: BookSheet[]; look: Re
               ))}
             </tr>
           </thead>
-          <tbody>
+          {/* As the workbook writes them, dates and all. */}
+          <tbody data-own-words>
             {grid.rows.map((cells, r) => (
               <tr key={r} className="h-5">
                 <th className={cn('sticky left-0 z-10 border-r border-b border-[#d5d9df] bg-[#f3f4f6] font-normal text-[#5d6570]', r + 1 === row && 'bg-[#dfe5ee]')}>{r + 1}</th>

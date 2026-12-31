@@ -8,7 +8,7 @@ import { rowsBefore } from '@/workspace/useSolidColours';
 import { useWorkspace } from '@/workspace/context';
 import { dateInWords, onDate } from '@/workspace/scheduleDate';
 import { byWords } from './ColourBy';
-import { amountsOf, bandAt, byBlock, canRecolour, cutsText, dateOf, dragged, hexOf, legendFor, letGo, linesAt, readCuts, readDate, rgbOf, solidsOn, targetOf, whoOf, withCuts, withFirstColours, withHidden, withRowColour } from './colourSums';
+import { amountsOf, bandAt, byBlock, canRecolour, cutsText, dateOf, dragged, hexOf, legendFor, letGo, linesAt, readCuts, readDate, rgbOf, rowWords, solidsOn, targetOf, whoOf, withCuts, withFirstColours, withHidden, withRowColour } from './colourSums';
 import { fmt } from './format';
 
 /** Rows a legend draws; a field of more words (every block its own name) says how many it leaves out. */
@@ -103,19 +103,19 @@ function Legend({ now, view, first }: { now: SolidColours; view: LegendView; fir
             </div>
           )}
           <div className="mt-1 max-h-72 overflow-y-auto" onMouseLeave={() => colouring.light(null)}>
-            <div className="flex justify-end gap-2 pr-6 text-[10px] text-muted-foreground">
+            <div className="flex justify-end gap-2 pr-6 text-xs text-muted-foreground">
               <span>Solids</span>
               <span className="w-16 text-right">{amounts.unit}</span>
             </div>
             {rows.map((r) => (
               <div key={JSON.stringify(r.key)} className={cn('flex items-center gap-1.5 rounded-sm hover:bg-accent/60', (r.hidden || r.solids === 0) && 'text-muted-foreground')} onMouseEnter={() => colouring.light(r.hidden || r.solids === 0 ? null : first + view.rows.indexOf(r))} data-slot="colour-row" data-row={r.label} data-solids={r.solids} data-hidden={r.hidden ? 'yes' : 'no'} data-colour={r.colour ? hexOf(r.colour) : ''}>
                 <Swatch row={r} onColour={canRecolour(view, r) ? (hex) => void colouring.setLegend(withRowColour(legend, view, r, rgbOf(hex))) : null} />
-                <button type="button" className={cn('min-w-0 flex-1 truncate py-px text-left hover:underline', r.hidden && 'line-through')} title={`Pick ${r.label}'s solids; Ctrl adds them`} disabled={r.hidden || r.solids === 0} onClick={(e) => pick(r, e.ctrlKey)}>
-                  {r.label}
+                <button type="button" className={cn('min-w-0 flex-1 truncate py-px text-left hover:underline', r.hidden && 'line-through')} title={`Pick ${rowWords(view, r)}'s solids; Ctrl adds them`} disabled={r.hidden || r.solids === 0} onClick={(e) => pick(r, e.ctrlKey)}>
+                  {rowWords(view, r)}
                 </button>
                 <span className="tabular-nums">{fmt(r.solids)}</span>
                 <span className="w-16 text-right tabular-nums">{amounts.of(r)}</span>
-                <IconButton label={r.hidden ? `Show ${r.label}` : `Hide ${r.label}`} className="size-4 [&_svg]:size-3" onClick={() => (colouring.light(null), void colouring.setHidden(withHidden(held.hidden ?? [], view.field, r.key, !r.hidden)))} data-slot="colour-row-hide">
+                <IconButton label={r.hidden ? `Show ${rowWords(view, r)}` : `Hide ${rowWords(view, r)}`} className="size-4 [&_svg]:size-3" onClick={() => (colouring.light(null), void colouring.setHidden(withHidden(held.hidden ?? [], view.field, r.key, !r.hidden)))} data-slot="colour-row-hide">
                   {r.hidden ? <EyeOff /> : <Eye />}
                 </IconButton>
               </div>

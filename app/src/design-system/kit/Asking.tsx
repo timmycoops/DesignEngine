@@ -125,7 +125,7 @@ export function AskSteps({ steps, at }: { steps: AskStep[]; at: number | null })
           );
         })}
       </ol>
-      {at === null && <p className="text-[11px] text-muted-foreground">Not asking: the button below asks again.</p>}
+      {at === null && <p className="text-xs text-muted-foreground">Not asking: the button below asks again.</p>}
     </ToolSection>
   );
 }

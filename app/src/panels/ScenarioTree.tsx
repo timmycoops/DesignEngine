@@ -11,7 +11,7 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { focusInput, focusNow, focusPart, onPicked, pickSchedule, publishTree, scheduleOwnerOf } from '@/workspace/scheduleSide';
 import { NewScheduleForm } from './SchedulePanel';
-import { numbered } from './format';
+import { dayWords, numbered } from './format';
 import { startingSurfaces } from './minedOut';
 import { ranOf } from './scheduleRan';
 
@@ -171,7 +171,7 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
                     <span className={cn('truncate font-semibold', lit && 'text-primary')}>{s.name}</span>
                     <span className="truncate text-muted-foreground">
                       {lit && results && end
-                        ? `${numbered(results.units.length, 'unit')} · ${numbered(results.unit_hours.reduce((n, u) => n + u.tasks, 0), 'task')} · done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`
+                        ? `${numbered(results.units.length, 'unit')} · ${numbered(results.unit_hours.reduce((n, u) => n + u.tasks, 0), 'task')} · done ${dayWords(end.getTime())}`
                         : events
                           ? 'run'
                           : 'not run yet'}
@@ -193,14 +193,14 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
           );
         })}
         <div className="mt-3 flex items-baseline gap-1 px-1 pb-0.5 font-semibold" data-slot="inputs-head">
-          Inputs <span className="text-[11px] font-normal text-muted-foreground">shared</span>
+          Inputs <span className="text-xs font-normal text-muted-foreground">shared</span>
         </div>
         {ROLES.map((role) => {
           const mine = inputs.filter((i) => i.role === role);
           if (mine.length === 0) return null;
           return (
             <div key={role} className="flex flex-col" data-slot="inputs-group" data-role={role}>
-              <span className="px-1 pt-0.5 text-[11px] text-muted-foreground">{ROLE_WORDS[role]}</span>
+              <span className="px-1 pt-0.5 text-xs text-muted-foreground">{ROLE_WORDS[role]}</span>
               {mine.map((i) => {
                 const lit = focus.kind === 'input' && focus.id === i.id;
                 return (
@@ -216,7 +216,7 @@ export function ScenarioTree({ picked, objects, results, say, form, onForm }: { 
                     data-readers={i.readers.length}
                   >
                     <span className="min-w-0 flex-1 truncate">{i.name}</span>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">{i.readers.length ? `read by ${i.readers.length}` : 'read by none'}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">{i.readers.length ? `read by ${i.readers.length}` : 'read by none'}</span>
                   </button>
                 );
               })}

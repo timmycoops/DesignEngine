@@ -51,7 +51,7 @@ function ToolList({ onPick, onClose }: { onPick: (tool: CanvasTool) => void; onC
   return (
     <div className="flex w-44 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-border p-2" aria-label="Tools to add">
       <div className="flex items-center gap-1">
-        <span className="flex-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Add a step</span>
+        <span className="flex-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Add a step</span>
         <IconButton label="Hide the tools" onClick={onClose}>
           <PanelLeftClose />
         </IconButton>

@@ -143,7 +143,7 @@ export function BenchRulesSection({ rules, onChange, solids, flapThickness, onFl
       </Field>
 
       <div className="flex items-center gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Rules, first that fits</span>
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Rules, first that fits</span>
         <Button variant="outline" size="sm" className="ml-auto h-6 px-2 text-xs" title="A rule above the one for everything else" onClick={addRule}>
           <Plus className="size-3.5" /> Rule
         </Button>

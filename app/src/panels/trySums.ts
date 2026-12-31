@@ -4,8 +4,9 @@
  * is one the engine gave.
  */
 import type { BlendTries, BlendWay } from '@/bridge';
-import { kt, NOTHING } from './blendSums.ts';
+import { NOTHING } from './blendSums.ts';
 import { change, fromWords, millions, plainNumber, type PriceSheet, tonnePrice } from './priceSums.ts';
+import { kt } from './format.ts';
 
 /** How many prices are tried at once. */
 export const TRIED = 5;

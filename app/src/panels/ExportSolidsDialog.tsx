@@ -74,7 +74,7 @@ export function ExportSolidsDialog({
     <KitDialog
       open={solids !== null}
       onClose={onCancel}
-      title={`Export ${n === 1 ? '1 solid' : `${n.toLocaleString()} solids`} to a zip`}
+      title={`Export ${n === 1 ? '1 solid' : `${n.toLocaleString('en-AU')} solids`} to a zip`}
       line="One DXF a solid, with solids.csv listing each solid's number, file, volume and attributes. Deswik imports the zip and puts each file's solid on a layer named for the file."
       foot={
         <>
@@ -138,11 +138,11 @@ export function ExportSolidsDialog({
                 {k + 1}. {fileOf(solid)}
               </div>
             ))}
-            {n > 6 && <div className="px-2 py-0.5 text-muted-foreground">and {(n - 6).toLocaleString()} more</div>}
+            {n > 6 && <div className="px-2 py-0.5 text-muted-foreground">and {(n - 6).toLocaleString('en-AU')} more</div>}
           </DialogList>
           {lacking > 0 && (
             <div className="text-xs text-warning">
-              {lacking.toLocaleString()} of them lack one of those attributes: that part of the file's name will be empty.
+              {lacking.toLocaleString('en-AU')} of them lack one of those attributes: that part of the file's name will be empty.
             </div>
           )}
 

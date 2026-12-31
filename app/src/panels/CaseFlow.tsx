@@ -60,7 +60,7 @@ export function CaseFlow({ flow, saved, stages, names, kinds, ranMs, at, onStep 
                     data-step={names[n] ?? ''}
                     data-n={n}
                     title={n === 0 ? 'The blocks as read' : `${n} · ${stepLabel(names[n] ?? '')} · ${kinds[n] ?? ''}${ranMs.has(n) ? ' · ran again on the last edit' : ''}`}
-                    className={cn('max-w-full truncate rounded px-1 text-[11px]', n === at ? 'bg-selection font-semibold text-primary ring-1 ring-primary' : 'bg-muted text-muted-foreground hover:bg-accent')}
+                    className={cn('max-w-full truncate rounded px-1 text-xs', n === at ? 'bg-selection font-semibold text-primary ring-1 ring-primary' : 'bg-muted text-muted-foreground hover:bg-accent')}
                     onClick={() => onStep(n)}
                   >
                     {n === 0 ? 'as read' : stepLabel(names[n] ?? '')}
@@ -69,14 +69,14 @@ export function CaseFlow({ flow, saved, stages, names, kinds, ranMs, at, onStep 
                 ))}
               </div>
               <Lane look="bg-coal" share={coalOf(s) / coalMost} label={coalWords(s, coalOf(s))} edited={coalMoved} was={before ? `was ${coalWords(before, coalOf(before))}` : undefined} title="Coal still in play after this stage" />
-              <div className={cn('min-h-4 text-[11px] leading-4', s.lost > 1e-9 ? (lostMoved ? 'text-edited' : 'text-destructive') : 'text-transparent')} title={s.lostBy.map((m) => `${m.what}: ${m.tonnes === null ? `${Math.round(m.volume).toLocaleString('en-AU')} m³` : tonnes(m.tonnes)}`).join('\n')} data-slot="flow-lost">
+              <div className={cn('min-h-4 text-xs leading-4', s.lost > 1e-9 ? (lostMoved ? 'text-edited' : 'text-destructive') : 'text-transparent')} title={s.lostBy.map((m) => `${m.what}: ${m.tonnes === null ? `${Math.round(m.volume).toLocaleString('en-AU')} m³` : tonnes(m.tonnes)}`).join('\n')} data-slot="flow-lost">
                 {s.lost > 1e-9 ? `− ${s.lostTonnes === null ? `${Math.round(s.lost).toLocaleString('en-AU')} m³` : tonnes(s.lostTonnes)} ${s.lostBy.length ? [...new Set(s.lostBy.map((m) => m.what.split(' ')[0]))].join(', ') : 'taken'}` : '·'}
               </div>
               <Lane look="bg-waste" share={s.waste / wasteMost} label={bcm(s.waste)} edited={false} title="Waste still in play after this stage" />
-              <div className={cn('min-h-4 text-[11px] leading-4', s.letIn > 1e-9 ? 'text-warning' : 'text-transparent')} title={s.letInBy.map((m) => `${m.what}: ${bcm(m.volume)}`).join('\n')} data-slot="flow-let-in">
+              <div className={cn('min-h-4 text-xs leading-4', s.letIn > 1e-9 ? 'text-warning' : 'text-transparent')} title={s.letInBy.map((m) => `${m.what}: ${bcm(m.volume)}`).join('\n')} data-slot="flow-let-in">
                 {s.letIn > 1e-9 ? `+ ${bcm(s.letIn)} rock into ROM` : '·'}
               </div>
-              {s.stopped > 0 && <div className="text-[11px] text-destructive">{numbered(s.stopped, 'block')} stopped</div>}
+              {s.stopped > 0 && <div className="text-xs text-destructive">{numbered(s.stopped, 'block')} stopped</div>}
             </div>
           );
         })}
@@ -92,7 +92,7 @@ function Lane({ look, share, label, edited, was, title }: { look: string; share:
       <div className="h-2 w-full rounded bg-muted">
         <div className={cn('h-2 rounded', look)} style={{ width: `${Math.max(2, Math.min(100, share * 100))}%` }} />
       </div>
-      <div className={cn('truncate text-[11px] tabular-nums', edited && 'text-edited')}>{label}</div>
+      <div className={cn('truncate text-xs tabular-nums', edited && 'text-edited')}>{label}</div>
     </div>
   );
 }

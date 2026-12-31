@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
-import { numbered } from '../src/panels/format.ts';
+import { datesSaid, dayWords, doneWords, dollars, kt, numbered, periodWords, spanWords, timeWords, unitName } from '../src/panels/format.ts';
 import { lookNow, onLook, palettes, setLook, view } from '../src/viewport/look.ts';
 
 /** WCAG relative luminance of a 0xRRGGBB colour. */
@@ -99,4 +99,64 @@ test('a count goes with its word', () => {
   assert.equal(numbered(0, 'unit'), '0 units');
   assert.equal(numbered(2000, 'leaf', 'leaves'), '2,000 leaves');
   assert.equal(numbered(1, 'leaf has', 'leaves have'), '1 leaf has');
+});
+
+const sources = readdirSync(new URL('../src/', import.meta.url), { recursive: true })
+  .map((f) => String(f).replaceAll('\\', '/'))
+  .filter((f) => /\.tsx?$/.test(f) && !f.startsWith('bench/'))
+  .map((name) => ({ name, text: readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8') }));
+
+test('words come in four sizes, none under 12 px, on a page or a chart', () => {
+  const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
+  assert.match(css, /--text-\*: initial;/, "Tailwind's own sizes are cleared");
+  assert.deepEqual([...css.matchAll(/--text-(\w+): (\d+)px;/g)].map((m) => `${m[1]} ${m[2]}`), ['xs 12', 'sm 13', 'base 15', 'lg 18']);
+  const found = [];
+  for (const { name, text } of sources) {
+    for (const m of text.matchAll(/text-\[[\d.]+(px|rem|em)\]|\btext-(\dxl|xl)\b/g)) found.push(`${name}: ${m[0]}`);
+    for (const m of text.matchAll(/font-?[sS]ize(?::|=)\s*[{"']*([\d.]+)/g)) if (!['12', '13', '15', '18'].includes(m[1])) found.push(`${name}: ${m[0]}`);
+  }
+  assert.deepEqual(found, []);
+});
+
+test('a date is written one way, by format.ts and nowhere else', () => {
+  assert.equal(dayWords('2027-05-31 20:00'), '31 May 2027');
+  assert.equal(dayWords(Date.UTC(2027, 5, 1)), '1 Jun 2027', 'June is Jun, as on the charts');
+  assert.equal(dayWords('2027-09-16', false), '16 Sep');
+  assert.equal(dayWords('not dug'), 'not dug');
+  assert.equal(dayWords(''), '');
+  assert.equal(timeWords('2027-05-31 20:00'), '31 May 2027 20:00');
+  assert.equal(timeWords('2027-05-31'), '31 May 2027');
+  assert.equal(spanWords('2027-01-03 06:00', '2027-01-09'), '3 to 9 Jan 2027');
+  assert.equal(spanWords('2027-01-28', '2027-02-03'), '28 Jan to 3 Feb 2027');
+  assert.equal(spanWords('2027-12-28', '2028-01-03'), '28 Dec 2027 to 3 Jan 2028');
+  assert.equal(spanWords('2027-01-03 06:00', '2027-01-03 18:00'), '3 Jan 2027');
+  assert.equal(periodWords('2027-01'), 'Jan 2027');
+  assert.equal(periodWords('2027 Q2'), 'Q2 2027');
+  assert.equal(periodWords('2027-01-01 06:00'), '1 Jan 2027 06:00', 'a shift');
+  assert.equal(periodWords('2027-01-01'), '1 Jan 2027', 'a day');
+  assert.equal(periodWords('2027'), '2027');
+  assert.equal(periodWords('Budget 2027-01'), 'Budget 2027-01', 'a name of its own');
+  assert.equal(datesSaid('Base: 96 tasks, 2027-01-01 00:00 to 2027-09-16 08:24 (3 ms)'), 'Base: 96 tasks, 1 Jan 2027 00:00 to 16 Sep 2027 08:24 (3 ms)');
+  assert.equal(datesSaid('ran 2026-12-31 02:38 UTC'), `ran ${doneWords(Date.UTC(2026, 11, 31, 2, 38), true)}`, "by this machine's clock");
+  assert.equal(datesSaid('2027-02 Waste dig'), 'Feb 2027 Waste dig');
+  assert.equal(datesSaid('Survey 2026-12-31 lowered to 2027-03-31', ['Survey 2026-12-31']), 'Survey 2026-12-31 lowered to 31 Mar 2027', 'a name keeps its date');
+  for (const w of ['PIT-2027-01-A', 'blocks 1010-20', '1200-1300 m', 'RL 2015-13']) assert.equal(datesSaid(w), w, 'not a date');
+  assert.equal(doneWords(new Date(2026, 11, 31, 9, 5).getTime(), true), '31 Dec 2026 09:05');
+  const found = sources.filter(({ name, text }) => name !== 'panels/format.ts' && /toLocaleDateString|Intl\.DateTimeFormat/.test(text)).map(({ name }) => name);
+  assert.deepEqual(found, []);
+});
+
+test('tonnes, volumes and money are written one way', () => {
+  assert.equal(unitName('m3'), 'm³');
+  assert.equal(unitName('t/m3'), 't/m³');
+  assert.equal(unitName('bcm'), 'BCM');
+  assert.equal(unitName('bcm/t'), 'BCM/t');
+  assert.equal(unitName('t'), 't');
+  assert.equal(kt(950), '950 t');
+  assert.equal(kt(3_400), '3.4 kt');
+  assert.equal(kt(38_400), '38 kt');
+  assert.equal(dollars(-950), '−$950');
+  assert.equal(dollars(3_400_000), '$3.4 M');
+  const found = sources.filter(({ text }) => /\.toLocaleString\((\)|undefined)/.test(text)).map(({ name }) => name);
+  assert.deepEqual(found, [], "a number is written the site's way, whatever Windows is set to");
 });

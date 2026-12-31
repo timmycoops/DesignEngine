@@ -77,7 +77,7 @@ function Tried({ t, set, dim, colour }: { t: FleetTries; set: number | null; dim
   return (
     <div className={cn('flex flex-col gap-3', dim && 'opacity-60')} data-slot="trucks-tried" data-ms={Math.round(t.ms)}>
       {words && (
-        <p className="max-w-[78ch] text-sm" data-slot="trucks-try-words">
+        <p className="max-w-[78ch] text-base" data-slot="trucks-try-words">
           {words}
         </p>
       )}
@@ -90,7 +90,7 @@ function Tried({ t, set, dim, colour }: { t: FleetTries; set: number | null; dim
                 {all.map((x) => (
                   <th key={x.trucks ?? 'none'} className={cn(THN, 'font-semibold text-foreground', now(x.trucks) && 'bg-primary/10')}>
                     {x.trucks === null ? 'No limit' : fmt(x.trucks)}
-                    {now(x.trucks) && <div className="text-[11px] font-normal text-muted-foreground">set now</div>}
+                    {now(x.trucks) && <div className="text-xs font-normal text-muted-foreground">set now</div>}
                   </th>
                 ))}
               </tr>
@@ -136,8 +136,8 @@ function CoalByTrucks({ t, free, colour }: { t: FleetTries; free: number; colour
             return x ? [`<b>${x.trucks} trucks</b>`, `${fmt((x.coal ?? 0) / 1e6, 2)} Mt, ${fmt(free / 1e6, 2)} with no limit`, `Finishes ${triedWords(x)}`].join('<br/>') : '';
           },
         },
-        xAxis: { type: 'value', name: 'trucks, held steady', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: muted, fontSize: 11 }, min: ends[0], max: ends[1], minInterval: 1, axisLabel: { color: muted, fontSize: 11, hideOverlap: true }, axisLine: { lineStyle: { color: line } }, splitLine: { show: false } },
-        yAxis: { type: 'value', scale: true, splitNumber: 3, axisLabel: { color: muted, fontSize: 11 }, splitLine: { lineStyle: { color: line } } },
+        xAxis: { type: 'value', name: 'trucks, held steady', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: muted, fontSize: 12 }, min: ends[0], max: ends[1], minInterval: 1, axisLabel: { color: muted, fontSize: 12, hideOverlap: true }, axisLine: { lineStyle: { color: line } }, splitLine: { show: false } },
+        yAxis: { type: 'value', scale: true, splitNumber: 3, axisLabel: { color: muted, fontSize: 12 }, splitLine: { lineStyle: { color: line } } },
         series: [
           { type: 'line', name: 'No limit', data: ends.map((n) => [n, free / 1e6]), symbol: 'none', lineStyle: { color: muted, width: 2, type: 'dashed' }, itemStyle: { color: muted } },
           { type: 'line', name: 'These trucks', data: at, symbol: 'circle', symbolSize: 8, lineStyle: { color: colour, width: 2.5 }, itemStyle: { color: colour } },

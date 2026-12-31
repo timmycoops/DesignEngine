@@ -4,7 +4,7 @@
  */
 import type { CaseFigures, CaseRunView, RampOptions, RampStart, RunRamps, StripRampFigures } from '@/bridge';
 import { addChange, freeName, type Rows, same } from './caseSums.ts';
-import { fmt } from './format.ts';
+import { dayWords, fmt } from './format.ts';
 
 /** A ramp as it's said: `Ramp West`, and one called Ramp 1 as it is. */
 export const rampWords = (name: string) => (/^ramp\b/i.test(name.trim()) ? name.trim() : `Ramp ${name.trim()}`);
@@ -35,8 +35,7 @@ export function casesFrom(t: Rows, o: RampOptions, starts: readonly RampStart[],
   return { rows, names };
 }
 
-const DAY = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const day = (f: Pick<CaseFigures, 'start'>, hour: number) => DAY.format(Date.parse(`${f.start.slice(0, 10)}T00:00:00Z`) + hour * 3_600_000);
+const day = (f: Pick<CaseFigures, 'start'>, hour: number) => dayWords(Date.parse(`${f.start.slice(0, 10)}T00:00:00Z`) + hour * 3_600_000);
 /** When a strip's ramp stands: `3 Mar 2027 to 9 Jul 2027`, `from 9 Jul 2027 for good`. */
 export function standsWords(f: Pick<CaseFigures, 'start'>, s: StripRampFigures | undefined): string {
   if (!s) return 'none';

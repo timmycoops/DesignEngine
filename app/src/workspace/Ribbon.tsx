@@ -220,7 +220,7 @@ function SideSwitch({ side, onSide }: { side: Side; onSide: (side: Side) => void
           data-side={s.id}
           title={s.tip}
           className={cn(
-            'h-full rounded-[5px] px-3 text-[0.8rem] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            'h-full rounded-[5px] px-3 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
             s.id === side ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
           )}
           onClick={() => onSide(s.id)}
@@ -278,7 +278,7 @@ export function Ribbon({
     <header data-slot="ribbon" data-side={side} className="side-frame relative z-20 shrink-0 border-b">
       <div data-slot="tab-row" className="frame-left flex min-w-0 items-center gap-0.5 pl-2">
         <ProjectMenu use={use} />
-        <span className="max-w-48 truncate px-1.5 text-[0.8rem] font-semibold" title={projectPath ?? 'Not saved yet'} data-slot="project-name">
+        <span className="max-w-48 truncate px-1.5 text-sm font-semibold" title={projectPath ?? 'Not saved yet'} data-slot="project-name">
           {projectName}
         </span>
         {['project.save', 'edit.undo', 'edit.redo'].map((key) => (
@@ -296,7 +296,7 @@ export function Ribbon({
       >
         <Search className="size-3.5 shrink-0" />
         <span className="hidden w-32 truncate text-left min-[1500px]:block">Find a command…</span>
-        <kbd className="shrink-0 rounded border px-1 text-[10px]">Ctrl K</kbd>
+        <kbd className="shrink-0 rounded border px-1 text-xs">Ctrl K</kbd>
       </button>
       {/* The Tables and Schedule sides put their own groups, Run and tools here (decision 0144). */}
       <div ref={setFrameHost} className="contents" data-slot="frame-host" />

@@ -240,8 +240,8 @@ export function FieldsDialog({ table, name, focus, needsOnly, onClose, docked = 
             {off ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
           </IconButton>
           <span className={cn('min-w-0 truncate', off && 'text-muted-foreground')}>{label}</span>
-          {f.kind === 'calculated' && <span className="shrink-0 rounded border border-border px-1 text-[10px] text-muted-foreground">ƒ</span>}
-          {f.needs_basis && !n.basis && <span className="shrink-0 rounded border border-warning/60 px-1 text-[10px] text-warning">basis?</span>}
+          {f.kind === 'calculated' && <span className="shrink-0 rounded border border-border px-1 text-xs text-muted-foreground">ƒ</span>}
+          {f.needs_basis && !n.basis && <span className="shrink-0 rounded border border-warning/60 px-1 text-xs text-warning">basis?</span>}
           <span className="ml-auto shrink-0 pl-2 text-muted-foreground tabular-nums">
             {[n.unit, adds, n.basis ? BASIS_WORDS[n.basis] : ''].filter(Boolean).join(' · ')}
           </span>

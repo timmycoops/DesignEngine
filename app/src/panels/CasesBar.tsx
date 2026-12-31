@@ -102,7 +102,7 @@ export function CasePills({ cases, tables, open, more, onOpen, pills = true }: {
             {...Object.fromEntries(HEADLINES.map((h) => [`data-${h.key}`, c?.[h.key] ?? '']))}
           >
             {t.name}
-            {c?.base && <span className="ml-1 text-[10px] font-normal text-muted-foreground uppercase">Base</span>}
+            {c?.base && <span className="ml-1 text-xs font-normal text-muted-foreground uppercase">Base</span>}
           </button>
         );
       })}
@@ -162,7 +162,7 @@ export function CaseFigures({ cases, open }: { cases: Cases; open: string | null
           <span key={h.key} className="whitespace-nowrap" data-field={h.key} data-value={c[h.key] ?? ''}>
             <span className="text-muted-foreground">{h.label} </span>
             {headlineWords(c[h.key], h.dp)} <span className="text-muted-foreground">{h.unit}</span>
-            {change && <span className={cn('ml-1 text-[11px]', change.startsWith('−') ? 'text-destructive' : change.startsWith('+') ? 'text-ok' : 'text-muted-foreground')}>{change}</span>}
+            {change && <span className={cn('ml-1 text-xs', change.startsWith('−') ? 'text-destructive' : change.startsWith('+') ? 'text-ok' : 'text-muted-foreground')}>{change}</span>}
           </span>
         );
       })}
@@ -197,7 +197,7 @@ export function CaseForms({ cases, open, onOpen, onOpenDataflow }: { cases: Case
                 <td className="pr-3">
                   <button type="button" className={cn('hover:underline', c.table === open && 'font-semibold text-primary')} onClick={() => onOpen(c.table)} title={`Open ${c.name}`}>
                     {c.name}
-                    {c.base && <span className="ml-1 text-[10px] text-muted-foreground uppercase">Base</span>}
+                    {c.base && <span className="ml-1 text-xs text-muted-foreground uppercase">Base</span>}
                   </button>
                 </td>
                 {HEADLINES.map((h) => {
@@ -205,7 +205,7 @@ export function CaseForms({ cases, open, onOpen, onOpenDataflow }: { cases: Case
                   return (
                     <td key={h.key} className="px-2 text-right whitespace-nowrap">
                       {headlineWords(c[h.key], h.dp)}
-                      {change && <span className={cn('ml-1 text-[11px]', change.startsWith('−') ? 'text-destructive' : change.startsWith('+') ? 'text-ok' : 'text-muted-foreground')}>{change}</span>}
+                      {change && <span className={cn('ml-1 text-xs', change.startsWith('−') ? 'text-destructive' : change.startsWith('+') ? 'text-ok' : 'text-muted-foreground')}>{change}</span>}
                     </td>
                   );
                 })}

@@ -7,6 +7,7 @@ import { colourCardOpen, onColourSide, openColourCard, pitInOwnColours, showOwnC
 import { useWorkspace } from '@/workspace/context';
 import { dateInWords } from '@/workspace/scheduleDate';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
+import { datesSaid } from './format';
 import { atDate, choicesLike, isApart, isLook, linesOf, sameBy, sameTarget, setApart, setTogether, type Target, whoOf, withLine, withoutLine } from './colourSums';
 
 const last = (path: string) => path.split('\\').pop() ?? path;
@@ -18,7 +19,7 @@ export function byWords(by: By | null | undefined, summary: ProjectSummary | nul
   if (by.from === 'solid') return { what: by.name, from: 'on the solids' };
   if (by.from === 'field') return { what: by.column.split('\\').join(' › '), from: name(by.table) };
   if (by.from === 'grouping') return { what: by.name, from: name(by.schedule) };
-  if (by.what === 'ratio_left') return { what: `Strip ratio left ${by.date ? `at ${by.date}` : 'before anything is dug'}`, from: name(by.schedule) };
+  if (by.what === 'ratio_left') return { what: `Strip ratio left ${by.date ? `at ${datesSaid(by.date)}` : 'before anything is dug'}`, from: name(by.schedule) };
   const words = by.what.replaceAll('_', ' ');
   return { what: `${words[0].toUpperCase()}${words.slice(1)}${by.level ? `, ${by.level}` : ''}`, from: name(by.schedule) };
 }
@@ -239,7 +240,7 @@ function Card({ stage }: { stage: boolean }) {
           const on = row.choice ? sameBy(line.by, row.choice.by) : !line.by;
           return (
             <div key={row.choice ? JSON.stringify(row.choice.by) : 'own'}>
-              {row.title !== undefined && <div className="mt-1 border-t border-border px-1.5 pt-1.5 pb-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">{row.title}</div>}
+              {row.title !== undefined && <div className="mt-1 border-t border-border px-1.5 pt-1.5 pb-0.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">{row.title}</div>}
               <div role="option" aria-selected={on} data-lit={k === lit} data-slot="colour-choice" className={cn('flex cursor-default items-baseline gap-2 rounded-md px-1.5 py-1', k === lit && MENU_LIT, on && 'text-primary')} onMouseEnter={() => setLit(k)} onClick={() => pick(row)}>
                 <span className="min-w-0 flex-1 truncate" title={row.choice?.label}>
                   {row.choice?.label ?? "Their layer's own colour"}

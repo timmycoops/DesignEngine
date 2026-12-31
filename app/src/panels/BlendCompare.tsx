@@ -12,10 +12,11 @@ import { useWorkspace } from '@/workspace/context';
 import { onTree, treeNow } from '@/workspace/scheduleSide';
 import { cssColour } from './AnalyseView';
 import { BlendCard, escaped, Swatch, TD, TDN, TH, THN, useColours } from './blendKit';
-import { type BlendColours, kt, oneOf, productColour } from './blendSums';
+import { type BlendColours, oneOf, productColour } from './blendSums';
 import { apart, basisWords, byPeriod, type ByPeriod, type Compared, compareRows, figure, productsIn, unlike } from './compareSums';
 import type { BlendLook } from './ScheduleBlend';
 import { useChart } from './ScheduleResults';
+import { kt } from './format';
 
 interface Read {
   id: string;
@@ -130,7 +131,7 @@ export function CompareSheet({ id, name, blend, look, onLook }: { id: string; na
                         {c.name}
                       </button>
                     )}
-                    <div className="text-[11px] font-normal">{basisWords(c.view)}</div>
+                    <div className="text-xs font-normal">{basisWords(c.view)}</div>
                   </th>
                 ))}
               </tr>
@@ -148,7 +149,7 @@ export function CompareSheet({ id, name, blend, look, onLook }: { id: string; na
                     return (
                       <td key={all[k].id} className={cn(TDN, all[k].id === other?.id && 'bg-primary/10', r.strong && 'font-semibold', r.under && 'text-muted-foreground')} data-value={v ?? ''} data-apart={d}>
                         {r.said?.[k] ?? figure(r.unit, v)}
-                        {all.length > 1 && <div className="h-4 text-[11px] font-normal text-muted-foreground">{d}</div>}
+                        {all.length > 1 && <div className="h-4 text-xs font-normal text-muted-foreground">{d}</div>}
                       </td>
                     );
                   })}
@@ -219,8 +220,8 @@ function ProductLines({ drawn, names, product, k, colours }: { drawn: ByPeriod; 
             return [`<b>${escaped(drawn.labels[n])}</b>`, say(names[0], drawn.base[n]), say(names[1], drawn.other[n])].join('<br/>');
           },
         },
-        xAxis: { type: 'category', data: drawn.labels, axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true } },
-        yAxis: { type: 'value', min: 0, splitNumber: 3, axisLabel: { color: muted, fontSize: 11, formatter: (v: number) => `${(v / 1000).toLocaleString('en-AU')}` }, splitLine: { lineStyle: { color: line } } },
+        xAxis: { type: 'category', data: drawn.labels, axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
+        yAxis: { type: 'value', min: 0, splitNumber: 3, axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => `${(v / 1000).toLocaleString('en-AU')}` }, splitLine: { lineStyle: { color: line } } },
         series: [lines(names[0], drawn.base, muted, true), lines(names[1], drawn.other, productColour(colours, k), false)],
       },
       { notMerge: true },

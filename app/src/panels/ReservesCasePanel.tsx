@@ -408,7 +408,7 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
                     <button
                       key={`t${t}`}
                       type="button"
-                      className={cn('mr-1 mb-0.5 inline-block rounded border border-primary bg-selection px-1 text-[11px] hover:underline', editedHere ? 'text-edited' : 'text-primary')}
+                      className={cn('mr-1 mb-0.5 inline-block rounded border border-primary bg-selection px-1 text-xs hover:underline', editedHere ? 'text-edited' : 'text-primary')}
                       title={`${name}: a settings table this step reads${editedHere ? ', run as edited' : ''}. Open it in the Parameters tab`}
                       onClick={() => id && openTool('params', `show:${id}`)}
                       data-slot="case-reads-table"
@@ -495,12 +495,12 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
         <RotateCw className={cn('size-3 text-muted-foreground', rerunning && 'animate-spin')} />
         <span className="text-muted-foreground" title="Every block runs from Run, in the header">Run again</span>
         {block && (
-          <Button size="sm" variant="outline" className="h-5 px-1.5 text-[11px]" disabled={rerunning} onClick={() => void runAgain(block)} title={`${block.join(' › ')} run again into the table from its setup, the rest kept`}>
+          <Button size="sm" variant="outline" className="h-5 px-1.5 text-xs" disabled={rerunning} onClick={() => void runAgain(block)} title={`${block.join(' › ')} run again into the table from its setup, the rest kept`}>
             this block
           </Button>
         )}
         {block && block.length > 1 && (
-          <Button size="sm" variant="outline" className="h-5 px-1.5 text-[11px]" disabled={rerunning} onClick={() => void runAgain(block.slice(0, -1))} title={`Every block of ${block.slice(0, -1).join(' › ')} run again into the table`}>
+          <Button size="sm" variant="outline" className="h-5 px-1.5 text-xs" disabled={rerunning} onClick={() => void runAgain(block.slice(0, -1))} title={`Every block of ${block.slice(0, -1).join(' › ')} run again into the table`}>
             its strip
           </Button>
         )}
@@ -510,7 +510,7 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
           <div className="flex items-center gap-2">
             <span className="font-semibold">{block.join(' / ')}</span>
             {/* The view on demand (decision 0108, workstream 4): the block's solids picked and framed on Design. */}
-            <Button size="sm" variant="outline" className="ml-auto h-5 gap-1 px-1.5 text-[11px]" onClick={() => void showIn3d(block)} data-slot="case-show-3d" title={`${block.join(' › ')}: its solids picked and framed in the view, on Design`}>
+            <Button size="sm" variant="outline" className="ml-auto h-5 gap-1 px-1.5 text-xs" onClick={() => void showIn3d(block)} data-slot="case-show-3d" title={`${block.join(' › ')}: its solids picked and framed in the view, on Design`}>
               <Box className="size-3" /> Show in 3D
             </Button>
           </div>
@@ -627,7 +627,7 @@ export function ReservesCasePanel({ caseTable = null }: { caseTable?: string | n
 
 /** A name the step reads or writes: a setting lit gold, a field or folder plain. */
 function Chip({ children, lit = false }: { children: string; lit?: boolean }) {
-  return <span className={cn('mr-1 mb-0.5 inline-block rounded border px-1 font-mono text-[11px]', lit ? 'border-primary text-primary' : 'border-border')}>{children}</span>;
+  return <span className={cn('mr-1 mb-0.5 inline-block rounded border px-1 font-mono text-xs', lit ? 'border-primary text-primary' : 'border-border')}>{children}</span>;
 }
 
 /** The tab's width, watched, as a fold (Case tab layout plan, decision 8): the dock's own width, not the window's. */

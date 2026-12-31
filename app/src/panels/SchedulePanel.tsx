@@ -39,7 +39,7 @@ import { NamedRanges, type PathEdit, type PathShown, unitLines, UnitPath, usePat
 import { AcrossUnits, PitBar } from './SchedulePit';
 import { coverBars, pitLabels } from './pitPaint';
 import { nextLine } from './pathLines';
-import { fmt, numbered } from './format';
+import { fmt, numbered, periodWords as monthWords, unitName } from './format';
 import { NOT_YET, useNameFills } from './ColourThis';
 import { inView } from './colourSums';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
@@ -363,7 +363,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
         if (loop || reach.ruleRow) {
           const paint = new Map(r.ids.map((id, k) => [id, loop ? RULE_COLOURS.loop : r.level[k] === 1 ? RULE_COLOURS.first : r.level[k] === 3 ? RULE_COLOURS.stays : RULE_COLOURS.waits]));
           const on = viewportNow()?.showReach({ levelOf, colour: RULE_COLOURS.waits, paint, flat: r.ids.length > 0 }) ?? 0;
-          sayReach(ok(`${(dependenciesSheet() === 'lines' ? r.said.replace(/^dependencies row \d+ \(.*?\): /, '') : r.said)}${on < r.ids.length ? `; ${(r.ids.length - on).toLocaleString()} on layers not on show` : ''}`));
+          sayReach(ok(`${(dependenciesSheet() === 'lines' ? r.said.replace(/^dependencies row \d+ \(.*?\): /, '') : r.said)}${on < r.ids.length ? `; ${(r.ids.length - on).toLocaleString('en-AU')} on layers not on show` : ''}`));
           return;
         }
         const units = unitsOf(view);
@@ -374,7 +374,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
         })();
         const k = units.findIndex((u) => same(u.name, unitName));
         const shown = viewportNow()?.showReach({ levelOf, colour: k >= 0 ? inView(diggers[k]) : 0x2563eb }) ?? 0;
-        sayReach(ok(`${r.said}${shown < r.ids.length ? `; ${(r.ids.length - shown).toLocaleString()} on layers not on show` : ''}`));
+        sayReach(ok(`${r.said}${shown < r.ids.length ? `; ${(r.ids.length - shown).toLocaleString('en-AU')} on layers not on show` : ''}`));
       })
       .catch((e) => {
         if (!live) return;
@@ -830,7 +830,7 @@ function CoverBars({ view, units }: { view: ScheduleSetupView; units: UnitOf[] }
                 </span>
                 {bar(u.tasks / b.most, colourOf(u.unit))}
                 <span className="text-right text-muted-foreground tabular-nums">
-                  {u.tasks.toLocaleString()} · {fmt(u.hours, 0)} h
+                  {u.tasks.toLocaleString('en-AU')} · {fmt(u.hours, 0)} h
                 </span>
               </button>
             );
@@ -838,12 +838,12 @@ function CoverBars({ view, units }: { view: ScheduleSetupView; units: UnitOf[] }
           <div className="grid grid-cols-[5rem_1fr_9rem] items-center gap-2 px-1" data-slot="cover-bar-shared" data-blocks={b.shared}>
             <span>Shared</span>
             {bar(b.shared / b.most, 'repeating-linear-gradient(135deg, #94a3b8 0 3px, #e2e8f0 3px 6px)')}
-            <span className="text-right text-muted-foreground tabular-nums">{b.shared ? `${b.shared.toLocaleString()} shared` : 'none'}</span>
+            <span className="text-right text-muted-foreground tabular-nums">{b.shared ? `${b.shared.toLocaleString('en-AU')} shared` : 'none'}</span>
           </div>
           <div className={cn('grid grid-cols-[5rem_1fr_9rem] items-center gap-2 px-1', b.gap ? 'text-destructive' : 'text-ok')} data-slot="cover-bar-gap" data-blocks={b.gap}>
             <span>On no path</span>
             {bar(b.gap / b.most, '#1f2937')}
-            <span className="text-right tabular-nums">{b.gap ? `${b.gap.toLocaleString()} on no path` : 'none'}</span>
+            <span className="text-right tabular-nums">{b.gap ? `${b.gap.toLocaleString('en-AU')} on no path` : 'none'}</span>
           </div>
         </div>
       ))}
@@ -861,7 +861,7 @@ function UnitList({ units, picked, view, onPick }: { units: UnitOf[]; picked: st
     <nav className="flex shrink-0 flex-col gap-0.5" aria-label="The units" data-slot="schedule-units">
       {classes.map((k) => (
         <div key={k || '-'} className="flex flex-col gap-0.5">
-          <div className="mt-1 px-2 text-[10px] tracking-wide text-muted-foreground uppercase">{k || 'No class'}</div>
+          <div className="mt-1 px-2 text-xs tracking-wide text-muted-foreground uppercase">{k || 'No class'}</div>
           {units
             .filter((u) => u.cls === k)
             .map((u) => {
@@ -880,7 +880,7 @@ function UnitList({ units, picked, view, onPick }: { units: UnitOf[]; picked: st
                   <span className={cn('size-2 rounded-full', idle ? 'bg-muted-foreground/50' : 'bg-ok')} />
                   <span className="truncate font-semibold">{u.name}</span>
                   <span className="text-muted-foreground">{u.count && u.count !== '1' ? `×${u.count}` : ''}</span>
-                  <span className="col-span-2 col-start-2 truncate text-[11px] text-muted-foreground">
+                  <span className="col-span-2 col-start-2 truncate text-xs text-muted-foreground">
                     {idle ? 'no process' : p.join(' · ')}
                     {paths ? ` · ${unitLines(paths, u.name).length} line${unitLines(paths, u.name).length === 1 ? '' : 's'}` : ''}
                     {hours.has(u.name) ? ` · ${fmt(hours.get(u.name) ?? 0, 0)} h` : ''}
@@ -963,7 +963,7 @@ function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: 
             aria-selected={t.id === tab}
             title={t.tip}
             data-unit-tab={t.id}
-            className={cn('px-3 py-1 text-[0.8rem] transition-colors outline-none focus-visible:bg-muted/50', t.id === tab ? 'font-medium text-foreground shadow-[inset_0_-2px_0_var(--primary)]' : 'text-muted-foreground hover:text-foreground')}
+            className={cn('px-3 py-1 text-sm transition-colors outline-none focus-visible:bg-muted/50', t.id === tab ? 'font-medium text-foreground shadow-[inset_0_-2px_0_var(--primary)]' : 'text-muted-foreground hover:text-foreground')}
             onClick={() => onTab(t.id)}
           >
             {t.title}
@@ -1082,7 +1082,7 @@ function PageSplit({ title, line, main, side }: { title: string; line: string; m
   return (
     <div className="flex flex-col gap-2" data-slot="schedule-page-split">
       <div>
-        <h2 className="text-sm font-bold">{title}</h2>
+        <h2 className="text-base font-bold">{title}</h2>
         <p className="text-muted-foreground">{line}</p>
       </div>
       {/* The side card beside the page, or under it when the page is narrow (the pit beside it, the check open). */}
@@ -1182,7 +1182,7 @@ function ProcessesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; ed
                     {fields.map((f) => (
                       <DropdownMenuItem key={f.name} data-slot="processes-link-to" data-field={f.name} onSelect={() => link(f.name)}>
                         {f.name}
-                        {f.unit ? ` (${f.unit})` : ''}
+                        {f.unit ? ` (${unitName(f.unit)})` : ''}
                       </DropdownMenuItem>
                     ))}
                   </DropdownMenuContent>
@@ -1226,7 +1226,7 @@ function ProcessesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; ed
                   {field ? (
                     <>
                       Takes down <span className="font-medium">{field}</span>
-                      {fieldOf?.unit ? ` (${fieldOf.unit})` : ''} on {view.table?.name ?? 'the table'}
+                      {fieldOf?.unit ? ` (${unitName(fieldOf.unit)})` : ''} on {view.table?.name ?? 'the table'}
                       {!fieldOf && view.table ? <span className="text-destructive">: not a number field of {view.table.name}</span> : null}.
                     </>
                   ) : (
@@ -1554,7 +1554,7 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
   const t = view.tables.find((x) => x.part === 'dependencies');
   const [picked, setPick] = usePicked(t?.rows.length ?? 0);
   const [kind, setKind] = useState('all');
-  const counted = (r: (typeof view.rules)[number]) => (!r.on ? 'off' : r.rule === 'hold' ? `${r.links} held` : r.rule === 'blast unit' ? numbered(r.links, 'unit') : r.needed < r.links ? `${r.links.toLocaleString()}, ${r.needed.toLocaleString()} needed` : `${r.links}`);
+  const counted = (r: (typeof view.rules)[number]) => (!r.on ? 'off' : r.rule === 'hold' ? `${r.links} held` : r.rule === 'blast unit' ? numbered(r.links, 'unit') : r.needed < r.links ? `${r.links.toLocaleString('en-AU')}, ${r.needed.toLocaleString('en-AU')} needed` : `${r.links}`);
   if (!t) {
     const make = async () => {
       const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'dependencies' });
@@ -1693,7 +1693,7 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
                 {words && <p>{words}.</p>}
                 {picking && picking.on && picking.needed < picking.links && !['hold', 'blast unit'].includes(picking.rule) && (
                   <p data-slot="rule-covered">
-                    {picking.needed === 0 ? 'It adds nothing: every link it makes is' : `${(picking.links - picking.needed).toLocaleString()} of its links are`} covered by {picking.by.join(', ')}, so a run leaves {picking.needed === 0 ? 'them' : 'those'} out and no task moves.
+                    {picking.needed === 0 ? 'It adds nothing: every link it makes is' : `${(picking.links - picking.needed).toLocaleString('en-AU')} of its links are`} covered by {picking.by.join(', ')}, so a run leaves {picking.needed === 0 ? 'them' : 'those'} out and no task moves.
                   </p>
                 )}
                 {picking && lineGaps(picking.gaps).map((words) => (
@@ -1904,7 +1904,7 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
     name: 'leaves',
     value: (row: string[], tt: SetupTableView): string => {
       const n = plan?.row_leaves[tt.rows.indexOf(row)];
-      return n === undefined ? '' : n.toLocaleString();
+      return n === undefined ? '' : n.toLocaleString('en-AU');
     },
   };
   const row = picked === null ? null : t.rows[picked];
@@ -2022,8 +2022,8 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
                 <p data-slot="group-leaves">{plan ? `This row puts ${numbered(plan.row_leaves[picked ?? 0] ?? 0, 'leaf', 'leaves')} in a group.` : 'Counting its leaves…'}</p>
                 {made && (
                   <p data-slot="group-grouping" data-groups={made.groups.length}>
-                    {made.name}: {made.counts[0].toLocaleString()} group{made.counts[0] === 1 ? '' : 's'} on {numbered(made.counts[1], 'leaf', 'leaves')}
-                    {made.counts[2] ? `, ${made.counts[2].toLocaleString()} left to their block` : ''}
+                    {made.name}: {made.counts[0].toLocaleString('en-AU')} group{made.counts[0] === 1 ? '' : 's'} on {numbered(made.counts[1], 'leaf', 'leaves')}
+                    {made.counts[2] ? `, ${made.counts[2].toLocaleString('en-AU')} left to their block` : ''}
                     {made.groups.length && made.groups.length <= 12 ? ` (${made.groups.join(', ')})` : ''}.
                   </p>
                 )}
@@ -2166,7 +2166,7 @@ function PeriodsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit
                 </div>
               ) : reporting ? (
                 <div data-slot="schedule-periods-count" data-periods={reporting.labels.length}>
-                  Cut into {reporting.labels.length.toLocaleString()} reporting periods, {reporting.labels[0]} to {reporting.labels[reporting.labels.length - 1]}.
+                  Cut into {reporting.labels.length.toLocaleString('en-AU')} reporting periods, {monthWords(reporting.labels[0])} to {monthWords(reporting.labels[reporting.labels.length - 1])}.
                 </div>
               ) : (
                 <span className="text-muted-foreground">Not run yet: Run cuts its output into these.</span>
@@ -2263,7 +2263,7 @@ function FieldsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
                   return (
                     <Check key={f.name} className="min-w-0 whitespace-nowrap" title={f.name} checked={at >= 0} onChange={(on) => tick(f.name, on)} label={at >= 0 ? `${f.name}, carried by ${by}: untick to stop reporting it` : `Report ${f.name}, carried by ${guess(f.name)}`} slot="schedule-field-pick">
                       <span className="min-w-0 truncate">{f.name}</span>
-                      {f.unit && <span className="text-muted-foreground">{f.unit}</span>}
+                      {f.unit && <span className="text-muted-foreground">{unitName(f.unit)}</span>}
                       {at >= 0 && <span className="text-muted-foreground">· {by}</span>}
                       {total?.total != null && <span className="text-muted-foreground tabular-nums">· {fmt(total.total, Math.abs(total.total) < 100 ? 2 : 0)}</span>}
                     </Check>
@@ -2283,7 +2283,7 @@ function FieldsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
                   <p data-slot="field-rule" data-total={got.total ?? ''}>
                     {got.rule[0]?.toUpperCase()}
                     {got.rule.slice(1)}
-                    {got.total != null ? `; the whole schedule ${fmt(got.total, Math.abs(got.total) < 100 ? 2 : 0)}${got.unit ? ` ${got.unit}` : ''}` : ''}.
+                    {got.total != null ? `; the whole schedule ${fmt(got.total, Math.abs(got.total) < 100 ? 2 : 0)}${got.unit ? ` ${unitName(got.unit)}` : ''}` : ''}.
                   </p>
                 ) : (
                   <p className="text-muted-foreground">{results.view ? 'Not read: see what to fix below.' : 'Its value shows once the scenario is run.'}</p>
@@ -2399,7 +2399,7 @@ function InputPage({ view, edit, role, id, ribbonSlot, blend }: { view: Schedule
               {deposit.numbers.map((f) => (
                 <tr key={f.name} className="border-b border-border" data-slot="input-field">
                   <td className="py-1 pr-3">{f.name}</td>
-                  <td className="py-1 pr-3">{f.unit}</td>
+                  <td className="py-1 pr-3">{unitName(f.unit)}</td>
                   <td className="py-1">{f.calculated ? 'yes' : ''}</td>
                 </tr>
               ))}
@@ -2431,7 +2431,7 @@ function InputPage({ view, edit, role, id, ribbonSlot, blend }: { view: Schedule
               {param.columns.map((c) => (
                 <tr key={c.name} className="border-b border-border" data-slot="input-param-column">
                   <td className="py-1 pr-3">{c.name}</td>
-                  <td className="py-1 pr-3">{c.unit}</td>
+                  <td className="py-1 pr-3">{unitName(c.unit)}</td>
                   <td className="py-1 text-muted-foreground">{c.numbers ? `${param.name} › ${c.name}` : 'words'}</td>
                 </tr>
               ))}
@@ -2649,7 +2649,7 @@ function MonthStrips({ t, names }: { t: SetupTableView; names: string[] }) {
   return (
     <div className="mt-2 grid grid-cols-[5rem_1fr] items-end gap-x-2 gap-y-1" data-slot="calendar-strips">
       <span />
-      <span className="grid grid-cols-3 text-[10px] text-muted-foreground">
+      <span className="grid grid-cols-3 text-xs text-muted-foreground">
         {[0, 1, 2].map((k) => (
           <span key={k}>{firstYear + k}</span>
         ))}
@@ -2667,7 +2667,7 @@ function MonthStrips({ t, names }: { t: SetupTableView; names: string[] }) {
               const day = `${firstYear + Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, '0')}-15`;
               const r = [...own].reverse().find((x) => x[colIndex(t, 'from')] && x[colIndex(t, 'from')] <= day);
               const h = r ? operatingDay.value(r, t) * countOf(r, t) : 0;
-              return <i key={m} className="block rounded-[1px] bg-foreground/60" style={{ height: `${Math.min(100, (h / top) * 100)}%` }} title={`${day.slice(0, 7)}: ${h.toFixed(1)} operating h a day`} />;
+              return <i key={m} className="block rounded-[1px] bg-foreground/60" style={{ height: `${Math.min(100, (h / top) * 100)}%` }} title={`${monthWords(day.slice(0, 7))}: ${h.toFixed(1)} operating h a day`} />;
             })}
           </span>,
         ];
@@ -2992,7 +2992,7 @@ function SetupGrid({
             {columns.map((c) => (
               <th key={c.name} className={cn('px-1 py-0.5 text-left font-medium whitespace-nowrap', c.numbers && 'text-right')} title={c.calculated ? `Calculated: ${c.formula}` : undefined}>
                 {c.name}
-                {c.unit ? ` (${c.unit})` : ''}
+                {c.unit ? ` (${unitName(c.unit)})` : ''}
                 {c.calculated ? ' ƒ' : ''}
               </th>
             ))}
@@ -3101,7 +3101,7 @@ function CardSection({ title, line, children }: { title: string; line: string; c
 function CardBody({ title, line, children }: { title: string; line: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <h2 className="text-sm font-bold">{title}</h2>
+      <h2 className="text-base font-bold">{title}</h2>
       <p className="text-muted-foreground">{line}</p>
       {children}
     </div>

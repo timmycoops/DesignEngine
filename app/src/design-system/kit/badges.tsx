@@ -5,7 +5,7 @@ import { rampColour } from '@/viewport/rampColours';
 /** A road's letter in its own colour, as the viewport draws it. */
 export function RoadBadge({ name }: { name: string }) {
   return (
-    <span className="inline-block shrink-0 rounded px-1 text-[10px] font-semibold text-white" style={{ background: rampColour(name) }}>
+    <span className="inline-block shrink-0 rounded px-1 text-xs font-semibold text-white" style={{ background: rampColour(name) }}>
       {name}
     </span>
   );
@@ -15,7 +15,7 @@ export function RoadBadge({ name }: { name: string }) {
 export function StatusBadge({ tone, children, title }: { tone: 'edited' | 'warning' | 'ok' | 'refused'; children: ReactNode; title?: string }) {
   const tones = { edited: 'bg-edited/20 text-edited', warning: 'bg-warning/20 text-warning', ok: 'bg-ok/20 text-ok', refused: 'bg-destructive/20 text-destructive' };
   return (
-    <span className={cn('inline-block shrink-0 rounded px-1 text-[10px]', tones[tone])} title={title}>
+    <span className={cn('inline-block shrink-0 rounded px-1 text-xs', tones[tone])} title={title}>
       {children}
     </span>
   );

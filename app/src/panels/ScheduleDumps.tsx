@@ -40,14 +40,14 @@ import {
   stoodRows,
   TIP_COLUMNS,
 } from './dumpSums';
-import { fmt } from './format';
+import { datesSaid, dayWords, fmt } from './format';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
 import { useChart } from './ScheduleResults';
 import { ranOf } from './scheduleRan';
 import { Banner, cellOf, Key, Line, Words } from './ScheduleTrucks';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
-import { dayWords, type Rows } from './truckSums';
+import { type Rows } from './truckSums';
 
 echarts.use([BarChart, LineChart]);
 
@@ -125,7 +125,7 @@ export function DumpsPage({ view, held, dumps, edit, run, ribbonSlot }: { view: 
         )}
       <div ref={root} className="flex flex-col gap-3" data-slot="dumps-page" data-sheet={sheet} data-read={page?.read ? 'yes' : 'no'} data-stale={stale ?? ''} data-lines={page?.lines.length ?? ''} data-unsent={page?.unsent.reduce((a, u) => a + u.bcm, 0) ?? ''}>
         <div className="flex flex-wrap items-baseline gap-x-3">
-          <h2 className="text-sm font-bold">{title}</h2>
+          <h2 className="text-base font-bold">{title}</h2>
           <p className="text-muted-foreground">{line}</p>
         </div>
         {dumps.error && <p className="text-destructive">{dumps.error}</p>}
@@ -219,7 +219,7 @@ function Result({ view, page, ran, old }: { view: ScheduleSetupView; page: Dumps
   const stood = stoodRows(run);
   return (
     <div className={cn('flex flex-col gap-3', old && 'opacity-60')} data-slot="dumps-result" data-old={old ? 'yes' : 'no'} data-end={run.end} data-tipped={run.blocks.loose.reduce((a, x) => a + x, 0)}>
-      <p className="max-w-[82ch] text-sm" data-slot="dumps-lead">
+      <p className="max-w-[82ch] text-base" data-slot="dumps-lead">
         <Words said={dumpsLead(run)} />
       </p>
       <div className="grid items-start gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 26rem), 1fr))' }}>
@@ -331,8 +331,8 @@ const frame = (el: HTMLElement, rows: DumpRow[], words: (x: DumpRow, k: number) 
     animation: false,
     grid: { left: 52, right: 8, top: 10, bottom: 24 },
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true, formatter: (at: { dataIndex: number }[]) => (rows[at[0]?.dataIndex] ? words(rows[at[0].dataIndex], at[0].dataIndex).join('<br/>') : '') },
-    xAxis: { type: 'category', data: rows.map((x) => x.label), axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true } },
-    yAxis: { type: 'value', min: 0, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: axisWords }, splitLine: { lineStyle: { color: line } } },
+    xAxis: { type: 'category', data: rows.map((x) => x.label), axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
+    yAxis: { type: 'value', min: 0, splitNumber: 4, axisLabel: { color: muted, fontSize: 12, formatter: axisWords }, splitLine: { lineStyle: { color: line } } },
   };
 };
 
@@ -482,7 +482,7 @@ function TipCard({ view, run, old }: { view: ScheduleSetupView; run: DumpsRunVie
                       <td className={TD}>
                         <Pill tone={STATE[c.state][0]}>{STATE[c.state][1]}</Pill>
                       </td>
-                      <td className="px-2 py-1 text-muted-foreground">{c.why}</td>
+                      <td className="px-2 py-1 text-muted-foreground">{c.why && datesSaid(c.why)}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -138,7 +138,7 @@ function Item({ kind, name, says, used, onUse, onEdit, onDelete }: { kind: strin
   return (
     <div className="flex items-center gap-2 rounded-md border border-border px-2 py-1" data-slot="path-option" data-kind={kind} data-name={name}>
       <span className="min-w-0 flex-1">
-        <b>{name}</b> <span className="font-mono text-[11px]">{says}</span>
+        <b>{name}</b> <span className="font-mono text-xs">{says}</span>
         <span className="block text-muted-foreground" data-slot="path-option-used">{used}</span>
       </span>
       <PanelButton row onClick={onUse} title="Put over the line the cursor is on">
@@ -324,7 +324,7 @@ function GroupEditor({ called, ctx, was, view, process, onSave, onCancel }: { ca
         <div key={i} className="flex flex-col" data-slot="path-group-row">
           <div className="flex items-center gap-1.5">
             <TextInput label={`Group ${i + 1}'s name`} placeholder="Big" value={r.group} onChange={(group) => set(i, { group })} className="w-24 font-semibold" />
-            <TextInput label={`Which tasks group ${i + 1} has`} placeholder="* where … or 1-3" value={r.text} onChange={(text) => set(i, { text })} className="min-w-0 flex-1 font-mono text-[11px]" />
+            <TextInput label={`Which tasks group ${i + 1} has`} placeholder="* where … or 1-3" value={r.text} onChange={(text) => set(i, { text })} className="min-w-0 flex-1 font-mono text-xs" />
             <span className="whitespace-nowrap text-right tabular-nums text-muted-foreground" data-slot="path-group-takes">
               {now ? `${fmt(now.takes[i])} task${now.takes[i] === 1 ? '' : 's'}` : ''}
             </span>

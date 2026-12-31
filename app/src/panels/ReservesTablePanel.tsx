@@ -7,13 +7,13 @@ import { CellInput, Check, Choice, FilterInput, GroupBy, type Menu, type MenuLin
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
+import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith } from './reservesTable';
 import { FrameGroups, FrameRight, FrameRun, FrameSaid, FrameTools, FrameTop } from '@/workspace/Frame';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { itemNow, onItem, onPickNode, openItem, pickedNodeNow, pickNode, poppedNow, setTableView, tableViewOf } from '@/workspace/tablesSide';
 import { ColourDot, ColourThisButton, useColourThis, useColumnColours } from './ColourThis';
 import { materialIn } from './colourSums';
-import { fmt, numbered } from './format';
+import { fmt, numbered, unitName } from './format';
 import { isSeamLevel } from './tableFields';
 import { TableGrid } from './TableGridView';
 import { UpdateRecords } from './UpdateRecords';
@@ -755,7 +755,7 @@ export function ReservesTable({
     "How each field splits and adds, its basis and unit, set in one go; a header's right-click opens it at that field",
     'open-fields',
     needing > 0 ? (
-      <span className="rounded border border-warning bg-background px-0.5 text-[9px] leading-3 text-warning" title={`${needing} tonnages or qualities with no basis`}>
+      <span className="rounded border border-warning bg-background px-0.5 text-xs leading-3 text-warning" title={`${needing} tonnages or qualities with no basis`}>
         {needing}
       </span>
     ) : undefined,
@@ -808,7 +808,7 @@ export function ReservesTable({
       colourLine(r.key),
       {
         label: 'Copy its row',
-        act: () => breakdown && void copied(fieldRowTsv(`${r.label} ${unitLabel(r.unit)}`.trim(), order.map((i) => (breakdown.columns[i].depth === 0 ? 'Total' : breakdown.columns[i].label)), order.map((i) => cellText(r.field, i))), `${r.label}'s row`),
+        act: () => breakdown && void copied(fieldRowTsv(`${r.label} ${unitName(r.unit)}`.trim(), order.map((i) => (breakdown.columns[i].depth === 0 ? 'Total' : breakdown.columns[i].label)), order.map((i) => cellText(r.field, i))), `${r.label}'s row`),
         tip: 'Its value under every node across, with their headings, to paste into Excel',
       },
       'line',
@@ -858,7 +858,7 @@ export function ReservesTable({
     if (!r || r.kind !== 'field') return null;
     const cellPath = pathOf(target.closest('td[data-node]'));
     const more: MenuLine[] = cellPath ? ['line', { label: `Its node, ${pathLabel(cellPath.length ? cellPath : node)}`, lines: nodeLines(cellPath.length ? cellPath : node) }] : [];
-    return { kind: 'field', title: `${r.label} ${unitLabel(r.unit)}`.trim(), lines: [...fieldLines(r), ...more] };
+    return { kind: 'field', title: `${r.label} ${unitName(r.unit)}`.trim(), lines: [...fieldLines(r), ...more] };
   };
   const treeMenu = (target: HTMLElement): Menu | null => {
     const path = pathOf(target.closest('[data-slot="reserves-node"]'));
@@ -1302,7 +1302,7 @@ export function ReservesTable({
             <>
             <div className="flex shrink-0 items-baseline gap-2 border-b border-border px-2 py-1" data-slot="tree-head">
               <span className="font-semibold">Nodes</span>
-              {tree?.coal_of && <span className="ml-auto text-[11px] text-muted-foreground">{coalWords(tree.coal_of)}, kt</span>}
+              {tree?.coal_of && <span className="ml-auto text-xs text-muted-foreground">{coalWords(tree.coal_of)}, kt</span>}
             </div>
             <RightClickMenu menuFor={treeMenu}>
               <div className="min-h-0 flex-1 overflow-auto py-1" role="tree" aria-label="Levels" onKeyDown={treeKeys}>
@@ -1516,8 +1516,8 @@ export function ReservesTable({
                       </tr>
                     ) : (
                       <tr key={r.key} data-field={r.key} className="group hover:bg-accent/40">
-                        <td className={cn('sticky left-0 truncate bg-card py-px pr-2', r.depth === 1 ? 'pl-5' : 'pl-8')} title={`${r.key} ${unitLabel(r.unit)}`}>
-                          {r.label} <span className="text-muted-foreground">{unitLabel(r.unit)}</span>
+                        <td className={cn('sticky left-0 truncate bg-card py-px pr-2', r.depth === 1 ? 'pl-5' : 'pl-8')} title={`${r.key} ${unitName(r.unit)}`}>
+                          {r.label} <span className="text-muted-foreground">{unitName(r.unit)}</span>
                           <ColourThisButton by={byField(r.key)} material={materialIn(r.key)} name={r.key} className={cn('ml-1 align-middle opacity-0 group-hover:opacity-100 focus:opacity-100', colours.on(r.key) && 'opacity-100')} />
                         </td>
                         {spaceBefore > 0 && <td />}
@@ -1544,7 +1544,7 @@ export function ReservesTable({
                               {zero ? <span className="text-muted-foreground/60">–</span> : cellText(r.field, i)}
                               {/* What the last Run changed, under the number (ws5). */}
                               {diffs.get(r.key)?.[i] != null && (
-                                <div className="text-[10px] leading-3 text-edited" data-slot="cell-diff">
+                                <div className="text-xs leading-none text-edited" data-slot="cell-diff">
                                   {diffText(diffs.get(r.key)?.[i] as number, r.field.unit)}
                                 </div>
                               )}
@@ -1642,7 +1642,7 @@ function TreeRow({
           {n.label}
         </span>
         {n.coal != null && (
-          <span className="ml-auto shrink-0 pl-2 text-[11px] text-muted-foreground tabular-nums" data-slot="reserves-node-coal">
+          <span className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground tabular-nums" data-slot="reserves-node-coal">
             {fmt(Math.round(n.coal / 1000))} kt
           </span>
         )}

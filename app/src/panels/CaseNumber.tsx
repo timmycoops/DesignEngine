@@ -269,7 +269,7 @@ export function CaseNumberDialog({ view, page, ask, held, onClose }: { view: Sch
                 </table>
               )}
             </div>
-            {!swapping && rows.length > SHOWN && <span className="text-muted-foreground">The first {SHOWN} of {rows.length.toLocaleString()} rows: type to find another.</span>}
+            {!swapping && rows.length > SHOWN && <span className="text-muted-foreground">The first {SHOWN} of {rows.length.toLocaleString('en-AU')} rows: type to find another.</span>}
           </div>
         </div>
         {!picked && !at && <p className="text-muted-foreground">{swapping ? 'Pick what to use instead.' : 'Click the number to move.'}</p>}

@@ -39,6 +39,7 @@ import { deadheadsAt } from './scheduleNow';
 import { ranOf, runKeyOf, solidsKeyOf } from './scheduleRan';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { ViewBar, ViewToolsContext } from './ViewBar';
+import { dayWords, periodWords } from './format';
 
 /** How fast the clock runs: the whole schedule in a minute by default, or a month, a week or a day a second. */
 const SPEEDS: readonly { id: string; label: string; hours: (end: number) => number }[] = [
@@ -300,7 +301,7 @@ export function ScheduleSidePanel() {
               {!ownColours && shown && hiddenByLegend > 0 && (
                 <div className="absolute bottom-3 left-3 z-10 flex items-center gap-3 rounded-md border border-border bg-background/95 px-3 py-1.5 shadow-sm" role="status" data-slot="stage-hidden-rows">
                   <span>
-                    {hiddenByLegend.toLocaleString()} solid{hiddenByLegend === 1 ? ' is' : 's are'} hidden by a colour legend
+                    {hiddenByLegend.toLocaleString('en-AU')} solid{hiddenByLegend === 1 ? ' is' : 's are'} hidden by a colour legend
                   </span>
                   <TextButton tone="primary" onClick={() => void colouring.setHidden([])}>
                     Show {hiddenByLegend === 1 ? 'it' : 'them'}
@@ -388,7 +389,7 @@ function ScheduleFrame({ schedule, results, ran, rightAt, children }: { schedule
                 hidden={t.group !== group}
                 title={t.mark.tip ? `${t.tip}\n\n${t.mark.tip}` : t.tip}
                 className={cn(
-                  'h-7 items-center gap-1.5 rounded-md px-2 text-[0.8rem] whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40',
+                  'h-7 items-center gap-1.5 rounded-md px-2 text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40',
                   t.group === group && 'flex',
                   t.id === on ? 'bg-selection font-semibold text-primary' : 'text-foreground hover:bg-accent',
                 )}
@@ -401,7 +402,7 @@ function ScheduleFrame({ schedule, results, ran, rightAt, children }: { schedule
                 {t.words}
                 {t.mark.words && (
                   <span
-                    className={cn('rounded-full px-1.5 text-[10px] leading-4 font-semibold', t.mark.mark === 'fix' ? 'bg-destructive text-white' : t.mark.mark === 'note' ? 'bg-warning/15 text-warning' : t.mark.mark === 'ok' ? 'bg-ok/15 text-ok' : 'bg-muted text-muted-foreground')}
+                    className={cn('rounded-full px-1.5 text-xs leading-4 font-semibold', t.mark.mark === 'fix' ? 'bg-destructive text-white' : t.mark.mark === 'note' ? 'bg-warning/15 text-warning' : t.mark.mark === 'ok' ? 'bg-ok/15 text-ok' : 'bg-muted text-muted-foreground')}
                     data-slot="scenario-tab-mark"
                   >
                     {t.mark.words}
@@ -725,7 +726,7 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
   }, [shown, visible, back, on, toggle]);
 
   const periodAt = Math.max(0, after(edges, now.t) - 1);
-  const date = new Date(fixed.origin + now.t * 3_600_000).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const date = dayWords(fixed.origin + now.t * 3_600_000);
   const yearEdges = fixed.years?.edges ?? [];
   // A tick a year; a name every few years on a long schedule, a dozen or so across.
   const yearEvery = Math.max(1, Math.ceil(yearEdges.length / 12));
@@ -738,11 +739,11 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
           {date}
         </span>
         <span className="w-16 truncate text-muted-foreground" title={fixed.finest?.what}>
-          {fixed.finest?.labels[periodAt] ?? ''}
+          {periodWords(fixed.finest?.labels[periodAt] ?? '')}
         </span>
         <div className="relative mx-1 flex min-w-0 flex-1 flex-col">
           <input type="range" className="w-full" min={0} max={fixed.end} step="any" value={now.t} onChange={(e) => goTo(Number(e.target.value))} aria-label="The date: drag to any time in the schedule" data-slot="timeline-slider" />
-          <div className="pointer-events-none relative h-3 text-[10px] text-muted-foreground">
+          <div className="pointer-events-none relative h-4 text-xs text-muted-foreground">
             {yearEdges.map((e, k) => (
               <span key={e} className="absolute top-0 border-l border-border pl-0.5" style={{ left: `${(100 * e) / fixed.end}%` }}>
                 {k % yearEvery === 0 ? fixed.years?.labels[k] : ''}
@@ -904,7 +905,7 @@ function Pins({ units, fills, only, into }: { units: readonly string[]; fills: r
           {/* The point at the pin's foot; the stem and the name above it. */}
           <div className="absolute -left-px bottom-0 h-[var(--stem,20px)] w-0.5" style={{ background: fills[u] }} />
           <div className="absolute -left-1 -bottom-1 size-2 rounded-full border border-white" style={{ background: fills[u] }} />
-          <div className="absolute bottom-[var(--stem,20px)] -translate-x-1/2 whitespace-nowrap rounded px-1 py-px text-[10px] font-semibold text-white shadow-sm" style={{ background: fills[u] }}>
+          <div className="absolute bottom-[var(--stem,20px)] -translate-x-1/2 whitespace-nowrap rounded px-1 py-px text-xs font-semibold text-white shadow-sm" style={{ background: fills[u] }}>
             {unit}
           </div>
         </div>

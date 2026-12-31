@@ -14,6 +14,7 @@ import { showPanel } from '../workspace/Workspace';
 import { tablePart } from './tablePart';
 import { lookNow, setLook as setAppLook } from '../viewport/look';
 import { windowPicture } from './windowPicture';
+import { offLook } from './lookScan';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Show = (summary: ProjectSummary) => Promise<void> | undefined;
@@ -191,6 +192,10 @@ async function checkLook(table: string, expect: (what: string, ok: boolean, deta
     for (const tab of ['home', 'setup', 'analyse', 'share']) {
       tablePart(table, `[data-ribbon-tab="${tab}"]`)?.click();
       await wait(300);
+      if (!wide) {
+        const off = offLook();
+        expect(`${tab} is in the four text sizes, its dates as 31 May 2027`, off.sizes.length + off.dates.length === 0, off);
+      }
       const row = tablePart(table, '[data-slot="folding-row"]');
       const edge = row?.getBoundingClientRect().right ?? 0;
       const groups = [...(row?.querySelectorAll<HTMLElement>('[data-group]') ?? [])];

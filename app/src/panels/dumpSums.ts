@@ -4,9 +4,8 @@
  * and neither is ever added to the other. Pure, so the app's tests read it without the page.
  */
 import type { DumpChoicesView, DumpPeriodsView, DumpsPageView, DumpsRunView } from '@/bridge';
-import { periodWords } from './blendSums.ts';
-import { fmt } from './format.ts';
-import { dayWords, type Rows, type Said, setRow } from './truckSums.ts';
+import { datesSaid, dayWords, fmt, periodWords } from './format.ts';
+import { type Rows, type Said, setRow } from './truckSums.ts';
 
 export const TIP_COLUMNS = ['process', 'where', 'dumps', 'from', 'to', 'pick', 'swell', 'note'];
 export const RELEASE_COLUMNS = ['dump', 'after', 'process', 'after dump', 'lag', 'from', 'note'];
@@ -75,7 +74,7 @@ export const blocksShown = (run: DumpsRunView, which: BlocksShown): number[] => 
 /** When a dump block was full, or why it isn't. */
 export function blockWords(run: DumpsRunView, k: number): string {
   const b = run.blocks;
-  if (b.why[k]) return b.why[k];
+  if (b.why[k]) return datesSaid(b.why[k]);
   if (b.full[k]) return `Full on ${dayWords(b.full[k])}`;
   return `${fmt(b.room[k] - b.loose[k])} m³ of room left`;
 }

@@ -50,7 +50,7 @@ export function RunGoing() {
       </span>
       <button
         type="button"
-        className="h-5 rounded border border-input px-2 text-[11px] hover:bg-muted disabled:opacity-50"
+        className="h-5 rounded border border-input px-2 text-xs hover:bg-muted disabled:opacity-50"
         disabled={progress?.cancelled}
         title="Stop it at the next solid, strip or file: nothing it made is kept"
         onClick={() => void cancelRun()}

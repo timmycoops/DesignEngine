@@ -18,46 +18,8 @@ import { Line, Makes } from './BlendRun';
 import { calendarOf, calendarsIn, hoursOf, hoursWords, shutdownsOf } from './runSums';
 import { saidCell } from './caseSums';
 import { alike, BlendCard, Box, escaped, FEED_COLUMNS, partOf, PLANT_COLUMNS, PRODUCT_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
-import {
-  addDensity,
-  answerColour,
-  answersOf,
-  answerWords,
-  type BlendColours,
-  type BlendSum,
-  campaignsOf,
-  changeCell,
-  costWords,
-  cutOf,
-  dayWords,
-  densityRuns,
-  COLOURS_DARK,
-  groupsWashed,
-  kt,
-  type MadeSum,
-  notWashed,
-  notWashedWords,
-  oneOf,
-  paleColour,
-  pastAsh,
-  pickDensity,
-  plantOf,
-  productColour,
-  productsOf,
-  qualityText,
-  qualityWords,
-  type Ran,
-  setCell,
-  setDensity,
-  setPlant,
-  setTo,
-  sourcesOf,
-  togetherOf,
-  washedAt,
-  washWith,
-  when,
-} from './blendSums';
-import { fmt } from './format';
+import { addDensity, answerColour, answersOf, answerWords, type BlendColours, type BlendSum, campaignsOf, changeCell, costWords, cutOf, densityRuns, COLOURS_DARK, groupsWashed, type MadeSum, notWashed, notWashedWords, oneOf, paleColour, pastAsh, pickDensity, plantOf, productColour, productsOf, qualityText, qualityWords, type Ran, setCell, setDensity, setPlant, setTo, sourcesOf, togetherOf, washedAt, washWith, when } from './blendSums';
+import { dayWords, fmt, kt } from './format';
 import type { PathEdit } from './SchedulePath';
 import { useChart } from './ScheduleResults';
 
@@ -174,7 +136,7 @@ export function PlantGantt({ blend, at, onPick, colours }: { blend: BlendView; a
         tooltip: { trigger: 'item', enterable: false },
         title: { text: 'Density', left: 0, top: 15, padding: 0, textStyle: { color: muted, fontSize: 12, fontWeight: 'normal' } },
         grid: { left, right: 10, top: TOP, bottom: FOOT },
-        xAxis: { type: 'time', min: from, max: to, axisTick: { show: false }, axisLine: { lineStyle: { color: rule } }, splitLine: { show: true, lineStyle: { color: rule } }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true, formatter: (v: number) => (at === null && new Date(v).getUTCDate() === 1 ? dayWords(v).slice(2) : dayWords(v, false)) } },
+        xAxis: { type: 'time', min: from, max: to, axisTick: { show: false }, axisLine: { lineStyle: { color: rule } }, splitLine: { show: true, lineStyle: { color: rule } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true, formatter: (v: number) => (at === null && new Date(v).getUTCDate() === 1 ? dayWords(v).slice(2) : dayWords(v, false)) } },
         yAxis: { type: 'category', data: rows.map((r) => r || 'All of it'), inverse: true, axisTick: { show: false }, axisLine: { show: false }, splitLine: { show: true, lineStyle: { color: rule } }, axisLabel: { color: ink, fontSize: 12, width: left - 10, overflow: 'truncate' } },
         series: [
           {
@@ -202,7 +164,7 @@ export function PlantGantt({ blend, at, onPick, colours }: { blend: BlendView; a
               const h = ROW - 10;
               const first = r.lots.length > 1 ? Math.round(h * 0.58) : h;
               const bar = (top: number, tall: number, name: string) => ({ type: 'rect', shape: { x, y: y - h / 2 + top, width: wide, height: tall, r: 2 }, style: { fill: colour(name) } });
-              const words = at !== null && r.lots.length && w > 52 ? [{ type: 'text', silent: true, style: { text: kt(r.lots[0].tonnes), x: x + wide / 2, y: y - h / 2 + first / 2, fill: '#fff', fontSize: 11, fontWeight: 600, align: 'center', verticalAlign: 'middle' } }] : [];
+              const words = at !== null && r.lots.length && w > 52 ? [{ type: 'text', silent: true, style: { text: kt(r.lots[0].tonnes), x: x + wide / 2, y: y - h / 2 + first / 2, fill: '#fff', fontSize: 12, fontWeight: 600, align: 'center', verticalAlign: 'middle' } }] : [];
               return { type: 'group', children: [...r.lots.slice(0, 2).map((l, j) => (j ? bar(first + 1, h - first - 1, l.product) : bar(0, first, l.product))), ...words] };
             },
           },
@@ -215,7 +177,7 @@ export function PlantGantt({ blend, at, onPick, colours }: { blend: BlendView; a
               const r = runs[params.dataIndex];
               const { x, w } = width(api, 0);
               const k = sets.indexOf(r.set) % shades.length;
-              const words = w > r.set.length * 7 + 8 ? [{ type: 'text', silent: true, style: { text: r.set, x: x + w / 2, y: 22, fill: k > 2 === dark ? '#1b1f24' : '#fff', fontSize: 11, align: 'center', verticalAlign: 'middle' } }] : [];
+              const words = w > r.set.length * 7 + 8 ? [{ type: 'text', silent: true, style: { text: r.set, x: x + w / 2, y: 22, fill: k > 2 === dark ? '#1b1f24' : '#fff', fontSize: 12, align: 'center', verticalAlign: 'middle' } }] : [];
               return { type: 'group', children: [{ type: 'rect', shape: { x, y: 13, width: Math.max(1, w - 1), height: 18, r: 2 }, style: { fill: shades[k] } }, ...words] };
             },
           },

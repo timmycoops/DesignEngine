@@ -206,7 +206,7 @@ export function FormulaEditor({
 
 /** The formula run on the picked block's unit: what it found, each line that ran with its values, what it read and set. */
 function TraceView({ trace }: { trace: FormulaTrace }) {
-  const shown = (v: number | null) => (v === null ? 'none' : Math.abs(v) >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 1 }) : String(Number(v.toPrecision(6))));
+  const shown = (v: number | null) => (v === null ? 'none' : Math.abs(v) >= 1000 ? v.toLocaleString('en-AU', { maximumFractionDigits: 1 }) : String(Number(v.toPrecision(6))));
   return (
     <div className="flex min-h-0 flex-col gap-1 overflow-auto" data-slot="formula-trace">
       <div>

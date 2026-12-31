@@ -72,11 +72,6 @@ export function decimals(unit: string): number {
   return 2;
 }
 
-export function unitLabel(unit: string): string {
-  if (unit === 'deg') return '°';
-  return unit.replace('m3', 'm³').replace('m2', 'm²');
-}
-
 /**
  * The rows: each top folder in the order the table first has it, then its sub-folders (a material, a kind of loss), each
  * with its fields; fields straight under a top folder (a section's name) first. Folded folders show their heading only.

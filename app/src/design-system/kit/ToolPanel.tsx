@@ -113,7 +113,7 @@ export interface ToolAction {
 export function SectionHead({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
   return (
     <div data-slot="section-head" className="mt-3 flex items-center gap-2 border-t px-3 pt-2 pb-1">
-      <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>
       {aside && <span className="ml-auto flex items-center gap-1">{aside}</span>}
     </div>
   );
@@ -125,7 +125,7 @@ export function ToolSection({ title, children, aside, className }: { title?: Rea
     <section className={cn('flex flex-col gap-1.5 px-3 py-2', className)}>
       {(title || aside) && (
         <div className="flex items-center gap-2">
-          {title && <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>}
+          {title && <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>}
           {aside && <span className="ml-auto flex items-center gap-1">{aside}</span>}
         </div>
       )}

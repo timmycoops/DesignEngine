@@ -1,5 +1,9 @@
+import { createContext, useContext } from 'react';
 import { cn } from 'cn';
 import { SAID_CLASS, type Said } from './said';
+
+/** How the app words what the engine said, its dates as the app writes them (decision 0145); as it came where nothing says. */
+export const WordsSaid = createContext<(text: string) => string>((text) => text);
 
 /**
  * The one line a panel says what a run, save or edit did (Two sides plan, workstream 6), in its tone's colour. Nothing
@@ -7,11 +11,13 @@ import { SAID_CLASS, type Said } from './said';
  * a line of other things.
  */
 export function SaidLine({ said, oneLine, inline, className, slot }: { said: Said | null | undefined; oneLine?: boolean; inline?: boolean; className?: string; slot?: string }) {
+  const words = useContext(WordsSaid);
   if (!said || !said.text) return null;
+  const text = words(said.text);
   const Tag = inline ? 'span' : 'div';
   return (
-    <Tag role="status" data-slot={slot ?? 'said'} data-tone={said.tone} className={cn(SAID_CLASS[said.tone], oneLine && 'min-w-0 truncate', className)} title={oneLine ? said.text : undefined}>
-      {said.text}
+    <Tag role="status" data-slot={slot ?? 'said'} data-tone={said.tone} className={cn(SAID_CLASS[said.tone], oneLine && 'min-w-0 truncate', className)} title={oneLine ? text : undefined}>
+      {text}
     </Tag>
   );
 }

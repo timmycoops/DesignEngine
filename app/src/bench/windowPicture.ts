@@ -3,6 +3,7 @@
 // holds, and a frame's page as a picture of its own. Nothing reads the screen. What it leaves out: scroll positions but a
 // frame's, web fonts, and text typed into a box since it was drawn (typed values are copied over as attributes).
 import type { Viewport } from '../viewport/Viewport';
+import { noteLook } from './lookScan';
 
 const XHTML = 'http://www.w3.org/1999/xhtml';
 
@@ -53,6 +54,7 @@ function copyOf(node: Element, pictures: Map<Element, string>): Element {
 export async function windowPicture(viewport: Viewport): Promise<string> {
   for (let i = 0; i < 3; i++) await viewport.nextFrame();
   viewport.draw();
+  noteLook();
   const pictures = new Map<Element, string>();
   for (const canvas of document.querySelectorAll('canvas')) {
     try {

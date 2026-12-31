@@ -23,7 +23,7 @@ import { BlendCard, Box, escaped, partOf, TD, TDN, TH, THN, useColours, wide } f
 import { type BlendColours, productColour } from './blendSums';
 import { numberCell, rowThatSays } from './caseSums';
 import { dayOf } from './dumpSums';
-import { fmt } from './format';
+import { dayWords, fmt } from './format';
 import {
   addRoads,
   addSpeed,
@@ -55,7 +55,7 @@ import { useChart } from './ScheduleResults';
 import { ranOf } from './scheduleRan';
 import { Banner, cellOf, Words } from './ScheduleTrucks';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
-import { dayWords, fleetsOf, type Rows, setFleet, TRUCK_COLUMNS } from './truckSums';
+import { fleetsOf, type Rows, setFleet, TRUCK_COLUMNS } from './truckSums';
 
 echarts.use([BarChart]);
 
@@ -130,7 +130,7 @@ export function HaulsPage({ view, held, hauls, edit, run, ribbonSlot, onPit }: {
         )}
       <div ref={root} className="flex flex-col gap-3" data-slot="hauls-page" data-sheet={sheet} data-read={page?.read ? 'yes' : 'no'} data-stale={stale ?? ''} data-roads={page?.roads.length ?? ''}>
         <div className="flex flex-wrap items-baseline gap-x-3">
-          <h2 className="text-sm font-bold">{title}</h2>
+          <h2 className="text-base font-bold">{title}</h2>
           <p className="text-muted-foreground">{line}</p>
         </div>
         {hauls.error && <p className="text-destructive">{hauls.error}</p>}
@@ -246,7 +246,7 @@ function Result({ view, page, ran, old, colours, onPit }: { view: ScheduleSetupV
   if (!run || run.units.length === 0) return <p data-slot="hauls-not-run">Its run hauled nothing to a dump by truck.</p>;
   return (
     <div className="flex flex-col gap-3" data-slot="hauls-result" data-old={old ? 'yes' : 'no'} data-end={run.end}>
-      <p className={cn('max-w-[82ch] text-sm', old && 'opacity-60')} data-slot="hauls-lead">
+      <p className={cn('max-w-[82ch] text-base', old && 'opacity-60')} data-slot="hauls-lead">
         <Words said={haulsLead(run)} />
       </p>
       <RouteCard view={view} run={run} old={old} colours={colours} onPit={onPit} />
@@ -544,8 +544,8 @@ function Bars({ rows, what, colour }: { rows: HaulRow[]; what: Exclude<Shown, 't
         animation: false,
         grid: { left: 52, right: 8, top: 10, bottom: 24 },
         tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true, formatter: (at: { dataIndex: number }[]) => (rows[at[0]?.dataIndex] ? said(rows[at[0].dataIndex]) : '') },
-        xAxis: { type: 'category', data: rows.map((r) => r.label), axisTick: { show: false }, axisLine: { onZero: true, lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true } },
-        yAxis: { type: 'value', splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (x: number) => fmt(x) }, splitLine: { lineStyle: { color: line } } },
+        xAxis: { type: 'category', data: rows.map((r) => r.label), axisTick: { show: false }, axisLine: { onZero: true, lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
+        yAxis: { type: 'value', splitNumber: 4, axisLabel: { color: muted, fontSize: 12, formatter: (x: number) => fmt(x) }, splitLine: { lineStyle: { color: line } } },
         series: [{ type: 'bar', name: what, data: rows.map((r) => r[what]), barMaxWidth: 46, barCategoryGap: '38%', itemStyle: { color: colour, borderRadius: [3, 3, 0, 0] } }],
       },
       { notMerge: true },

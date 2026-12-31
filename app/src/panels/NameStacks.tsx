@@ -41,12 +41,12 @@ export function NameStacks({ level, names, picked, only, onPick }: { level: Stac
         {columns.map(({ s, beds }, i) => (
           <g key={`${s.at}|${i}`} transform={`translate(${i * (WIDE + BETWEEN)},0)`} data-slot="name-stack" data-at={s.at}>
             <text y={11} fontWeight={600} fill="var(--foreground)">
-              <title>{`${s.at}: ${s.blocks.toLocaleString()} blocks`}</title>
+              <title>{`${s.at}: ${s.blocks.toLocaleString('en-AU')} blocks`}</title>
               {cut(s.at.split(', ')[0], 20)}
             </text>
-            <text y={25} fontSize={11} fill="var(--muted-foreground)">
+            <text y={25} fontSize={12} fill="var(--muted-foreground)">
               {/* Its strips where it's part of a pit, which is what tells it from the next column; else how big it is. */}
-              {cut(s.at.includes(', ') ? s.at.slice(s.at.indexOf(', ') + 2) : `${s.blocks.toLocaleString()} block${s.blocks === 1 ? '' : 's'}`, 24)}
+              {cut(s.at.includes(', ') ? s.at.slice(s.at.indexOf(', ') + 2) : `${s.blocks.toLocaleString('en-AU')} block${s.blocks === 1 ? '' : 's'}`, 24)}
             </text>
             {s.words.map((w, k) => {
               const wants = w.unnamed > 0, colour = w.name ? css(nameColour(names, w.name)) : null, on = picked?.stretch === i && picked.word === k;
@@ -71,10 +71,10 @@ export function NameStacks({ level, names, picked, only, onPick }: { level: Stac
                 >
                   <title>{said}</title>
                   <rect x={0.75} y={0.75} width={WIDE - 1.5} height={h - 1.5} rx={3} fill={colour ?? 'var(--muted)'} fillOpacity={colour ? 0.35 : wants ? 0.2 : 1} stroke={on ? 'var(--foreground)' : wants ? css(WANTS_NAME) : (colour ?? 'transparent')} strokeWidth={on ? 1.75 : 1.25} strokeDasharray={wants && !on ? '4 3' : undefined} />
-                  <text x={7} y={h / 2 + 4} fontWeight={w.coal ? 600 : 400} fontSize={h < 20 ? 11 : 12} fill={w.coal || !level.seams ? 'var(--foreground)' : 'var(--muted-foreground)'}>
+                  <text x={7} y={h / 2 + 4} fontWeight={w.coal ? 600 : 400} fontSize={12} fill={w.coal || !level.seams ? 'var(--foreground)' : 'var(--muted-foreground)'}>
                     {cut(w.word, 11)}
                   </text>
-                  <text x={WIDE - 7} y={h / 2 + 4} textAnchor="end" fontSize={11} fill={wants ? css(WANTS_NAME) : 'var(--foreground)'}>
+                  <text x={WIDE - 7} y={h / 2 + 4} textAnchor="end" fontSize={12} fill={wants ? css(WANTS_NAME) : 'var(--foreground)'}>
                     {wants ? 'name it' : w.name && !same(w.name, w.word) ? cut(w.name, 9) : ''}
                   </text>
                 </g>

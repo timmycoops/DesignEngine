@@ -170,7 +170,7 @@ export function RowDataflowView({ table, dataflow }: { table: { id: string; name
             >
               <span className="w-5 shrink-0 text-right text-muted-foreground tabular-nums">{i + 1}</span>
               <span className="min-w-0 flex-1 truncate">{stepLabel(x.name)}</span>
-              <span className="text-[10px] text-muted-foreground">{x.kind === 'formula' ? 'Formula' : 'Table script'}</span>
+              <span className="text-xs text-muted-foreground">{x.kind === 'formula' ? 'Formula' : 'Table script'}</span>
             </button>
           ))}
           <div className="mt-2 text-muted-foreground">A row dataflow works on the table's rows, a formula on each row in its range, and writes only its own columns.</div>
@@ -306,7 +306,7 @@ export function RowDataflowView({ table, dataflow }: { table: { id: string; name
 function Card({ head, body, more, lit, edited = false }: { head: string; body: string; more: string; lit: boolean; edited?: boolean }) {
   return (
     <div className={cn('min-w-32 rounded border px-2 py-1', lit ? 'border-primary bg-selection' : 'border-border')} data-slot="case-input" data-lit={lit ? 'yes' : 'no'}>
-      <div className="text-[10px] tracking-wide text-muted-foreground uppercase">{head}</div>
+      <div className="text-xs tracking-wide text-muted-foreground uppercase">{head}</div>
       <div className={cn('font-semibold', edited && 'text-edited')}>{body}</div>
       <div className="text-muted-foreground">{edited ? 'run as edited' : more}</div>
     </div>
@@ -314,5 +314,5 @@ function Card({ head, body, more, lit, edited = false }: { head: string; body: s
 }
 
 function Chip({ children, lit = false }: { children: string; lit?: boolean }) {
-  return <span className={cn('mr-1 mb-0.5 inline-block rounded border px-1 font-mono text-[11px]', lit ? 'border-primary text-primary' : 'border-border')}>{children}</span>;
+  return <span className={cn('mr-1 mb-0.5 inline-block rounded border px-1 font-mono text-xs', lit ? 'border-primary text-primary' : 'border-border')}>{children}</span>;
 }

@@ -171,7 +171,7 @@ export function UnitsTable({ column, at, block, fill = false }: { column: Column
                 <th className="px-1 text-left font-normal">Goes to</th>
                 {shown.map((f) => (
                   <th key={f} className="px-1 text-right font-normal whitespace-nowrap">
-                    {f} {unitOf(f) && <span className="text-[10px]">{unitOf(f)}</span>}
+                    {f} {unitOf(f) && <span className="text-xs">{unitOf(f)}</span>}
                   </th>
                 ))}
               </tr>
@@ -265,7 +265,7 @@ function PickedPiece({ column, at, block, row, onClose }: { column: ColumnSteps;
     <div key={f.name} className={cn('grid items-baseline gap-x-2 border-t border-border/40', cols)} data-slot="piece-field" data-field={f.name} data-writer={f.writer}>
       <span className="truncate whitespace-nowrap" title={f.name} data-slot="piece-field-name">
         {f.short}
-        {f.unit && <span className="pl-1 text-[10px] text-muted-foreground">{f.unit}</span>}
+        {f.unit && <span className="pl-1 text-xs text-muted-foreground">{f.unit}</span>}
       </span>
       {!sheet.made && <span className="text-right text-muted-foreground tabular-nums">{valueText(f.before, f.unit)}</span>}
       <span className={cn('text-right tabular-nums', f.changed && 'font-semibold text-edited')}>{valueText(f.after, f.unit)}</span>
@@ -293,7 +293,7 @@ function PickedPiece({ column, at, block, row, onClose }: { column: ColumnSteps;
       onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), onClose())}
     >
       <div className="flex items-baseline gap-2">
-        <span className="text-[13px] font-semibold" data-slot="picked-piece-title">
+        <span className="text-sm font-semibold" data-slot="picked-piece-title">
           {unitWords(u)} · {block.join(' / ')} · {at > 0 ? `step ${at} ${column.steps[at].step}` : 'as read'}
         </span>
         {sheet.made && <span className="text-muted-foreground">Made by this step: nothing before it.</span>}

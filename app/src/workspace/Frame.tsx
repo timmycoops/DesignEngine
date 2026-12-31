@@ -140,7 +140,7 @@ export function FrameGroups<T extends string>({ groups, on, onPick, label, mark 
           aria-selected={g.id === on}
           title={g.tip}
           className={cn(
-            'shrink-0 px-3 text-[0.8rem] whitespace-nowrap transition-colors outline-none focus-visible:bg-muted/50',
+            'shrink-0 px-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:bg-muted/50',
             g.id === on ? 'font-semibold text-foreground shadow-[inset_0_-2px_0_var(--primary)]' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
           )}
           onClick={() => onPick(g.id)}
@@ -148,7 +148,7 @@ export function FrameGroups<T extends string>({ groups, on, onPick, label, mark 
         >
           {g.title}
           {g.toFix && (
-            <span className="ml-1.5 rounded-full bg-destructive px-1.5 text-[10px] leading-4 font-semibold text-white" data-slot="group-to-fix">
+            <span className="ml-1.5 rounded-full bg-destructive px-1.5 text-xs leading-4 font-semibold text-white" data-slot="group-to-fix">
               {g.toFix}
             </span>
           )}
@@ -168,7 +168,7 @@ export function FrameRun({ children, onClick, disabled = false, title, slot }: {
   return (
     <button
       type="button"
-      className="h-7 rounded-md bg-primary px-3.5 text-[0.8rem] font-semibold text-primary-foreground outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
+      className="h-7 rounded-md bg-primary px-3.5 text-sm font-semibold text-primary-foreground outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
       disabled={disabled}
       title={title}
       onClick={onClick}
@@ -302,7 +302,7 @@ export function FoldingRow({ children }: { children: ReactNode }) {
       {over > 0 && (
         <button
           type="button"
-          className={cn('absolute right-0 inline-flex h-7 items-center gap-1 rounded-md px-2 text-[0.8rem] outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4', (open || lit) && 'bg-selection text-primary')}
+          className={cn('absolute right-0 inline-flex h-7 items-center gap-1 rounded-md px-2 text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4', (open || lit) && 'bg-selection text-primary')}
           aria-expanded={open}
           title={lit ? 'One of these is on; the groups that don’t fit the row' : 'The groups that don’t fit the row'}
           onClick={() => setOpen((o) => !o)}

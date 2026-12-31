@@ -18,7 +18,7 @@ import { focusPart, publishTrucks } from '@/workspace/scheduleSide';
 import { onTrucksSheet, showTrucksSheet, type TrucksSheet, trucksSheet } from '@/workspace/trucksSheet';
 import { cssColour } from './AnalyseView';
 import { alike, BlendCard, Box, escaped, partOf, Seconds, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
-import { fmt, numbered } from './format';
+import { dayWords, fmt, numbered } from './format';
 import { Kept, type Worked } from './kept';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
@@ -247,7 +247,7 @@ export function TrucksPage({ view, units, held, trucks, edit, run, ribbonSlot }:
         )}
       <div ref={root} className="flex flex-col gap-3" data-slot="trucks-page" data-sheet={sheet} data-limit={view.truck_limit ? 'on' : 'off'} data-read={page?.read ? 'yes' : 'no'} data-missing={missing.reduce((a, m) => a + m.blocks, 0)} data-changed={changed.join('; ')}>
         <div className="flex flex-wrap items-baseline gap-x-3">
-          <h2 className="text-sm font-bold">{title}</h2>
+          <h2 className="text-base font-bold">{title}</h2>
           <p className="text-muted-foreground">{line}</p>
         </div>
         {trucks.error && <p className="text-destructive">{trucks.error}</p>}
@@ -327,8 +327,8 @@ function Result({ view, page, r, run, old, colours }: { view: ScheduleSetupView;
   if (!r.trucks || !periods)
     return (
       <div className={cn('flex flex-col gap-3', old && 'opacity-60')} data-slot="trucks-not-counted">
-        <p className="max-w-[78ch] text-sm">
-          <Words said={[{ words: 'It finishes on ' }, { words: new Date(`${r.end.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }), strong: true }, { words: missing.length ? ". Its trucks aren't counted, as some blocks have no cycle time and a part count would read low." : ". Its trucks weren't counted: run it again now it has some." }]} />
+        <p className="max-w-[78ch] text-base">
+          <Words said={[{ words: 'It finishes on ' }, { words: dayWords(r.end), strong: true }, { words: missing.length ? ". Its trucks aren't counted, as some blocks have no cycle time and a part count would read low." : ". Its trucks weren't counted: run it again now it has some." }]} />
         </p>
         {missing.length > 0 && !view.truck_limit && (
           <Banner slot="trucks-missing" action={<PanelButton onClick={() => showTrucksSheet('cycles')}>Show the cycle times</PanelButton>}>
@@ -344,7 +344,7 @@ function Result({ view, page, r, run, old, colours }: { view: ScheduleSetupView;
   const lead = leadWords(r, at, periods, limited ? (none?.got ?? null) : null);
   return (
     <div className={cn('flex flex-col gap-3', old && 'opacity-60')} data-slot="trucks-result" data-old={old ? 'yes' : 'no'} data-limited={limited ? 'yes' : 'no'} data-end={r.end} data-steady={n ?? ''} data-free={none?.got?.end ?? ''} data-lead={lead.map((s) => s.words).join('')}>
-      <p className="max-w-[82ch] text-sm">
+      <p className="max-w-[82ch] text-base">
         <Words said={lead} />
         {limited && !none?.got && <span className="text-muted-foreground"> {none?.refused ? `No limit couldn't be worked out: ${none.refused}` : old ? 'Run it again to hold it against no limit.' : 'Working out no limit…'}</span>}
       </p>
@@ -441,10 +441,10 @@ function TruckBars({ rows, colours }: { rows: TruckRow[]; colours: Colours }) {
           },
         },
         xAxis: [
-          { type: 'category', data: rows.map((x) => x.label), axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true } },
+          { type: 'category', data: rows.map((x) => x.label), axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
           { type: 'value', min: 0, max: Math.max(1, rows.length), show: false, axisPointer: { show: false } },
         ],
-        yAxis: { type: 'value', min: 0, splitNumber: 4, axisLabel: { color: muted, fontSize: 11 }, splitLine: { lineStyle: { color: line } } },
+        yAxis: { type: 'value', min: 0, splitNumber: 4, axisLabel: { color: muted, fontSize: 12 }, splitLine: { lineStyle: { color: line } } },
         series: [
           { type: 'bar', stack: 'wanted', name: 'used', data: rows.map((x) => x.used), barMaxWidth: 46, barCategoryGap: '38%', itemStyle: { color: colours.used } },
           { type: 'bar', stack: 'wanted', name: 'short', data: rows.map((x) => (x.short > 0.05 ? x.short : 0)), barMaxWidth: 46, itemStyle: { color: colours.short, borderRadius: [3, 3, 0, 0], borderColor: card, borderWidth: 1 } },
@@ -536,11 +536,11 @@ function CoalCard({ run, free, six, months, start, colours }: { run: SoFar; free
             const t = p[0]?.value[0];
             if (t === undefined) return '';
             const h = (t - from) / 3_600_000;
-            return [`<b>By ${new Date(t).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}</b>`, `These trucks ${fmt(by(run, h) / 1e6, 2)} Mt`, `No limit ${fmt(by(free, h) / 1e6, 2)} Mt`].join('<br/>');
+            return [`<b>By ${dayWords(t)}</b>`, `These trucks ${fmt(by(run, h) / 1e6, 2)} Mt`, `No limit ${fmt(by(free, h) / 1e6, 2)} Mt`].join('<br/>');
           },
         },
-        xAxis: { type: 'time', axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true } },
-        yAxis: { type: 'value', min: 0, splitNumber: 4, axisLabel: { color: muted, fontSize: 11 }, splitLine: { lineStyle: { color: line } } },
+        xAxis: { type: 'time', axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
+        yAxis: { type: 'value', min: 0, splitNumber: 4, axisLabel: { color: muted, fontSize: 12 }, splitLine: { lineStyle: { color: line } } },
         series: [
           { type: 'line', name: 'No limit', data: at(free), symbol: 'none', lineStyle: { color: muted, width: 2, type: 'dashed' }, itemStyle: { color: muted } },
           { type: 'line', name: 'These trucks', data: at(run), symbol: 'none', lineStyle: { color: colours.used, width: 2.5 }, itemStyle: { color: colours.used } },
@@ -681,7 +681,7 @@ function SteadyCard({ view, fleet, edit, colours, onUse, pick }: { view: Schedul
                   'No number of trucks does it.'
                 ) : (
                   <>
-                    <b className="text-xl">{n} truck{n === 1 ? '' : 's'}</b> is the fewest that does it{its ? `, finishing ${triedWords(its)}${its.later * 24 < 0.5 ? ' as no limit' : ''}` : ''}.
+                    <b className="text-lg">{n} truck{n === 1 ? '' : 's'}</b> is the fewest that does it{its ? `, finishing ${triedWords(its)}${its.later * 24 < 0.5 ? ' as no limit' : ''}` : ''}.
                   </>
                 )}
               </p>
@@ -742,8 +742,8 @@ function SteadyChart({ soonest, evenly, set, share, colours }: { soonest: Steady
             return [`<b>${numbered(n, 'truck')}</b>`, ...rows].join('<br/>');
           },
         },
-        xAxis: { type: 'value', name: 'trucks, held steady', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: muted, fontSize: 11 }, min: every.length ? Math.min(...every) : 0, max: every.length ? Math.max(...every) : 1, minInterval: 1, axisLabel: { color: muted, fontSize: 11, hideOverlap: true }, axisLine: { lineStyle: { color: line } }, splitLine: { show: false } },
-        yAxis: { type: 'value', min: 0, splitNumber: 3, minInterval: 1, axisLabel: { color: muted, fontSize: 11 }, splitLine: { lineStyle: { color: line } } },
+        xAxis: { type: 'value', name: 'trucks, held steady', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: muted, fontSize: 12 }, min: every.length ? Math.min(...every) : 0, max: every.length ? Math.max(...every) : 1, minInterval: 1, axisLabel: { color: muted, fontSize: 12, hideOverlap: true }, axisLine: { lineStyle: { color: line } }, splitLine: { show: false } },
+        yAxis: { type: 'value', min: 0, splitNumber: 3, minInterval: 1, axisLabel: { color: muted, fontSize: 12 }, splitLine: { lineStyle: { color: line } } },
         series: [
           { type: 'line', name: 'evenly', data: lines.evenly, symbolSize: 5, lineStyle: { color: colour.evenly, width: 2, type: 'dashed' }, itemStyle: { color: colour.evenly } },
           { type: 'line', name: 'soonest', data: lines.soonest, symbolSize: 5, lineStyle: { color: colour.soonest, width: 2.5 }, itemStyle: { color: colour.soonest } },

@@ -4,9 +4,8 @@ import { EditableCell, type MenuLine, RightClickMenu } from '@/design-system/kit
 import { ROW_HEIGHT, useRowWindow } from '@/design-system/DataTable';
 import { cn } from 'cn';
 import { type ColumnColours, ColourDot } from './ColourThis';
-import { fmt } from './format';
+import { fmt, unitName } from './format';
 import { BASIS_TAGS, BASIS_WORDS, cellText, columnTip, heldText, needsBasis, pastedLines, type Sort } from './tableGrid';
-import { unitLabel } from './reservesTable';
 import { levelsFirst } from './levelWords';
 
 /**
@@ -86,11 +85,11 @@ export function TableGrid({
             <tr data-slot="grid-parts">
               <th className="sticky left-0 z-20 bg-card" colSpan={1} />
               <th />
-              <th colSpan={levelsShown} className="border-b border-border bg-muted/60 px-2 py-0.5 text-left text-[10px] font-semibold tracking-wide text-muted-foreground uppercase" data-slot="grid-levels-head" title="The table's structure: every row is a node, a position on each level">
+              <th colSpan={levelsShown} className="border-b border-border bg-muted/60 px-2 py-0.5 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase" data-slot="grid-levels-head" title="The table's structure: every row is a node, a position on each level">
                 Levels
               </th>
               {grid.columns.length > levelsShown && (
-                <th colSpan={grid.columns.length - levelsShown} className="border-b border-border px-2 py-0.5 text-left text-[10px] font-semibold tracking-wide text-muted-foreground uppercase" data-slot="grid-fields-head" title="What each node holds">
+                <th colSpan={grid.columns.length - levelsShown} className="border-b border-border px-2 py-0.5 text-left text-xs font-semibold tracking-wide text-muted-foreground uppercase" data-slot="grid-fields-head" title="What each node holds">
                   Fields
                 </th>
               )}
@@ -114,7 +113,7 @@ export function TableGrid({
                 <span className="inline-flex items-center gap-0.5">
                   {c.folders.length > 0 && <span className="font-normal text-muted-foreground">{c.folders.join(' ')}</span>}
                   {c.label}
-                  {c.unit && <span className="font-normal text-muted-foreground">{unitLabel(c.unit)}</span>}
+                  {c.unit && <span className="font-normal text-muted-foreground">{unitName(c.unit)}</span>}
                   {colours?.on(c.name) && <Palette className="size-3 text-primary" aria-label="The solids are coloured by it" />}
                   <FieldTags column={c} />
                   {sort?.column === c.name && (sort.descending ? <ChevronDown className="size-3" /> : <ChevronUp className="size-3" />)}
@@ -230,7 +229,7 @@ export function TableGrid({
 /** A header's tags after its unit (Fields and levels in the app plan, decision 2): its basis, ≈ for an approximate field,
  * source for one from the table's input, and basis? where a tonnage or quality has none. */
 function FieldTags({ column: c }: { column: GridColumn }) {
-  const tag = 'ml-0.5 rounded border px-1 text-[10px] leading-4 font-semibold';
+  const tag = 'ml-0.5 rounded border px-1 text-xs leading-4 font-semibold';
   const approx = c.rule?.by === 'approximate';
   return (
     <>

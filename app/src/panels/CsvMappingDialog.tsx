@@ -248,7 +248,7 @@ function ColumnCard({ seen, preview, onAs }: { seen: CsvColumnSeen; preview: Csv
 }
 
 function Tag({ children }: { children: string }) {
-  return <span className="rounded border border-border px-1 text-[11px] text-muted-foreground">{children}</span>;
+  return <span className="rounded border border-border px-1 text-xs text-muted-foreground">{children}</span>;
 }
 
 /** What it becomes, in detail: the level it fills; the field's name, folders, unit and rule; or a line on the row's name. */

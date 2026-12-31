@@ -179,7 +179,7 @@ function SelectList({ anchor, items, value, lit, onLight, onPick, onClose }: { a
     >
       {items.map((item, k) => (
         <div key={`${k}:${item.value}`}>
-          {item.group !== undefined && <div className={cn('px-1.5 pt-1.5 pb-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase', k > 0 && 'mt-1 border-t border-border')}>{item.group}</div>}
+          {item.group !== undefined && <div className={cn('px-1.5 pt-1.5 pb-0.5 text-xs font-medium tracking-wide text-muted-foreground uppercase', k > 0 && 'mt-1 border-t border-border')}>{item.group}</div>}
           <div
             role="option"
             aria-selected={item.value === value}

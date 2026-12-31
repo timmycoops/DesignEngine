@@ -5,9 +5,8 @@ import { StatusBadge, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { stepLabel, unitWords, valueText } from './columnSteps';
 import { writesByFolder } from './dataflowView';
-import { numbered } from './format';
+import { numbered, unitName } from './format';
 import { type CellSummary, cellOut, codeLines, type Focus, focusAt, readsFor, readsOnce, readWords, shortValue, summaryWords, whenWords } from './notebook';
-import { unitLabel } from './reservesTable';
 import { blockBalance } from './stepMoves';
 
 /**
@@ -216,7 +215,7 @@ function CellCode({ column, at, trace, onEdit }: { column: ColumnSteps; at: numb
   const lines = codeLines(cell.source, done && done.fits ? done : null);
   return (
     <Row label="Code" slot="cell-code">
-      <div className="overflow-x-auto rounded border border-border bg-card font-mono text-[11px] leading-4">
+      <div className="overflow-x-auto rounded border border-border bg-card font-mono text-xs leading-4">
         {lines.map((l) => (
           <div key={l.n} className={cn('flex gap-2 pr-2', l.ran > 0 && 'bg-selection')} data-line={l.n} data-ran={l.ran > 0 ? 'yes' : 'no'}>
             <span className="w-7 shrink-0 text-right text-muted-foreground select-none">{l.n}</span>
@@ -284,8 +283,8 @@ function CellOut({ column, at, onWhole }: { column: ColumnSteps; at: number; onW
   const balance =
     volume && out.volumeOut !== null
       ? out.volumeIn === null || Math.abs(out.volumeOut - out.volumeIn) <= 1e-6 * Math.max(1, out.volumeIn)
-        ? `${valueText(out.volumeOut, volume.unit)} ${unitLabel(volume.unit)} in the column`
-        : `${valueText(out.volumeIn, volume.unit)} → ${valueText(out.volumeOut, volume.unit)} ${unitLabel(volume.unit)} in the column`
+        ? `${valueText(out.volumeOut, volume.unit)} ${unitName(volume.unit)} in the column`
+        : `${valueText(out.volumeIn, volume.unit)} → ${valueText(out.volumeOut, volume.unit)} ${unitName(volume.unit)} in the column`
       : '';
   const writes = writesByFolder(cell.writes ?? []).flatMap((w) => w.parts);
   return (
@@ -297,7 +296,7 @@ function CellOut({ column, at, onWhole }: { column: ColumnSteps; at: number; onW
           <span className="text-muted-foreground">Wrote </span>
           {writes.map((w) => (
             <span key={w.folder} className="mr-2 inline-block whitespace-nowrap tabular-nums" data-folder={w.folder}>
-              {w.folder} <span className="font-semibold">{valueText(w.volume, volume?.unit ?? 'm3')}</span> {unitLabel(volume?.unit ?? 'm3')}
+              {w.folder} <span className="font-semibold">{valueText(w.volume, volume?.unit ?? 'm3')}</span> {unitName(volume?.unit ?? 'm3')}
             </span>
           ))}
         </div>
@@ -416,7 +415,7 @@ function CellMoves({ column, at }: { column: ColumnSteps; at: number }) {
       {!b.holds && <div className="text-destructive">Off: {b.why}</div>}
       {note && (
         <div className="mt-1 text-muted-foreground" data-slot="move-note">
-          <span className="font-mono text-[11px] text-foreground">{note.signature}</span>: {note.what}
+          <span className="font-mono text-xs text-foreground">{note.signature}</span>: {note.what}
         </div>
       )}
     </Row>

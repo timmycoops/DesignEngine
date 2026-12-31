@@ -5,7 +5,7 @@
  */
 import type { CaseChange, CaseDifference, CaseNumbers, CasePlace, CaseRunView, CaseSeries, CasesCompared, CaseSwap, ChangeSaid, LeverView, ScheduleCasesView } from '@/bridge';
 import type { MeasureKey } from '../workspace/casesSheet.ts';
-import { fmt } from './format.ts';
+import { dayWords, fmt, periodWords } from './format.ts';
 
 export interface Rows {
   columns: { name: string }[];
@@ -60,11 +60,6 @@ export function measureOf(view: Pick<ScheduleCasesView, 'base' | 'waste'>, key: 
   return { key, words, unit: key === 'finish' ? 'd' : 'h', over: 1 };
 }
 
-const DAY = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-const dayWords = (stamp: string) => {
-  const t = Date.parse(`${stamp.slice(0, 10)}T00:00:00Z`);
-  return Number.isNaN(t) ? stamp : DAY.format(t);
-};
 /** A number in a measure's unit; a small difference with a decimal. */
 const size = (m: Measure, v: number, apart = false) => {
   const x = Math.abs(v / m.over);
@@ -296,7 +291,6 @@ function seriesOf(r: CaseRunView): CaseSeries[] {
 }
 /** What can be read by month. */
 export const seriesNames = (c: CasesCompared): string[] => [...new Set(c.runs.slice(0, 2).flatMap((r) => seriesOf(r).map((s) => s.name)))];
-const MONTH = new Intl.DateTimeFormat('en-AU', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 /** One of them in both, month by month of the calendar, as either may start or end before the other. */
 export function monthsOf(c: CasesCompared, name: string): { months: string[]; unit: string; of: [(number | null)[], (number | null)[]] } {
   const read = c.runs.slice(0, 2).map((r) => {
@@ -304,7 +298,7 @@ export function monthsOf(c: CasesCompared, name: string): { months: string[]; un
     return { unit: s?.unit ?? '', at: new Map((r.figures?.from ?? []).map((f, k) => [f.slice(0, 7), s?.months[k] ?? null])) };
   });
   const months = [...new Set(read.flatMap((r) => [...r.at.keys()]))].sort();
-  return { months: months.map((k) => MONTH.format(Date.parse(`${k}-01T00:00:00Z`))), unit: read[0].unit || read[1]?.unit || '', of: [months.map((k) => read[0].at.get(k) ?? null), months.map((k) => read[1]?.at.get(k) ?? null)] };
+  return { months: months.map((k) => periodWords(k)), unit: read[0].unit || read[1]?.unit || '', of: [months.map((k) => read[0].at.get(k) ?? null), months.map((k) => read[1]?.at.get(k) ?? null)] };
 }
 
 export type DugKind = 'sooner' | 'later' | 'same' | 'first' | 'second' | 'none';
@@ -347,7 +341,7 @@ export function pitApart(c: CasesCompared): PitApart {
 /** When a row is dug in both, in words: `12 Mar 2028 in Base, 2 Feb 2028 in Dig harder, 39 days sooner`. */
 export function dugWords(c: CasesCompared, row: number, names: [string, string]): string {
   const start = c.runs[0].figures?.start ?? '';
-  const day = (h: number | null | undefined) => (h === null || h === undefined ? 'not dug' : DAY.format((dayOf(start) + h / 24) * 86_400_000));
+  const day = (h: number | null | undefined) => (h === null || h === undefined ? 'not dug' : dayWords((dayOf(start) + h / 24) * 86_400_000));
   const { kind, days } = dugApart(c, row);
   if (kind === 'none') return 'not dug in either';
   const n = Math.round(Math.abs(days));

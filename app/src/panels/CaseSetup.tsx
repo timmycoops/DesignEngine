@@ -147,7 +147,7 @@ function SetupPart({ n, title, line, children, slot }: { n: number; title: strin
     <section className="min-w-0 space-y-1" data-slot={slot} data-section={n}>
       <div className="flex items-baseline gap-2 border-b border-border/60 pb-0.5">
         <span className="w-4 shrink-0 text-right font-semibold text-muted-foreground tabular-nums">{n}</span>
-        <span className="text-[13px] font-semibold">{title}</span>
+        <span className="text-sm font-semibold">{title}</span>
       </div>
       <div className="pl-6 text-muted-foreground" data-slot="setup-line">
         {line}
@@ -169,7 +169,7 @@ function Names({ names, noun, lead }: { names: string[]; noun: string; lead: str
       {open && (
         <span className="mt-0.5 block columns-[12rem] gap-x-4" data-slot="setup-names-open">
           {names.map((n) => (
-            <span key={n} className="block truncate font-mono text-[11px]" title={n}>
+            <span key={n} className="block truncate font-mono text-xs" title={n}>
               {n}
             </span>
           ))}

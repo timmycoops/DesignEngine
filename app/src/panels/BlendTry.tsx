@@ -10,11 +10,12 @@ import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { cssColour } from './AnalyseView';
 import { alike, BlendCard, Box, escaped, Seconds, Swatch, TD, TDN, TH, THN } from './blendKit';
-import { type BlendColours, kt, productColour } from './blendSums';
+import { type BlendColours, productColour } from './blendSums';
 import { noPriceWords, plainNumber, pricesFor, type PriceSheet, tonnePrice, unpriced } from './priceSums';
 import { besideRun } from './scheduleRan';
 import { useChart } from './ScheduleResults';
 import { firstRange, mixStep, mixWords, pricesBetween, standsFor, tryRows } from './trySums';
+import { kt } from './format';
 
 /** A scenario's own: what's typed, and what came back. */
 interface Held {
@@ -126,7 +127,7 @@ function Tried({ t, old, products, colours }: { t: BlendTries; old: boolean; pro
   };
   return (
     <div className={cn('flex flex-col gap-3', old && 'opacity-60')} data-slot="blend-tried" data-ms={Math.round(t.ms)}>
-      <p className="max-w-[78ch] text-sm" data-slot="blend-try-words">
+      <p className="max-w-[78ch] text-base" data-slot="blend-try-words">
         {words}
       </p>
       <div className="grid items-start gap-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 26rem), 1fr))' }}>
@@ -179,7 +180,7 @@ function TryLines({ t, colour }: { t: BlendTries; colour: (k: number) => string 
       {
         animation: false,
         grid: { left: 44, right: 24, top: 24, bottom: 24 },
-        title: { text: 'kt over the run', left: 0, top: 0, textStyle: { color: muted, fontSize: 11, fontWeight: 'normal' } },
+        title: { text: 'kt over the run', left: 0, top: 0, textStyle: { color: muted, fontSize: 12, fontWeight: 'normal' } },
         tooltip: {
           trigger: 'axis',
           confine: true,
@@ -188,8 +189,8 @@ function TryLines({ t, colour }: { t: BlendTries; colour: (k: number) => string 
             return n === undefined ? '' : [`<b>${tonnePrice(t.tries[n].price)} a tonne</b>`, ...t.products.map((p, k) => `${escaped(p)}: ${kt(made(n, k))}`)].join('<br/>');
           },
         },
-        xAxis: { type: 'category', boundaryGap: false, data: t.tries.map((x) => tonnePrice(x.price)), axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 11 } },
-        yAxis: { type: 'value', min: 0, splitNumber: 3, axisLabel: { color: muted, fontSize: 11, formatter: (v: number) => (v / 1000).toLocaleString('en-AU') }, splitLine: { lineStyle: { color: line } } },
+        xAxis: { type: 'category', boundaryGap: false, data: t.tries.map((x) => tonnePrice(x.price)), axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12 } },
+        yAxis: { type: 'value', min: 0, splitNumber: 3, axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => (v / 1000).toLocaleString('en-AU') }, splitLine: { lineStyle: { color: line } } },
         series: t.products.map((p, k) => ({ type: 'line', name: p, data: t.tries.map((_, n) => made(n, k)), symbol: 'circle', symbolSize: 8, lineStyle: { color: colours[k], width: 2 }, itemStyle: { color: colours[k] } })),
       },
       { notMerge: true },

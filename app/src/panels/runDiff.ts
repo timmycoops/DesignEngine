@@ -1,7 +1,7 @@
 import type { Breakdown, BreakdownField } from '../bridge';
-import { fmt } from './format.ts';
+import { fmt, unitName } from './format.ts';
 import { balanceRows, hasBalance } from './reservesBalance.ts';
-import { decimals, unitLabel } from './reservesTable.ts';
+import { decimals } from './reservesTable.ts';
 
 /**
  * What a Run changed (decision 0121, decision 9; ws5), from the table's breakdown before it (read at its earlier
@@ -102,7 +102,7 @@ export function runLine(before: Breakdown, after: Breakdown, changed: number, ca
     const b = total(f);
     if (a === null || b === null || same(a, b)) continue;
     const places = decimals(f.unit);
-    parts.push(`${h.label} ${fmt(a, places)} → ${fmt(b, places)}${f.unit ? ` ${unitLabel(f.unit)}` : ''} (${diffText(b - a, f.unit)})`);
+    parts.push(`${h.label} ${fmt(a, places)} → ${fmt(b, places)}${f.unit ? ` ${unitName(f.unit)}` : ''} (${diffText(b - a, f.unit)})`);
   }
   const others = after.fields.filter((f) => {
     if (named.has(f.column) || f.words) return false;
