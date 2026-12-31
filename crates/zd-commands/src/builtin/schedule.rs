@@ -8,7 +8,7 @@
 //! only read: a schedule follows the chain (objects, the reserves table, its fields, then the schedule by process) and
 //! writes back into nothing above it.
 //!
-//! The dependencies table's rules link the tasks (D1: process order, down the stack, along the strip, across strips, blast
+//! The dependencies table's rules link the tasks (D1: process order, down the stack, along the strip, blocks level, across strips, blast
 //! units, holds and links by hand, each with its lag); with none, the three of S1. Each task is worked whole by one
 //! unit; no targets and no blend.
 
@@ -772,7 +772,7 @@ impl Command for RunSchedule {
                 Field::object("equipment", ObjectKind::Table, "Equipment, if any: unit, class, calendar, arrives, leaves, count (a factor on its hours)"),
                 Field::object("calendars", ObjectKind::Table, "Calendars: calendar, from, hours a day, availability, utilisation, count (a factor on its units' hours)"),
                 Field::object("downtime", ObjectKind::Table, "Downtime, if any: who (a calendar, class or unit), from, to, hours, reason"),
-                Field::object("dependencies", ObjectKind::Table, "Dependencies, if any: a row a rule (process order, down the stack, along the strip, across strips, blast unit, hold, link, before), with on, processes, where, group, horizon, order, within, at, lag, until, from, to; before (0134) finishes the place in from before the one in to starts, `strip: +1` there the next strip there is, `seam: to Upper` everything down to it; set and note where a row uses them"),
+                Field::object("dependencies", ObjectKind::Table, "Dependencies, if any: a row a rule (process order, down the stack, along the strip, blocks level, across strips, blast unit, hold, link, before), with on, processes, where, group, horizon, order, within, at, lag, until, from, to; before (0134) finishes the place in from before the one in to starts, `strip: +1` there the next strip there is, `seam: to Upper` everything down to it; set and note where a row uses them"),
                 Field::object("sets", ObjectKind::Table, "Sets of dependencies, if any (0134): set, pits: the pits that go by a set's rules; a rule in no set is for every pit"),
                 Field::object("names", ObjectKind::Table, "Shared names, if any (0134): name, where: one name for what pits call by different words, a row a place, in the deposit's order from the top down"),
                 Field::object("groups", ObjectKind::Table, "Groups, if any (0122): a row a way to group the leaves (range, inside, every, length, split lines, field), with grouping, group, how, value, where, order; each grouping read by the rules as a level"),

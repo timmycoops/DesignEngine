@@ -132,6 +132,10 @@ fn says(rule: &Rule, levels: &[String]) -> String {
         RuleKind::ProcessOrder => "In each block, each process after the one before it".into(),
         RuleKind::DownTheStack => "In each block, the seam above before the seam below".into(),
         RuleKind::AlongTheStrip => format!("Along each strip, {group} by {group}"),
+        RuleKind::BlocksLevel => {
+            let within = if rule.within.is_empty() { "1 bench".into() } else { rule.within.join(", ") };
+            format!("Along each strip, no block more than {within} below the ones beside it")
+        },
         RuleKind::AcrossStrips if rule.at.is_empty() => format!("{group}: all of it on a strip before the same on the next strip starts"),
         RuleKind::AcrossStrips => format!("{group}: finished to {} on a strip before the same on the next strip starts", rule.at),
         RuleKind::BlastUnit => format!("Blasted together: {}, by {}", if rule.group.is_empty() { "a block" } else { group }, if rule.horizon.is_empty() { "seam" } else { &rule.horizon }),
@@ -140,7 +144,7 @@ fn says(rule: &Rule, levels: &[String]) -> String {
         RuleKind::RollingRamp => format!("{}: what it leaves standing in each strip waits for the next strip dug down to there", rule.name),
         RuleKind::Before => format!("{} finished before {} starts", place(&rule.from, if rule.from_processes.is_empty() { &rule.processes } else { &rule.from_processes }), place(&rule.to, if rule.to_processes.is_empty() { &rule.processes } else { &rule.to_processes })),
     };
-    if !rule.within.is_empty() {
+    if !rule.within.is_empty() && rule.kind != RuleKind::BlocksLevel {
         said.push_str(&format!(", within {}", rule.within.join(", ")));
     }
     if rule.kind != RuleKind::Hold && !rule.when.is_empty() {

@@ -3,7 +3,8 @@
 // (`North / 1 / * / Seam 2 before North / strip +1 / * / Seam 1`). A place may start lower by naming its level
 // (`seam Middle before strip +1 / seam Upper`): what it leaves out above goes each with itself, as the engine reads it, so
 // `*` and a level left out are never swapped for each other. A rolling ramp is a line too (0142): its name, where it is and
-// the blocks it goes down, `rolling ramp West: North / 1-10, blocks 1 to 7, then back 6 to 3, at 10 %`. Pure, so the tests run it without the app.
+// the blocks it goes down, `rolling ramp West: North / 1-10, blocks 1 to 7, then back 6 to 3, at 10 %`; so is a strip's
+// blocks kept level, `blocks level within 1 bench`. Pure, so the tests run it without the app.
 import { partsOf } from './pathLines.ts';
 import { type Choice, clauseFrom, clausesOf, clauseToText, type Example, Mistake, placeFromText, placeToText, type TextCtx, type TextLine, type Token, Unfinished, wordsIn } from './pathText.ts';
 
@@ -235,6 +236,29 @@ function placeAfter(text: string, ctx: DepCtx): { head: string; where: string } 
   return { head: m[1].trim(), where: placeFromText(m[2].trim(), ctx) };
 }
 
+// ---- Blocks kept level -------------------------------------------------------------------------------------------------
+
+/** What blocks are kept level by: the table's benches, else its lowest level under the block. */
+const levelBy = (ctx: DepCtx) => ctx.slash.slice(blockAt(ctx) + 1).find((l) => /^bench(es)?$/i.test(l)) ?? ctx.slash[Math.max(ctx.slash.length - 1, blockAt(ctx) + 1)] ?? 'Bench';
+const many = (n: number, level: string) => `${n} ${n === 1 ? level.toLowerCase() : /(ch|s|x)$/i.test(level) ? `${level.toLowerCase()}es` : `${level.toLowerCase()}s`}`;
+
+/** `within 1 bench in North / 1-4`, after the words blocks level, as its row. */
+function levelFrom(text: string, row: DepRow, ctx: DepCtx): DepRow {
+  const { head, where } = placeAfter(text, ctx), by = levelBy(ctx), like = `within ${many(1, by)}`;
+  const m = head.match(/^within(?:\s+(\S+)(?:\s+(.*))?)?$/i);
+  if (!m && (!head || 'within'.startsWith(head.toLowerCase()))) throw new Unfinished(like);
+  if (!m) throw new Mistake(/\blag\b/i.test(head) ? `blocks level goes by ${many(2, by).slice(2)}, so it has no lag: ${like}` : `after blocks level: ${like}`);
+  if (!m[1]) throw new Unfinished(`how many: ${many(1, by)}`);
+  if (!/^\d+$/.test(m[1]) || +m[1] < 1) throw new Mistake(`${m[1]} isn't how many ${many(2, by).slice(2)} a block may be below the ones beside it, like ${many(1, by)}`);
+  const said = (m[2] ?? '').trim(), below = ctx.slash.slice(blockAt(ctx) + 1);
+  const level = below.find((l) => same(l, said) || same(many(2, l).slice(2), said));
+  if (!level) {
+    if (!said || below.some((l) => many(2, l).slice(2).startsWith(said.toLowerCase()))) throw new Unfinished(many(+m[1], by));
+    throw new Mistake(`${said} isn't a level under the block: ${many(+m[1], by)}`);
+  }
+  return { ...row, rule: 'blocks level', where, within: many(+m[1], level) };
+}
+
 // ---- A rolling ramp ----------------------------------------------------------------------------------------------------
 
 const WAYS = ['north', 'south', 'east', 'west', 'north-east', 'north-west', 'south-east', 'south-west'];
@@ -413,6 +437,8 @@ function rowFrom(line: string, group: string, ctx: DepCtx): DepRow {
         for (const b of each[i]) if (at(a) >= at(b)) throw new Mistake(`the Processes page has ${a} ${at(a) === at(b) ? 'at the same order as' : 'after'} ${b}: change its order there`);
     return { ...row, rule: 'process order', processes: each.flat().join(', '), where, lag: lag ? lagFrom(lag[2] ?? '', false) : '' };
   }
+  if (/^blocks\s+le(v(el?)?)?$/i.test(t)) throw new Unfinished(`blocks level within ${many(1, levelBy(ctx))}`);
+  if (/^blocks\s+level\s/i.test(t)) return levelFrom(t.replace(/^blocks\s+level\s+/i, ''), row, ctx);
   const way = low.match(/^(blocks|strips)(\s|$)/)?.[1];
   if (way) {
     const { head, where } = placeAfter(t.slice(way.length).trim(), ctx), o = optionsOf(head);
@@ -492,6 +518,8 @@ function lineOf(r: DepRow, group: string, ctx: DepCtx): string {
         return `${of}top down${lag}${inside}`;
       case 'along the strip':
         return `${of}blocks ${order}${options}${lag}${inside}`;
+      case 'blocks level':
+        return `${of}blocks level within ${r.within.trim() || many(1, 'bench')}${inside}`;
       case 'across strips':
         return `${of}strips ${order}${r.at.trim() ? `, to ${r.at.trim()}` : ''}${options}${lag}${inside}`;
       case 'rolling ramp':
@@ -577,7 +605,9 @@ export function textToDeps(text: string, ctx: DepCtx): DepRead {
 /** A row's cells said one way: case, spaces, the order of a place's parts and a default written out aside. */
 function plainRow(r: DepRow): string {
   const place = (p: string) => partsOf(p).map(({ key, list }) => `${/^processes$/i.test(key) ? 'process' : key}:${items(list.replace(/\s*([<>=-])\s*/g, '$1')).join(',')}`).sort().join(';');
-  const within = items(r.within).filter((w) => !/^(in )?order$/i.test(w)).map((w) => (/^any/i.test(w) ? 'any' : w)).sort().join(',');
+  // One bench where blocks level doesn't say, and a level's name whether it's of one or many.
+  const near = /^blocks level$/i.test(r.rule.trim()) && (r.within.trim() || '1 bench').toLowerCase().replace(/\s+/g, ' ').replace(/(ch|s|x)es$/, '$1').replace(/([^s])s$/, '$1');
+  const within = near || items(r.within).filter((w) => !/^(in )?order$/i.test(w)).map((w) => (/^any/i.test(w) ? 'any' : w)).sort().join(',');
   const lag = r.lag.replace(/\s+/g, '').replace(/^([\d.]+)d(ays?)?$/i, '$1d').replace(/^([\d.]+)h(rs?|ours?)?$/i, '$1h');
   const order = isAll(r.order) ? '' : isBack(r.order) ? 'n to 1' : items(r.order).join(',');
   // The order of processes named in a process order is the Processes page's.
@@ -670,9 +700,15 @@ export function depChoicesAt(line: string, group: string, ctx: DepCtx, asked: bo
   if ((typed = after(/,\s*lag\s+(.*)$/i)) !== null) return pick(typed, [it('12 h', 'half a day'), it('1 day', ''), it('2 days', ''), it('7 days', 'a week')]);
   if ((typed = after(/\bwaits\s+(.*)$/i)) !== null && !typed.includes('until ')) return pick(typed, [it('until ', 'a date, year first')]);
   if (/\bwaits\s+until\s/i.test(line)) return { from: line.length, items: [] };
+  if ((typed = after(/(?:^|:)\s*blocks\s+level\s+(.*)$/i)) !== null) {
+    const by = levelBy(ctx);
+    if (/^within\s+\d+\s+\S+\s/i.test(typed)) return pick(typed.replace(/^within\s+\d+\s+\S+\s+/i, ''), [it('in ', 'only there')]);
+    const near = [1, 2, 3].map((n) => it(many(n, by), `no block more than ${many(n, by)} below the ones beside it`));
+    return /^within\s/i.test(typed) ? pick(typed.replace(/^within\s+/i, ''), near) : pick(typed, near.map((c) => ({ ...c, v: `within ${c.v}` })));
+  }
   const ways = line.match(/(?:^|:)\s*(blocks|strips)\s+(.*)$/i);
   if (ways) {
-    if (!ways[2].includes(',')) return pick(ways[2], [it('1 to n', "the table's order"), it('n to 1', 'the other way round')]);
+    if (!ways[2].includes(',')) return pick(ways[2], [it('1 to n', "the table's order"), it('n to 1', 'the other way round'), ...(/blocks/i.test(ways[1]) ? [it(`level within ${many(1, levelBy(ctx))}`, 'no block dug far below the ones beside it')] : [])]);
     const last = ways[2].split(',').pop()!.replace(/^\s+/, '');
     return pick(last, [it('any order', 'inside a group, blocks in any order'), it('lag ', 'a wait between them'), it('within ', 'kept inside a level or a group'), ...(/strips/i.test(ways[1]) ? [it('to ', 'down to a seam or bench')] : [])]);
   }
@@ -715,7 +751,7 @@ export function depChoicesAt(line: string, group: string, ctx: DepCtx, asked: bo
         ? [it('same', 'the first place’s own')]
         : [];
   const levels = named ? [] : [...ctx.slash.slice(at + (at ? 1 : 0)).map((l) => it(`${l.toLowerCase()} `, waits ? `by its ${l.toLowerCase()}, what's above it the same as the first place` : `any ${l.toLowerCase()}, each with its own above it`)), ...(ctx.own ?? []).map((g) => it(`${g} `, 'your group'))];
-  const starts = !waits && pieces.length === 1 && !named ? [it('top down', 'the seam or bench above first'), it('processes in order', 'drill, blast, dig in each block'), it('blocks ', 'the way along the strip'), it('strips ', 'one strip after another'), it('rolling ramp ', 'ground left standing for trucks, moving on with the strips'), it('group ', 'the grouping the lines below use'), it('# ', 'a note'), it('off: ', 'a line kept but not read')] : [];
+  const starts = !waits && pieces.length === 1 && !named ? [it('top down', 'the seam or bench above first'), it('processes in order', 'drill, blast, dig in each block'), it('blocks ', 'the way along the strip'), it(`blocks level within ${many(1, levelBy(ctx))}`, 'no block dug far below the ones beside it'), it('strips ', 'one strip after another'), it('rolling ramp ', 'ground left standing for trucks, moving on with the strips'), it('group ', 'the grouping the lines below use'), it('# ', 'a note'), it('off: ', 'a line kept but not read')] : [];
   return pick(word, [...own, ...levels, ...starts]);
 }
 
@@ -768,6 +804,10 @@ export function depExamples(ctx: DepCtx, between: boolean): Example[] {
   }
   if (!between) out.unshift({ title: 'The usual order in a block', look: 'Processes in order, then down the stack, then along the strip.', lines: ['processes in order', 'top down', 'blocks 1 to n'] });
   const block = ctx.slash[blockAt(ctx)], blocks = block && block !== low ? words(block) : [];
+  if (!between && blocks.length > 1) {
+    const by = levelBy(ctx), one = many(1, by);
+    out.push({ title: `Keep a ${s}'s ${many(2, block).slice(2)} level`, look: `No ${block.toLowerCase()} is dug more than ${one} below the ones beside it, so trucks can get along the ${s}. Change the number to let them be further apart.`, lines: [`blocks level within ${one}`] });
+  }
   if (!between && blocks.length > 2 && strip) {
     const [a, z] = [blocks[0], blocks[Math.min(6, blocks.length - 1)]];
     out.push({ title: `Leave a ramp in each ${s}`, look: `Each ${block.toLowerCase()} from ${a} to ${z} is dug a ${b} deeper than the one before. What's left standing goes when the next ${s} is down to there.`, lines: [`rolling ramp West: blocks ${a} to ${z}`] });
@@ -787,7 +827,7 @@ export function depTokens(line: string, levels: readonly string[] = []): Token[]
   const out: Token[] = [];
   // A ramp's name is its own; what follows its blocks is a block's colour, not a place's.
   const ramp = /^\s*(?:off\s*:\s*)?rolling ramp\b/i.test(line);
-  const word = /\b(rolling ramp[^:]*|then back|from block|before|then|waits until|lag|where|in|within|any order|top down|processes in order|blocks|strips|blast unit|group|off|same|over|under|between|at least|at most|and)\b|\bat \d+(?:\.\d+)? ?%|[+-]\d+\b/gi;
+  const word = /\b(rolling ramp[^:]*|then back|from block|before|then|waits until|lag|where|in|within|any order|top down|processes in order|blocks level|blocks|strips|blast unit|group|off|same|over|under|between|at least|at most|and)\b|\bat \d+(?:\.\d+)? ?%|[+-]\d+\b/gi;
   let seg = 0, from = start;
   const put = (a: number, b: number, kind: Token['kind']) => void (line.slice(a, b).trim() && out.push({ from: a, to: b, kind }));
   const plain = (a: number, b: number) => {

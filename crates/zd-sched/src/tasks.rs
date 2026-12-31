@@ -199,6 +199,13 @@ impl Plan {
             if gaps.groups > 0 {
                 said.push_str(&format!(" {} time{} a strip hadn't the group on {}: the nearest stands for it.", gaps.groups, if gaps.groups == 1 { "" } else { "s" }, rule.name));
             }
+            if gaps.loops > 0 {
+                let (s, they) = if gaps.loops == 1 { ("", "it") } else { ("s", "they") };
+                said.push_str(&format!(" {} left {} link{s} out, as {they} would loop with the other rules, which come first.", rule.name, crate::setup::amount(gaps.loops as f64)));
+            }
+            if gaps.bare > 0 {
+                said.push_str(&format!(" {} can't keep {} piece{} level with no bench on {}.", rule.name, crate::setup::amount(gaps.bare as f64), if gaps.bare == 1 { "" } else { "s" }, if gaps.bare == 1 { "it" } else { "them" }));
+            }
             if gaps.unplaced > 0 {
                 said.push_str(&format!(" {} with no shared name, so {} can't tell what's above or below there and passes them over.", blocks(gaps.unplaced), rule.name));
             }
@@ -576,6 +583,9 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
     let mut gaps = vec![Gaps::default(); rules.len()];
     let mut ties: Vec<Tie> = Vec::new();
     let mut nowhere = Vec::new();
+    // What blocks level would have wait: how deep, the task, the one it waits for and the rule; and each task's depth.
+    let mut level_wants: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut down = vec![0usize; tasks.len()];
     // The tasks on a leaf of the processes kept, and the lowest and highest in the process order among some.
     let kept = |r: usize, keep: &[bool], tasks: &[Task]| -> Vec<usize> { of_leaf[r].iter().copied().filter(|&t| keep[tasks[t].process]).collect() };
     let ends = |some: &[usize], tasks: &[Task], last: bool| -> Vec<usize> {
@@ -745,6 +755,48 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
                         let flat: Vec<usize> = groups.iter().flat_map(|g| g.2.iter().copied()).collect();
                         for w in flat.windows(2) {
                             link(w[1], w[0]);
+                        }
+                    }
+                }
+            }
+            // Each bench of a block waits for the blocks beside it to be near enough level: linked last, as the other rules
+            // come first where the two would go round.
+            RuleKind::BlocksLevel => {
+                let procs = processes_of(rule, processes, |p| p.digs)?;
+                let (benches, named) = rule.level_within().map_err(|e| format!("{}: within {e}", rule_said(rule)))?;
+                let is = |l: &str| l.eq_ignore_ascii_case(&named) || [format!("{l}es"), format!("{l}s")].iter().any(|x| x.eq_ignore_ascii_case(&named));
+                let bench = (block + 1..levels.len()).find(|&k| is(&levels[k])).ok_or_else(|| {
+                    let below = levels[block + 1..].iter().map(|l| format!("1 {l}")).collect::<Vec<_>>().join(" or ");
+                    format!("{}: the table has no level {named} under {}: {}", rule_said(rule), levels[block], if below.is_empty() { "it needs benches".into() } else { format!("say within {below}") })
+                })?;
+                // A strip's own ground and its ramp's apart, as they're dug apart.
+                type Stacks = BTreeMap<usize, Vec<crate::level::Piece>>;
+                let mut strips: BTreeMap<(&[usize], bool), Stacks> = BTreeMap::new();
+                for &r in order_rows.iter().filter(|&&r| set.is_none_or(|s| s.leaves[r])) {
+                    if kept(r, &procs, &tasks).is_empty() {
+                        continue;
+                    }
+                    let stack = strips.entry((&at[r][..=strip], ramps.holds(r))).or_default().entry(at[r][block]).or_default();
+                    let above = stack.last().map_or(0, |x| x.1);
+                    let bare = words_at(r, bench).is_empty();
+                    let deep = if bare { above } else { above.max(at[r][bench]) };
+                    gaps[i].bare += usize::from(bare && keep[r]);
+                    stack.push((r, deep));
+                    of_leaf[r].iter().for_each(|&t| down[t] = down[t].max(deep));
+                }
+                for blocks in strips.values() {
+                    let stacks: Vec<&Vec<crate::level::Piece>> = blocks.values().collect();
+                    for pair in stacks.windows(2) {
+                        for (own, beside) in [(pair[0], pair[1]), (pair[1], pair[0])] {
+                            for ((r, deep), u) in crate::level::waits_beside(own, beside, benches) {
+                                if !keep[r] || words_at(r, bench).is_empty() {
+                                    continue;
+                                }
+                                let last = ends(&kept(u, &procs, &tasks), &tasks, true);
+                                for t in kept(r, &procs, &tasks) {
+                                    level_wants.extend(last.iter().filter(|&&u| u != t).map(|&u| (deep, t, u, i)));
+                                }
+                            }
                         }
                     }
                 }
@@ -964,6 +1016,19 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
     }
     let tied = tied(&ties, rules, &[], tasks.len(), &|t| waits[t].as_slice(), &|i| rule_said(&rules[i]))?;
     tied.into_iter().for_each(|(t, w)| waits[t].push(w));
+    level_wants.sort_unstable();
+    level_wants.dedup();
+    let wants: Vec<(usize, usize)> = level_wants.iter().map(|w| (w.1, w.2)).collect();
+    // Where the other rules go round by themselves, that's what is said.
+    if let Some(kept) = (!wants.is_empty()).then(|| crate::level::without_loops(&waits, &down, &wants)).flatten() {
+        for (&(_, t, u, i), kept) in level_wants.iter().zip(kept) {
+            if kept {
+                waits[t].push(Wait { on: u, rule: i, lag: Lag::None, given: None });
+            } else {
+                gaps[i].loops += 1;
+            }
+        }
+    }
     for (t, w) in waits.into_iter().enumerate() {
         let mut w = w;
         sorted(&mut w);

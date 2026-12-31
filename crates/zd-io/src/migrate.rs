@@ -23,7 +23,7 @@ mod setup_from_the_log;
 mod trucks_shared_evenly;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 25;
+pub const ZDP_VERSION: u32 = 26;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -156,6 +156,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         from: 24,
         what: "A scenario's report may have its ramps, and a case may move one (decision 0142): an older build would refuse the report, and the case.",
+        rewrite: None,
+    },
+    Migration {
+        from: 25,
+        what: "A dependency may keep a strip's blocks level (decision 0142): an older build would refuse the row, so the schedule's check and its run.",
         rewrite: None,
     },
 ];

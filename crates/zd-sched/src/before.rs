@@ -38,6 +38,9 @@ pub struct Gaps {
     pub unplaced: usize,
     /// Pieces of ramp ground it leaves out, as a rolling ramp says when they go (0142).
     pub ramp: usize,
+    /// For blocks level: links left out as they'd make a loop with the other rules, and pieces with no bench, held by none.
+    pub loops: usize,
+    pub bare: usize,
 }
 
 /// The leaves finished first, and those that wait for them.

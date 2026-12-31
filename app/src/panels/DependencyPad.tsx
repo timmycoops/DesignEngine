@@ -456,8 +456,10 @@ function madeSaid(r: RuleLinksView, by: string): LineSaid[] {
   const gaps = r.gaps.up + r.gaps.down + r.gaps.groups;
   return [
     count,
-    ...(gaps ? [{ words: `${n(gaps)} gap${gaps === 1 ? '' : 's'} filled`, tone: 'said', title: lineGaps(r.gaps).join('; ') } as LineSaid] : []),
-    ...(r.gaps.unplaced ? [{ words: `${n(r.gaps.unplaced)} passed over`, tone: 'bad', title: lineGaps({ ...r.gaps, up: 0, down: 0, groups: 0, ramp: 0 }).join('; ') } as LineSaid] : []),
+    ...(gaps ? [{ words: `${n(gaps)} gap${gaps === 1 ? '' : 's'} filled`, tone: 'said', title: lineGaps({ ...r.gaps, unplaced: 0, ramp: 0, loops: 0, bare: 0 }).join('; ') } as LineSaid] : []),
+    ...(r.gaps.unplaced ? [{ words: `${n(r.gaps.unplaced)} passed over`, tone: 'bad', title: lineGaps({ ...r.gaps, up: 0, down: 0, groups: 0, ramp: 0, loops: 0, bare: 0 }).join('; ') } as LineSaid] : []),
+    ...(r.gaps.loops ? [{ words: `${n(r.gaps.loops)} left out`, tone: 'next', title: "They'd go round in a loop with the other lines, so the other lines come first there" } as LineSaid] : []),
+    ...(r.gaps.bare ? [{ words: `${n(r.gaps.bare)} with no bench`, tone: 'bad', title: 'Nothing says how deep they are, so nothing keeps them level' } as LineSaid] : []),
   ];
 }
 
