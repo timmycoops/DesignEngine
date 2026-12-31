@@ -55,8 +55,41 @@ impl Command for Tag {
     }
 }
 
+/// Writes ROM coal tonnes on a table's rows whose levels are the words given, as a run with a ROM stage does.
+struct Rom;
+
+#[derive(Serialize, Deserialize)]
+struct RomParams {
+    table: ObjectId,
+    levels: std::collections::BTreeMap<String, String>,
+    tonnes: f64,
+}
+
+impl Command for Rom {
+    type Params = RomParams;
+    const NAME: &'static str = "test.rom";
+
+    fn spec(&self) -> CommandSpec {
+        CommandSpec { name: Self::NAME, summary: "ROM", inputs: Vec::new(), params: Vec::new(), outputs: Vec::new() }
+    }
+
+    fn run(&self, inputs: &Inputs<'_>, p: &RomParams) -> Result<Outcome, CommandError> {
+        let object = inputs.object(p.table)?;
+        let Body::Table(t) = &object.body else { panic!("a table") };
+        let mut next = (**t).clone();
+        let on = |i: usize| p.levels.iter().all(|(l, w)| matches!(t.column(l).map(|c| &c.values), Some(ColumnValues::Text(v)) if v[i].as_deref() == Some(w)));
+        let values = ColumnValues::Number((0..t.rows()).map(|i| on(i).then_some(p.tonnes)).collect());
+        let mut column = t.columns.iter().find(|c| matches!(c.values, ColumnValues::Number(_))).expect("a number column").clone();
+        column.name = "ROM\\Coal\\tonnes".into();
+        column.values = values;
+        next.columns.push(column);
+        Ok(Outcome::new(vec![Change::revise_body(object, Body::Table(Arc::new(next)))]))
+    }
+}
+
 fn session() -> Session {
     let mut registry = Registry::with_builtins();
+    registry.register(zd_commands::Module::Design, Rom);
     registry.register(zd_commands::Module::Design, Tag);
     Session::new(registry)
 }
@@ -303,4 +336,28 @@ fn a_table_s_own_solid_says_its_table_and_node() {
     assert_eq!((found.table, found.name.as_str()), (id, "Strip 3"));
     assert_eq!(found.node, ["Pit", "3", "B2", "L"]);
     assert!(solid_table(s.project(), ids[0]).is_none(), "a design block is no table's");
+}
+
+/// The ROM tonnes a solid's Properties say (decision 0148): its leaf's, 15,000 m³ at 1.5 t/m³ on B2's L, for the only coal
+/// solid there; none for the waste beside it on the leaf, before a run has any, or once a second coal solid shares it.
+#[test]
+fn a_table_s_own_coal_solid_says_its_rom_tonnes_only_when_they_are_its_own() {
+    const ROM: f64 = 15_000.0 * 1.5;
+    let mut s = session();
+    blocks(&mut s, None);
+    let flow = dataflow(&mut s);
+    let id = take_in(&mut s, flow, "Strip 3", "copy");
+    let own = layer(&s, "Strip 3 solids");
+    let (coal, waste) = (by_name(&s, own, "3_B2_L"), by_name(&s, own, "3_B2_U-L"));
+    let rom = |s: &Session, solid| solid_table(s.project(), solid).unwrap().rom_t;
+    run(&mut s, id);
+    assert_eq!(rom(&s, coal), None, "no ROM column yet");
+
+    s.run("test.rom", json!({ "table": id, "levels": { "block": "B2", "seam": "L" }, "tonnes": ROM })).unwrap();
+    assert_eq!(rom(&s, coal), Some(ROM));
+    assert_eq!(rom(&s, waste), None, "waste on the same leaf");
+    assert_eq!(rom(&s, by_name(&s, own, "3_B1_L")), None, "another block's leaf holds none");
+
+    s.run("test.tag", json!({ "object": waste, "attributes": { "material": "coal" } })).unwrap();
+    assert_eq!((rom(&s, coal), rom(&s, waste)), (None, None), "two coal solids on the leaf");
 }

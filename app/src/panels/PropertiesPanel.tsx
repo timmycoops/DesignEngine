@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Focus, PenLine, Trash2 } from 'lucide-react';
+import { Check, Copy, PenLine } from 'lucide-react';
 import {
   type FieldRule,
   type Colouring,
@@ -14,6 +14,7 @@ import {
   type ObjectSummary,
   type SeamModel,
   solidsUnder,
+  solidVolumes,
   type SolidTable,
   solidTable,
   type StackIssue,
@@ -23,16 +24,17 @@ import {
 import { columnHelper, DataTable } from '@/design-system/DataTable';
 import { Badge } from '@/design-system/ui/badge';
 import { Button } from '@/design-system/ui/button';
-import { ScrollArea } from '@/design-system/ui/scroll-area';
-import { Choice as KitChoice, Field, FlagBadge, NumberInput, PanelButton, PanelHead, PercentSlider, quiet, type Said, SaidLine, ShownRow, ShownSection, TextButton, TextInput } from '@/design-system/kit';
+import { Choice as KitChoice, Disclosure, Field, Figure, FlagBadge, NumberInput, PanelButton, PercentSlider, quiet, type Said, SaidLine, ShownRow, ShownSection, TextButton, TextInput } from '@/design-system/kit';
 import { openItem, setTableView } from '@/workspace/tablesSide';
 import { useWorkspace } from '@/workspace/context';
+import { dockProperties } from '@/workspace/propertiesCard';
 import { cn } from 'cn';
 import { ColourDot, ColourThisButton, useColumnColours } from './ColourThis';
 import { canColour, canSeeThrough, clock, coord, fmt, kindLabel } from './format';
 import { useGoneNames } from './goneNames';
 import { ruleWords } from './tableGrid';
 import { namesOf } from './objectsOnce';
+import { checksSaid, figure, pickedOn } from './pickedWords';
 
 /**
  * The object's own 128-bit id, as 32 hex digits, with a button that copies it: what tells two objects of one name apart,
@@ -192,7 +194,7 @@ function Look({ object }: { object: ObjectSummary }) {
   const solid = object.kind === 'solid';
   const seam = object.kind === 'seam_model';
   return (
-    <ShownSection title="Look">
+    <Fold id="look" title="Look">
       {!solid && !seam && (
         <ShownRow label="Colour">
           <KitChoice<Colouring> value={look.colouring} options={['by_rl', 'layer']} labels={{ by_rl: 'By RL', layer: 'Layer colour' }} label="How it's coloured" onChange={(colouring) => setLooks([object.id], colouring, null)} />
@@ -201,7 +203,7 @@ function Look({ object }: { object: ObjectSummary }) {
       {!solid && <PercentSlider label="Opacity" value={look.opacity} onChange={(o, commit) => setLooks([object.id], null, o, commit)} />}
       <PercentSlider label="Layer opacity" value={layerOpacityOf(summary?.display, object.layer)} onChange={(o, commit) => setLayerOpacity(object.layer, o, commit)} />
       {solid && <p className="px-3 pt-0.5 text-xs text-muted-foreground">A layer's solids draw together, so they're seen through by the layer.</p>}
-    </ShownSection>
+    </Fold>
   );
 }
 
@@ -386,6 +388,59 @@ function WriteView({ w }: { w: WriteFigures }) {
   );
 }
 
+/** A mesh's own numbers and its checks one by one. */
+function MeshRows({ m }: { m: Extract<ObjectDetails['measures'], { kind: 'surface' | 'solid' }> }) {
+  return (
+    <>
+      <ShownRow label="Triangles">{fmt(m.triangles)}</ShownRow>
+      <ShownRow label="Vertices">{fmt(m.vertices)}</ShownRow>
+      <ShownRow label="Area">{fmt(m.area, 1)} m²</ShownRow>
+      {m.kind === 'solid' && <ShownRow label="Volume">{fmt(m.volume, 1)} m³</ShownRow>}
+      {m.kind === 'solid' && m.pieces.pieces > 1 && (
+        <ShownRow label="Pieces">
+          {fmt(m.pieces.pieces)}, the smallest {fmt(m.pieces.smallest_piece, m.pieces.smallest_piece < 10 ? 3 : 1)} m³
+        </ShownRow>
+      )}
+      {m.kind === 'solid' && m.pieces.cavities > 0 && (
+        <ShownRow label="Cavities">
+          {fmt(m.pieces.cavities)}, {fmt(m.pieces.cavity_volume, m.pieces.cavity_volume < 10 ? 3 : 1)} m³ in all
+        </ShownRow>
+      )}
+      <Validity v={m.validity} crossings={m.crossings} />
+    </>
+  );
+}
+
+/** What's measured first: a solid's volume and the ROM coal its table has for it, a surface's area, a string's length. */
+function Figures({ d, rom }: { d: ObjectDetails; rom: number | null }) {
+  const m = d.measures;
+  if (m.kind !== 'solid' && m.kind !== 'surface' && m.kind !== 'string') return null;
+  return (
+    <div data-slot="properties-figures" className="flex flex-wrap gap-x-6 gap-y-1 px-3 pt-2.5 pb-1">
+      {m.kind === 'solid' && (
+        <div>
+          <Figure value={figure(m.volume)}>m³</Figure>
+        </div>
+      )}
+      {m.kind === 'solid' && rom !== null && (
+        <div title="ROM coal on its leaf at the table's last run">
+          <Figure value={figure(rom)}>t ROM</Figure>
+        </div>
+      )}
+      {m.kind === 'surface' && (
+        <div>
+          <Figure value={figure(m.area)}>m²</Figure>
+        </div>
+      )}
+      {m.kind === 'string' && (
+        <div>
+          <Figure value={figure(m.plan_length)}>m in plan</Figure>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Measurements({ d }: { d: ObjectDetails }) {
   const m = d.measures;
   switch (m.kind) {
@@ -399,35 +454,18 @@ function Measurements({ d }: { d: ObjectDetails }) {
             <ShownRow label="Length (plan)">{fmt(m.plan_length, 2)} m</ShownRow>
             {m.plan_area !== null && <ShownRow label="Area (plan)">{fmt(m.plan_area, 1)} m²</ShownRow>}
           </ShownSection>
-          <ShownSection title="Vertices">
+          <Fold id="vertices" title="Each vertex" small={fmt(m.points.length)}>
             <Vertices points={m.points} closed={m.closed} />
-          </ShownSection>
+          </Fold>
         </>
       );
+    // A mesh's faults are said, and its figures are at the top; the rest is under Mesh and history.
     case 'surface':
     case 'solid':
       return (
         <>
-          <ShownSection title={m.kind === 'solid' ? 'Solid' : 'Surface'}>
-            <ShownRow label="Triangles">{fmt(m.triangles)}</ShownRow>
-            <ShownRow label="Vertices">{fmt(m.vertices)}</ShownRow>
-            <ShownRow label="Area">{fmt(m.area, 1)} m²</ShownRow>
-            {m.kind === 'solid' && <ShownRow label="Volume">{fmt(m.volume, 1)} m³</ShownRow>}
-            {m.kind === 'solid' && m.pieces.pieces > 1 && (
-              <ShownRow label="Pieces">
-                {fmt(m.pieces.pieces)}, the smallest {fmt(m.pieces.smallest_piece, m.pieces.smallest_piece < 10 ? 3 : 1)} m³
-              </ShownRow>
-            )}
-            {m.kind === 'solid' && m.pieces.cavities > 0 && (
-              <ShownRow label="Cavities">
-                {fmt(m.pieces.cavities)}, {fmt(m.pieces.cavity_volume, m.pieces.cavity_volume < 10 ? 3 : 1)} m³ in all
-              </ShownRow>
-            )}
-            <Validity v={m.validity} crossings={m.crossings} />
-            {m.crossings && m.crossings.pairs > 0 && <CrossingSites crossings={m.crossings} />}
-            {m.crossings && m.crossings.thin > 0 && <ThinSites crossings={m.crossings} />}
-          </ShownSection>
-          {m.kind === 'solid' && <OpenCut />}
+          {m.crossings && m.crossings.pairs > 0 && <CrossingSites crossings={m.crossings} />}
+          {m.crossings && m.crossings.thin > 0 && <ThinSites crossings={m.crossings} />}
         </>
       );
     case 'grid': {
@@ -594,12 +632,13 @@ function kindCounts(objects: ObjectSummary[]): string {
 const MOST_LISTED = 200;
 
 /**
- * Several selected: how many of each kind and on which layers, where they are together, how they look, numbering
- * for the strings among them, and a list where a click selects one alone. Zoom to and delete take all of them.
+ * Several picked: what the solids among them hold in all and how many there are, a list with each one's volume where a
+ * click picks one alone, then where they are together and how they look. Zoom to and delete take all of them.
  */
-function SelectionProperties({ objects }: { objects: ObjectSummary[] }) {
+function SelectionProperties({ objects, buttons }: { objects: ObjectSummary[]; buttons?: ReactNode }) {
   const { summary, select, run, setLooks, zoomTo } = useWorkspace();
   const [box, setBox] = useState<[Vec3, Vec3] | null>(null);
+  const [held, setHeld] = useState<Awaited<ReturnType<typeof solidVolumes>> | null>(null);
   const ids = objects.map((o) => o.id);
   // Changes when what's selected does, or any of it is revised, without a key as long as the selection.
   const key = `${objects.length}:${objects.reduce((sum, o) => sum + o.revision, 0)}:${ids[0]}:${ids.at(-1)}`;
@@ -609,6 +648,10 @@ function SelectionProperties({ objects }: { objects: ObjectSummary[] }) {
     objectsBounds(ids)
       .then((b) => live && setBox(b))
       .catch(() => live && setBox(null));
+    setHeld(null);
+    solidVolumes(ids, MOST_LISTED)
+      .then((h) => live && setHeld(h))
+      .catch(() => live && setHeld(null));
     return () => {
       live = false;
     };
@@ -622,120 +665,129 @@ function SelectionProperties({ objects }: { objects: ObjectSummary[] }) {
   const colourings = new Set(coloured.map((o) => lookOf(summary?.display, o.id).colouring));
   const solids = objects.filter((o) => o.kind === 'solid');
 
+  const oneKind = objects.every((o) => o.kind === objects[0].kind) ? kindLabel[objects[0].kind] : null;
+  const layerList = [...perLayer].map(([id, n]) => `${layerNames.get(id) ?? id} (${fmt(n)})`);
+
   return (
-    <ScrollArea className="h-full">
-      <div className="flex items-center gap-2 border-b px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium" title={kindCounts(objects)}>
-          {fmt(objects.length)} selected
-        </span>
-        <Button variant="ghost" size="icon-sm" title="Zoom to them (F)" onClick={() => zoomTo(ids)}>
-          <Focus />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          title={`Delete all ${fmt(objects.length)} (one undo brings them back)`}
-          onClick={async () => (await run('object.delete_many', { objects: ids })) && select(null)}
-        >
-          <Trash2 />
-        </Button>
-      </div>
-      <ShownSection title="Selection">
-        <ShownRow label="What">{kindCounts(objects)}</ShownRow>
-        <ShownRow label={perLayer.size === 1 ? 'Layer' : 'Layers'}>
-          <span title={[...perLayer].map(([id, n]) => `${layerNames.get(id) ?? id} (${fmt(n)})`).join('\n')}>
-            {[...perLayer].map(([id, n]) => (perLayer.size === 1 ? layerNames.get(id) : `${layerNames.get(id)} (${fmt(n)})`)).join(', ')}
-          </span>
-        </ShownRow>
-        {box && (
-          <>
-            <ShownRow label="Easting">
-              {coord(box[0][0])} to {coord(box[1][0])}
-            </ShownRow>
-            <ShownRow label="Northing">
-              {coord(box[0][1])} to {coord(box[1][1])}
-            </ShownRow>
-            <ShownRow label="RL">
-              {coord(box[0][2])} to {coord(box[1][2])}
-            </ShownRow>
-          </>
-        )}
-      </ShownSection>
-      {seeThrough.length > 0 && (
-        <ShownSection title="Look">
-          {coloured.length > 0 && (
-            <div className="grid grid-cols-[7.5rem_1fr] items-center gap-2 px-3 py-0.5 text-xs">
-              <span className="text-muted-foreground">Colour</span>
-              <span>
-                <KitChoice<Colouring | 'mixed'>
-                  label={`How the ${fmt(coloured.length)} surfaces and grids among them are coloured`}
-                  value={colourings.size === 1 ? [...colourings][0] : 'mixed'}
-                  options={['by_rl', 'layer']}
-                  labels={{ by_rl: 'By RL', layer: 'Layer colour' }}
-                  onChange={(colouring) => colouring !== 'mixed' && setLooks(coloured.map((o) => o.id), colouring, null)}
-                />
-              </span>
+    <>
+      <PickedHead name={`${fmt(objects.length)} picked`} buttons={buttons} />
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div data-slot="properties-figures" className="flex flex-wrap gap-x-6 gap-y-1 px-3 pt-2.5 pb-1">
+          {solids.length > 0 && (
+            <div>
+              <Figure value={held ? figure(held.total) : '…'} under>
+                m³ in all
+              </Figure>
             </div>
           )}
-          <PercentSlider
-            label="Opacity"
-            value={lookOf(summary?.display, seeThrough[0].id).opacity}
-            onChange={(o, commit) => setLooks(seeThrough.map((x) => x.id), null, o, commit)}
-          />
-          {seeThrough.length < objects.length && <p className="px-3 pt-0.5 text-xs text-muted-foreground">Solids and strings are seen through by their layers: right-click a layer in the tree.</p>}
-        </ShownSection>
-      )}
-      {solids.length > 0 && (
-        <ShownSection title="Solids">
-          <SolidsUnder solids={solids} />
-        </ShownSection>
-      )}
-      <ShownSection title="Each">
-        {objects.slice(0, MOST_LISTED).map((o) => (
-          <button
-            key={o.id}
-            type="button"
-            className="grid w-full grid-cols-[7.5rem_1fr] gap-2 px-3 py-0.5 text-left text-xs hover:bg-accent"
-            title="Select this one alone"
-            onClick={() => select(o.id)}
-          >
-            <span className="text-muted-foreground">{kindLabel[o.kind]}</span>
-            <span className="min-w-0 truncate">{o.name}</span>
-          </button>
-        ))}
-        {objects.length > MOST_LISTED && <p className="px-3 py-0.5 text-xs text-muted-foreground">and {fmt(objects.length - MOST_LISTED)} more</p>}
-      </ShownSection>
-    </ScrollArea>
+          <div title={layerList.join('\n')}>
+            <Figure value={fmt(objects.length)} under>
+              {pickedOn(objects, oneKind, (id) => layerNames.get(id) ?? id)}
+            </Figure>
+          </div>
+        </div>
+        {!oneKind && (
+          <ShownRow label="What" className={LINED}>
+            {kindCounts(objects)}
+          </ShownRow>
+        )}
+        {perLayer.size > 1 && (
+          <ShownRow label="Layers" className={LINED}>
+            <span title={layerList.join('\n')}>{layerList.join(', ')}</span>
+          </ShownRow>
+        )}
+        <div className="border-b py-2" data-slot="properties-each">
+          {objects.slice(0, MOST_LISTED).map((o, k) => (
+            <button key={o.id} type="button" className="flex w-full items-baseline gap-3 px-3 py-1 text-left hover:bg-accent" title="Pick this one alone" onClick={() => select(o.id)}>
+              <span className="min-w-0 flex-1 truncate">{o.name}</span>
+              <span className="shrink-0 text-muted-foreground tabular-nums">{held?.each[k] != null ? `${figure(held.each[k])} m³` : oneKind ? '' : kindLabel[o.kind]}</span>
+            </button>
+          ))}
+          {objects.length > MOST_LISTED && <p className="px-3 py-0.5 text-muted-foreground">and {fmt(objects.length - MOST_LISTED)} more</p>}
+        </div>
+        {box && (
+          <Fold id="where" title="Where they are">
+            <ShownRow label="Easting" className={LINED}>
+              {coord(box[0][0])} to {coord(box[1][0])}
+            </ShownRow>
+            <ShownRow label="Northing" className={LINED}>
+              {coord(box[0][1])} to {coord(box[1][1])}
+            </ShownRow>
+            <ShownRow label="RL" className={LINED}>
+              {coord(box[0][2])} to {coord(box[1][2])}
+            </ShownRow>
+          </Fold>
+        )}
+        {seeThrough.length > 0 && (
+          <Fold id="look" title="Look">
+            {coloured.length > 0 && (
+              <div className="grid grid-cols-[7.5rem_1fr] items-center gap-2 px-3 py-0.5 text-xs">
+                <span className="text-muted-foreground">Colour</span>
+                <span>
+                  <KitChoice<Colouring | 'mixed'>
+                    label={`How the ${fmt(coloured.length)} surfaces and grids among them are coloured`}
+                    value={colourings.size === 1 ? [...colourings][0] : 'mixed'}
+                    options={['by_rl', 'layer']}
+                    labels={{ by_rl: 'By RL', layer: 'Layer colour' }}
+                    onChange={(colouring) => colouring !== 'mixed' && setLooks(coloured.map((o) => o.id), colouring, null)}
+                  />
+                </span>
+              </div>
+            )}
+            <PercentSlider
+              label="Opacity"
+              value={lookOf(summary?.display, seeThrough[0].id).opacity}
+              onChange={(o, commit) => setLooks(seeThrough.map((x) => x.id), null, o, commit)}
+            />
+            {seeThrough.length < objects.length && <p className="px-3 pt-0.5 text-xs text-muted-foreground">Solids and strings are seen through by their layers: right-click a layer in the tree.</p>}
+          </Fold>
+        )}
+        {solids.length > 0 && (
+          <Fold id="under" title="Keep only the small ones">
+            <SolidsUnder solids={solids} />
+          </Fold>
+        )}
+        <div className="flex gap-4 px-3 py-2">
+          <TextButton title="Zoom to them (F)" onClick={() => zoomTo(ids)}>
+            Zoom to them
+          </TextButton>
+          <TextButton tone="danger" title={`Delete all ${fmt(objects.length)} (one undo brings them back)`} onClick={async () => (await run('object.delete_many', { objects: ids })) && select(null)}>
+            Delete them
+          </TextButton>
+        </div>
+      </div>
+    </>
   );
 }
 
-/**
- * Properties (decision 0076): what's picked, under a head saying so, as every panel has. It shows only; a command on
- * what's picked is a tool.
- */
-/**
- * One of a table's own solids says its table and node (decision 0114, point 8): `In Reserves Base: Pit › 3 › B1 › U`, with
- * Open in the table, its grid on the Tables side following the pick to the solid's leaf.
- */
-function InTable({ solid, revision }: { solid: string; revision: number }) {
-  const { openTool } = useWorkspace();
-  const [found, setFound] = useState<SolidTable | null>(null);
+/** The table a solid belongs to, its node there and the ROM coal on it; null for a solid of no table's. */
+function useSolidTable(solid: string | null, revision: number): SolidTable | null {
+  const [found, setFound] = useState<{ of: string; table: SolidTable | null } | null>(null);
   useEffect(() => {
+    if (!solid) return;
     let live = true;
     void solidTable(solid)
-      .then((t) => live && setFound(t))
+      .then((table) => live && setFound({ of: solid, table }))
       .catch(() => live && setFound(null));
     return () => {
       live = false;
     };
   }, [solid, revision]);
-  if (!found) return null;
+  return found && found.of === solid ? found.table : null;
+}
+
+/**
+ * One of a table's own solids says its table and node (decision 0114, point 8): `Reserves Base: Pit › 3 › B1 › U`, with
+ * Open in the table, its grid on the Tables side following the pick to the solid's leaf.
+ */
+function InTable({ found }: { found: SolidTable }) {
+  const { openTool } = useWorkspace();
   const node = found.node.join(' › ');
   return (
-    <div className="grid grid-cols-[7.5rem_1fr] items-start gap-2 px-3 py-0.5 text-xs" data-slot="solid-table" data-table={found.table} data-node={node}>
+    <div className={cn('grid items-start gap-2 px-3 py-0.5', LINED)} data-slot="solid-table" data-table={found.table} data-node={node}>
       <span className="text-muted-foreground">Table</span>
       <span className="min-w-0 break-words">
-        In {found.name}
+        {found.name}
         {node && `: ${node}`}
         <br />
         <TextButton
@@ -755,23 +807,41 @@ function InTable({ solid, revision }: { solid: string; revision: number }) {
   );
 }
 
+/** Properties docked at the side (decision 0148): what's picked, as the card over the view shows it, there with nothing picked too. */
 export function PropertiesPanel() {
   return (
-    <div className="flex h-full flex-col">
-      <PanelHead line="What's picked: name, look, measures, history" more="What's picked: its name, look, attributes, measures and history. Properties shows only. A command on what's picked is a tool on the ribbon; renaming is here, and Delete." />
-      <div className="min-h-0 flex-1">
-        <PickedProperties />
-      </div>
+    <div className="flex h-full flex-col text-xs" data-slot="properties-docked">
+      <PickedProperties
+        buttons={
+          <PanelButton row variant="ghost" data-slot="properties-undock" title="Back over the view, only while something is picked" onClick={() => dockProperties(false)}>
+            Undock
+          </PanelButton>
+        }
+      />
+    </div>
+  );
+}
+
+/** What's picked, by name, and the buttons of where it's shown. */
+function PickedHead({ name, buttons, children }: { name: string; buttons?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="flex h-10 shrink-0 items-center gap-1 border-b pr-1.5 pl-3" data-slot="properties-head" data-name={name}>
+      {children ?? (
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={name}>
+          {name}
+        </span>
+      )}
+      {buttons}
     </div>
   );
 }
 
 /**
- * The selected object: name (editable), layer, measurements, validity, attributes and history. Several selected show
- * together. Show only (the Schedule side, decision 0123, SS5): the name as it is and no Delete, which stay on Design,
- * laid out in the page's own scroll, with `onEdit` offered as Edit in Design.
+ * What's picked (decision 0148): its name, its volume first, then its layer, table, material, RL and checks, and the rest
+ * folded. The same on the card over the view, docked at the side and on the Schedule side, where it's shown only (decision
+ * 0123, SS5): the name as it is and no Delete, in the page's own scroll, with `onEdit` offered as Edit in Design.
  */
-export function PickedProperties({ showOnly = false, onEdit }: { showOnly?: boolean; onEdit?: () => void } = {}) {
+export function PickedProperties({ showOnly = false, onEdit, buttons }: { showOnly?: boolean; onEdit?: () => void; buttons?: ReactNode } = {}) {
   const { summary, selected, selection, run, select } = useWorkspace();
   const several = useMemo(() => {
     if (selection.length < 2) return null;
@@ -780,6 +850,7 @@ export function PickedProperties({ showOnly = false, onEdit }: { showOnly?: bool
   }, [summary, selection]);
   const object = summary?.objects.find((o) => o.id === selected);
   const colours = useColumnColours((name) => ({ from: 'solid', name }));
+  const found = useSolidTable(object?.kind === 'solid' ? object.id : null, object?.revision ?? 0);
   const [details, setDetails] = useState<ObjectDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -802,8 +873,14 @@ export function PickedProperties({ showOnly = false, onEdit }: { showOnly?: bool
 
   useEffect(() => setName(object?.name ?? ''), [object?.id, object?.name]);
 
-  if (several && several.length > 1) return <SelectionProperties objects={several} />;
-  if (!object) return <p className="p-3 text-xs text-muted-foreground">Select an object in the viewport or the layer tree. Ctrl-click or Shift-drag a box to select several.</p>;
+  if (several && several.length > 1) return <SelectionProperties objects={several} buttons={buttons} />;
+  if (!object)
+    return (
+      <>
+        <PickedHead name="Properties" buttons={buttons} />
+        <p className="p-3 text-muted-foreground">Pick something in the view. Ctrl-click or Shift-drag a box for several.</p>
+      </>
+    );
 
   const rename = () => {
     const next = name.trim();
@@ -813,74 +890,93 @@ export function PickedProperties({ showOnly = false, onEdit }: { showOnly?: bool
   const current = details?.id === object.id ? details : null;
   // A row carries only the attributes the app reads by name; the details have them all.
   const attributes = Object.entries(current?.attributes ?? object.attributes);
+  const material = attributes.find(([key]) => key.toLowerCase() === 'material')?.[1];
+  const mesh = current && (current.measures.kind === 'solid' || current.measures.kind === 'surface') ? current.measures : null;
+  const checks = mesh && checksSaid(mesh.validity, mesh.kind === 'solid');
+  const revisions = current?.history.length ?? object.revision;
 
-  const Frame = showOnly ? ShowOnlyFrame : ScrollFrame;
+  const Frame = showOnly ? ShowOnlyFrame : PickedFrame;
   return (
-    <Frame>
-      <div className="flex items-center gap-2 border-b px-3 py-2" data-slot="properties-head" data-name={object.name}>
-        <Badge variant="secondary">{kindLabel[object.kind]}</Badge>
-        {showOnly ? (
-          <span className="min-w-0 flex-1 truncate text-sm font-medium" title={object.name}>
-            {object.name}
-          </span>
-        ) : (
-        <TextInput
-          className="flex-1 text-sm font-medium"
-          value={name}
-          label="Name"
-          onChange={setName}
-          onBlur={rename}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur();
-            if (e.key === 'Escape') {
-              // The name put back is this press: it doesn't go on to clear the selection (decision 0080).
-              e.preventDefault();
-              setName(object.name);
-              e.currentTarget.blur();
-            }
-          }}
-        />
-        )}
-        {onEdit && (
-          <PanelButton onClick={onEdit} title="To Design with this picked, the camera as it is; back here, the date where it was" data-slot="edit-in-design">
-            <PenLine className="size-3" /> Edit in Design
-          </PanelButton>
-        )}
-        {!showOnly && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          title="Delete (undo brings it back)"
-          onClick={async () => (await run('object.delete', { object: object.id })) && select(null)}
+    <Frame
+      head={
+        <PickedHead
+          name={object.name}
+          buttons={
+            <>
+              {onEdit && (
+                <PanelButton onClick={onEdit} title="To Design with this picked, the camera as it is; back here, the date where it was" data-slot="edit-in-design">
+                  <PenLine className="size-3" /> Edit in Design
+                </PanelButton>
+              )}
+              {buttons}
+            </>
+          }
         >
-          <Trash2 />
-        </Button>
+          {showOnly ? undefined : (
+            <TextInput
+              className="-ml-2 min-w-0 flex-1 border-transparent bg-transparent text-sm font-semibold hover:border-border focus-visible:border-ring"
+              value={name}
+              label="Name"
+              onChange={setName}
+              onBlur={rename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+                if (e.key === 'Escape') {
+                  // The name put back is this press: it doesn't go on to clear the selection (decision 0080).
+                  e.preventDefault();
+                  setName(object.name);
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+          )}
+        </PickedHead>
+      }
+    >
+      {current && <Figures d={current} rom={found?.rom_t ?? null} />}
+      <div className="border-b py-2">
+        {object.kind !== 'solid' && (
+          <ShownRow label="Kind" className={LINED}>
+            {kindLabel[object.kind]}
+          </ShownRow>
+        )}
+        <ShownRow label="Layer" className={LINED}>
+          {current?.layer ?? '…'}
+        </ShownRow>
+        {found && <InTable found={found} />}
+        {material !== undefined && (
+          <ShownRow label="Material" className={LINED}>
+            {String(material)}
+          </ShownRow>
+        )}
+        {current?.bounds && (
+          <ShownRow label="RL" className={LINED}>
+            {coord(current.bounds[0][2])} to {coord(current.bounds[1][2])}
+          </ShownRow>
+        )}
+        {checks && (
+          <ShownRow label="Checks" className={LINED}>
+            <span data-slot="properties-checks" data-ok={checks.ok} className={checks.ok ? 'text-ok' : mesh.validity.non_self_intersecting === null ? '' : 'text-destructive'} title={checks.text}>
+              {checks.text}
+            </span>
+          </ShownRow>
         )}
       </div>
-      <ShownSection title="Object">
-        <ShownRow label="Layer">{current?.layer ?? '…'}</ShownRow>
-        <ShownRow label="Revision">{object.revision}</ShownRow>
-        {object.kind === 'solid' && <InTable solid={object.id} revision={object.revision} />}
-        <IdField id={object.id} />
-        {current?.bounds && (
-          <>
-            <ShownRow label="Easting">
-              {coord(current.bounds[0][0])} to {coord(current.bounds[1][0])}
-            </ShownRow>
-            <ShownRow label="Northing">
-              {coord(current.bounds[0][1])} to {coord(current.bounds[1][1])}
-            </ShownRow>
-            <ShownRow label="RL">
-              {coord(current.bounds[0][2])} to {coord(current.bounds[1][2])}
-            </ShownRow>
-          </>
-        )}
-      </ShownSection>
-      {(object.drawn || object.kind === 'seam_model') && <Look object={object} />}
-      {error && <p className="px-3 py-2 text-xs text-destructive">{error}</p>}
+      {error && <p className="px-3 py-2 text-destructive">{error}</p>}
       {current && <Measurements d={current} />}
+      {current?.bounds && (
+        <Fold id="where" title="Where it is">
+          <ShownRow label="Easting" className={LINED}>
+            {coord(current.bounds[0][0])} to {coord(current.bounds[1][0])}
+          </ShownRow>
+          <ShownRow label="Northing" className={LINED}>
+            {coord(current.bounds[0][1])} to {coord(current.bounds[1][1])}
+          </ShownRow>
+        </Fold>
+      )}
+      {(object.drawn || object.kind === 'seam_model') && <Look object={object} />}
       {attributes.length > 0 && (
-        <ShownSection title="Attributes">
+        <Fold id="attributes" title="Attributes" small={fmt(attributes.length)}>
           {attributes.map(([key, value]) => (
             <ShownRow key={key} label={key} className="group">
               {object.kind === 'solid' && <ColourDot colour={colours.dot(key, value, true)} />}
@@ -888,31 +984,70 @@ export function PickedProperties({ showOnly = false, onEdit }: { showOnly?: bool
               {object.kind === 'solid' && <ColourThisButton by={{ from: 'solid', name: key }} name={key} className={cn('ml-1 align-middle opacity-0 group-hover:opacity-100 focus:opacity-100', colours.on(key) && 'opacity-100')} />}
             </ShownRow>
           ))}
-        </ShownSection>
+        </Fold>
       )}
-      {current && (
-        <ShownSection title="History">
-          {[...current.history].reverse().map((h) => (
-            <ShownRow key={h.revision} label={`Revision ${h.revision}`}>
-              <span title={`run ${h.run}`}>
-                {h.command ?? 'earlier session'}
-                {h.at_unix_ms !== null && <span className="text-muted-foreground"> · {clock(h.at_unix_ms)}</span>}
-              </span>
-            </ShownRow>
-          ))}
-        </ShownSection>
+      <Fold id="history" title={mesh ? 'Mesh and history' : 'History'} small={`${fmt(revisions)} revision${revisions === 1 ? '' : 's'}`}>
+        {mesh && <MeshRows m={mesh} />}
+        <IdField id={object.id} />
+        {[...(current?.history ?? [])].reverse().map((h) => (
+          <ShownRow key={h.revision} label={`Revision ${h.revision}`}>
+            <span title={`run ${h.run}`}>
+              {h.command ?? 'earlier session'}
+              {h.at_unix_ms !== null && <span className="text-muted-foreground"> · {clock(h.at_unix_ms)}</span>}
+            </span>
+          </ShownRow>
+        ))}
+      </Fold>
+      {object.kind === 'solid' && <OpenCut />}
+      {!showOnly && (
+        <div className="px-3 py-2">
+          <TextButton tone="danger" title="Delete (undo brings it back)" onClick={async () => (await run('object.delete', { object: object.id })) && select(null)}>
+            Delete it
+          </TextButton>
+        </div>
       )}
     </Frame>
   );
 }
 
-function ScrollFrame({ children }: { children: ReactNode }) {
-  return <ScrollArea className="h-full">{children}</ScrollArea>;
+/** The labels of the first rows lined up closer than a section's, so a table's node has the room. */
+const LINED = 'grid-cols-[4.5rem_1fr]';
+
+/** The folds open, kept as picks change and between the card and the side. */
+const unfolded = new Set<string>();
+
+/** A part of what's picked that's folded until it's wanted, how many it holds beside its name. */
+function Fold({ id, title, small, children }: { id: string; title: string; small?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(() => unfolded.has(id));
+  const toggle = () => {
+    if (open) unfolded.delete(id);
+    else unfolded.add(id);
+    setOpen(!open);
+  };
+  return (
+    <div className="border-b">
+      <Disclosure open={open} onToggle={toggle} slot="properties-fold-part" data-part={id} className="w-full px-3 py-2">
+        {title}
+        {small && <span className="ml-1.5 tabular-nums opacity-80">{small}</span>}
+      </Disclosure>
+      {open && <div className="pb-2">{children}</div>}
+    </div>
+  );
 }
 
-function ShowOnlyFrame({ children }: { children: ReactNode }) {
+function PickedFrame({ head, children }: { head: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      {head}
+      <div className="min-h-0 flex-1 overflow-auto">{children}</div>
+    </>
+  );
+}
+
+function ShowOnlyFrame({ head, children }: { head: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col" data-slot="properties" data-show-only="yes">
+      {head}
       {children}
     </div>
   );

@@ -67,6 +67,8 @@ import { checkRamp } from './rampCheck';
 import { checkRampStart } from './rampStartCheck';
 import { checkSelect } from './selectCheck';
 import { checkFirstMinute } from './firstMinuteCheck';
+import { checkProperties } from './propertiesCheck';
+import { openCard } from '../workspace/propertiesCard';
 import { checkLod } from './lodCheck';
 import { checkShell } from './shellCheck';
 import { checkWorkflow } from './workflowCheck';
@@ -128,7 +130,7 @@ export async function runChecks(
       results.lod = await checkLod(viewport, config.lod, log, show);
     } else if (config.section_guide) {
       results.section_guide = await checkSectionGuide(viewport, log, show, section, strings, !!config.pictures);
-    } else if (config.pictures && !config.first_minute && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.plant && !config.washability && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend && !config.dumps && !config.hauls && !config.costs && !config.colours && !config.colours_on && !config.trucks && !config.deadheads && config.rolling_ramps === null && !config.cases && !config.reports && !config.report_pictures && !config.compare) {
+    } else if (config.pictures && !config.first_minute && !config.properties && !config.shell && !config.dataflow && !config.case && !config.fields && !config.library && !config.ranges && !config.analyse && !config.checks && !config.plant && !config.washability && !config.take_in_again && !config.csv_mapping && !config.ready && !config.schedule && !config.play && !config.path_pad && !config.release_logic && !config.dependency_pad && !config.blend && !config.dumps && !config.hauls && !config.costs && !config.colours && !config.colours_on && !config.trucks && !config.deadheads && config.rolling_ramps === null && !config.cases && !config.reports && !config.report_pictures && !config.compare) {
       const take = config.palettes ? takePalettePictures : takePictures;
       results.pictures = await take(viewport, config.surfaces, config.strings, log, show);
     } else if (config.design_lines) {
@@ -187,6 +189,8 @@ export async function runChecks(
       results.reports = await checkReports(viewport, config.reports, log, show, dock, !!config.pictures);
     } else if (config.release_logic) {
       results.release_logic = await checkRelease(viewport, config.release_logic, log, show, dock, pick, !!config.pictures);
+    } else if (config.properties) {
+      results.properties = await checkProperties(viewport, config.properties, log, show, dock, pick, !!config.pictures);
     } else if (config.first_minute) {
       results.first_minute = await checkFirstMinute(viewport, config.first_minute, log, show, dock, !!config.pictures);
     } else if (config.path_pad) {
@@ -631,9 +635,8 @@ async function checkCut(viewport: Viewport, log: (line: string) => void, show: S
     under_1000_m3: small.length,
   };
 
-  // Properties no longer cuts: it points to the panel.
-  [...document.querySelectorAll('.dv-tab')].find((t) => t.textContent?.trim() === 'Properties')?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
-  [...document.querySelectorAll('.dv-tab')].find((t) => t.textContent?.trim() === 'Properties')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  // Properties no longer cuts: it points to the panel, from the card over the view with the panel's tool still open.
+  openCard();
   await wait(500);
   const properties = document.body.textContent?.includes('Cut it, or slice it into strips, in') ?? false;
   const result = { panel_opened_from_toolbar: !!open, pit_picked_after_making: pickedAfterMaking.includes('Picked (1)'), between, sliced, joined, cut: { typed_rl: typedRl, ms: cutMs, parts }, seams, benches, blocks, properties_points_to_the_panel: properties };

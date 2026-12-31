@@ -334,6 +334,15 @@
   max-width: calc(100% - 16px);
 }
 
+/* What's picked is on a card or its tag at the top right (decision 0148): a bar too wide for both goes onto a second line. */
+.view-panel:has([data-slot='properties-card']) .view-bar {
+  max-width: calc(100% - 344px);
+}
+
+.view-panel:has([data-slot='properties-tag']) .view-bar {
+  max-width: calc(100% - 264px);
+}
+
 @container (max-height: 340px) {
   .view-bar[data-section='open'] {
     left: 264px;

@@ -344,7 +344,7 @@ export const TOOLS: readonly Tool[] = [
   { key: 'move:mirror', stage: 'always', label: 'Mirror', tip: 'Mirrors what is picked across a line clicked in plan.', icon: 'mirror', panel: 'move', mode: 'mirror', command: 'object.transform', step: { takes: 'the objects picked' } },
   { key: 'workflow', stage: 'always', label: 'Workflow', tip: 'saved steps run again in one go, drawn as nodes and wires, captured from the Run log or added from the tool panels', icon: 'workflow', panel: 'workflow' },
   { key: 'layers', stage: 'always', label: 'Layers', tip: 'the layer tree: show, hide, select and arrange', panel: 'layers' },
-  { key: 'properties', stage: 'always', label: 'Properties', tip: "what's picked: its name, layer, attributes and measures", panel: 'properties' },
+  { key: 'properties', stage: 'always', label: 'Properties', tip: "what's picked, over the view: its name, volume, layer, checks and attributes", panel: 'properties' },
   { key: 'runlog', stage: 'always', label: 'Run log', tip: 'every run, what it made and what it said', panel: 'runlog' },
   { key: 'panels.hide', stage: 'always', label: 'Hide every panel, or bring them back', tip: 'The view fills the window', shortcut: '`', action: 'panels.hide' },
   { key: 'panels.reset', stage: 'always', label: 'Reset layout', tip: 'Puts the panels back where they start', action: 'panels.reset' },

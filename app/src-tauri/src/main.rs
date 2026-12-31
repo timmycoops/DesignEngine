@@ -197,6 +197,7 @@ fn main() {
             commands::stage_layer_solids,
             commands::objects_bounds,
             commands::solids_under,
+            commands::solid_volumes,
             commands::check_slice,
             commands::check_cut_by_polygons,
             commands::check_cut_by_seams,

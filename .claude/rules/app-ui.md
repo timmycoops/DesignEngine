@@ -26,8 +26,12 @@ changes the map here first, in its own decision.
 - **Design:** five groups (Strings, Walls, Surfaces, Solids, Geology), each tool in one group, with
   Move, Rotate, Mirror and Delete at the end of every row. On the left, the layers, face designs, seam models and
   workflows. In the middle, the view, its view bar, what tools work on at its foot, and documents opened over it (Face
-  design, a workflow). On the right, the one tool slot, chosen by the ribbon with no tool list of its own, and
-  Properties under it. Under the view, the Objects table and the Run log.
+  design, a workflow). On the right, the one tool slot, chosen by the ribbon with no tool list of its own. Under the view, the
+  Objects table and the Run log.
+- **Properties is a card over the top right of the view while something's picked** (0148, `workspace/propertiesCard.ts`,
+  `PropertiesCard.tsx`): the view never changes size for it. Fold, or a tool opening, leaves a tag with the pick's name; Dock keeps
+  it at the side, where a tool takes its place and gives it back. The card, the docked panel and the Schedule side's are one
+  `PickedProperties`: the volume first, a line of checks, and the rest in folds (`Fold`), kept from pick to pick.
 - **Tables:** one panel filling the window (`TablesSidePanel`, `tables` in `PANELS`), itself a dock
   of tabs (0117, decision 4: a nested `DockviewReact`, ids in `panels/tableTabs.ts`). The Tables tab (fixed, no close)
   holds the front screen, the library and the schedule; a table opened is a tab of its own (`table:<id>`), opened again
@@ -244,7 +248,7 @@ The shell is docks round the view (`docs/decisions/0076-docks-and-workflow-tabs.
 plan" tab): the layer tree on the left, a row a layer saying what's on it by kind and never a row an object (a table's own layer marked as that table's, 0110), what isn't
 drawn (face designs, workflows, parameter tables, dataflows, reserves tables) found in its own tab's list with Rename and
 Delete there, an object hidden or shown from the view's right-click in Select, and found by name in the Objects table
-(`docs/decisions/0087-layers-only.md`); on the right one tool slot, a tool at a time, over Properties (`dock: 'inspector'`;
+(`docs/decisions/0087-layers-only.md`); on the right one tool slot, a tool at a time, in the place of Properties where it's docked (`dock: 'inspector'`, 0148;
 a tool asked for closes the one before it, and its tab is named for the tool, decision 0108),
 one results dock under the view (the Run log, and Tables: the Objects table, or any table picked at its head;
 Face design and the workflow, its canvas beside its steps, open over the view as documents, `dock: 'document'`; the Dataflow and Setup tabs are gone into the Reserves case tab, 0105 workstream 7, and a
@@ -306,8 +310,8 @@ till it's left), `Check` (a tick, its words beside it as children), `PanelButton
 `FlagBadge` and `PercentSlider` (what a panel shows and doesn't edit, as Properties), and `KitDialog` with `DialogList`
 (every dialog's frame: title, a line, buttons at the foot). **What a run, save or edit did is said one way**: a `Said`
 (`ok`, `warning`, `refused`, `quiet`, or `saidOf(reply)`), drawn by `SaidLine`, beside the button, never a colour a
-panel picks; a run's notes are `RunResult`'s. Every panel has its head line, Layers, Properties and the Run log
-included; the Tables panel's head is its bar, the table picked first.
+panel picks; a run's notes are `RunResult`'s. Every panel has its head line, Layers and the Run log
+included (Properties has what's picked, by name); the Tables panel's head is its bar, the table picked first.
 
 
 ## Hidden objects and how they look

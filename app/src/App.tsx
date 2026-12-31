@@ -103,6 +103,7 @@ import type { ToolUse } from './workspace/ToolMenu';
 import { solidsWorkedOn, type WorksOn } from './panels/worksOn';
 import { onLook } from './viewport/look';
 import { datesSaid } from './panels/format';
+import { onceEach } from './panels/pickedWords';
 
 interface Status {
   text: string;
@@ -575,6 +576,8 @@ export default function App() {
     // Asked for by a key or Find a command over the start page: it opens on an empty project, never behind the page.
     setStarting(false);
     if (dockRef.current) showPanel(dockRef.current, panel);
+    // Properties is what's picked, over the view: with nothing picked there's nothing to open (decision 0148).
+    if (panel === 'properties' && selectionRef.current.length === 0 && !dockRef.current?.getPanel('properties')) setStatus({ text: 'Pick something in the view: its properties come up over it' });
     setToolAsk((was) => ({ panel, mode, n: (was?.n ?? 0) + 1 }));
   }, []);
   // The case and block the Reserves case tab follows (decision 0081's column; the Dataflow tab's until the Reserves case
@@ -656,8 +659,7 @@ export default function App() {
   const viewportMounted = useCallback(() => setHostMounted(true), []);
 
   const setSelection = useCallback((ids: string[]) => {
-    // Once each, where it was last: the last is the one a panel showing one takes.
-    const once = ids.filter((id, k) => ids.lastIndexOf(id) === k);
+    const once = onceEach(ids);
     selectionRef.current = once;
     setSelectionState(once);
   }, []);

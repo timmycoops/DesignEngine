@@ -1,13 +1,14 @@
 /**
  * The panels that can be closed and reopened, and the dock each opens in (decision 0076): the tree on the left, a tool
- * as a tab in the tool dock on the right, beside Properties, and a table as a tab in the results dock under the view.
+ * as a tab in the tool dock on the right, in the place of Properties where that's docked (0148; else it's a card over the
+ * view), and a table as a tab in the results dock under the view.
  * Kept free of React, so the tool list and the tests can read it.
  */
 export type PanelId = 'layers' | 'properties' | 'strings' | 'from_surfaces' | 'surfaces' | 'move' | 'builder' | 'cut' | 'reserves' | 'workflow' | 'runlog' | 'restable' | 'tables' | 'case' | 'dataflows' | 'params' | 'results' | 'schedule' | 'face' | 'licence' | 'viewcontrols';
 
 /**
  * Where a panel opens (decisions 0076, 0108): the tree on the left; the one tool slot on the right, a tool at a time;
- * the inspector (Properties) under it; the tables under the view; or a document over the view, as a tab beside it. An
+ * the inspector (Properties, docked) in the same place while no tool is open; the tables under the view; or a document over the view, as a tab beside it. An
  * `item` is no dock of its own: it's an item of the Tables side's list, shown in the Tables panel's middle.
  */
 export type Dock = 'left' | 'tools' | 'inspector' | 'results' | 'document' | 'item';

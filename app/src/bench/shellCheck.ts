@@ -1,7 +1,7 @@
 // `--shell`: the panels and the toolbar, as Tim would use them. Panels minimised by their header's button to strips
 // at the window's edges and brought back by a name on a strip, kept that way through the layout being saved and read
 // again; every panel hidden by the ` key and brought back; and the toolbar's groups, with what came off it in the
-// Import menu. Then the docks (decision 0076): tools opened from the toolbar are tabs in one dock beside Properties and
+// Import menu. Then the docks (decision 0076): tools opened from the toolbar open one at a time in the place of Properties docked, and
 // tables are tabs in one dock under the view, so the view keeps its width; a minimised dock comes back with the tool
 // asked for in front; a table fills the window and goes back; and a dock closed and opened again gives its room to the
 // view and takes it back, the other docks staying put. Then the view bar (workstream 2): the view has no tab strip and
@@ -30,6 +30,7 @@ import { getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { windowPicture } from './windowPicture';
 import { rowName, ROWS, STAGES, toolByKey, TOOLS } from '../tools';
 import type { StageId } from '../workspace/Ribbon';
+import { cardNow, dockProperties } from '../workspace/propertiesCard';
 import { LAYOUT_KEYS, type PanelId, resetLayout, showPanel, TOOL_DOCK_WIDTH } from '../workspace/Workspace';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -88,6 +89,9 @@ export async function checkShell(
     if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
     resetLayout(api);
     await settle();
+    // Properties is docked, as a planner who wants it always at the side has it (decision 0148), so the right has a dock.
+    dockProperties(true);
+    await settle();
     const start = size();
     log(`shell: the default layout, viewport ${start.width} x ${start.height}`);
 
@@ -133,6 +137,8 @@ export async function checkShell(
 
     // The docks, from the default layout again.
     resetLayout(api);
+    await settle();
+    dockProperties(true);
     await settle();
     const goStage = async (id: string) => {
       if (!document.querySelector(`[role="tab"][data-stage="${id}"]`)) await goSide('design');
@@ -202,19 +208,17 @@ export async function checkShell(
     const width = (id: PanelId) => api.getPanel(id)?.group.api.width ?? 0;
     const open = size();
     expect('no layout from before the docks is kept', localStorage.getItem('zd.workspace.layout.v3') === null && localStorage.getItem('zd.workspace.minimised.v1') === null);
-    expect('the right of the window starts at its width with Properties in it', width('properties') === TOOL_DOCK_WIDTH && tabs('properties').length === 1, { width: width('properties'), tabs: tabs('properties') });
+    expect('docked, Properties has the right of the window at its width', width('properties') === TOOL_DOCK_WIDTH && tabs('properties').length === 1, { width: width('properties'), tabs: tabs('properties') });
 
-    const topOf = (id: PanelId) => Math.round(api.getPanel(id)?.group.element.getBoundingClientRect().top ?? 0);
     /** The tools open in the one slot (decision 0108). */
     const inSlot = () => api.panels.map((p) => p.id).filter((id) => ['strings', 'from_surfaces', 'surfaces', 'move', 'builder', 'cut', 'reserves', 'licence', 'viewcontrols'].includes(id));
     await tool('Cut');
     const oneTool = size();
-    expect('a tool opens in the slot over Properties, named for the tool: the view keeps its width', oneTool.width === open.width && tabs('cut').length === 1 && !tabs('cut').includes('properties') && topOf('cut') < topOf('properties') && width('cut') === TOOL_DOCK_WIDTH && api.getPanel('cut')?.title === 'Strips by faces', {
+    expect('a tool opens in the place of Properties docked, named for the tool: the view keeps its width', oneTool.width === open.width && tabs('cut').length === 1 && !api.getPanel('properties') && cardNow().tool && width('cut') === TOOL_DOCK_WIDTH && api.getPanel('cut')?.title === 'Strips by faces', {
       before: open.width,
       after: oneTool.width,
       slot: tabs('cut'),
       tab: api.getPanel('cut')?.title,
-      tops: [topOf('cut'), topOf('properties')],
     });
     await tool('Builder');
     const twoTools = size();
@@ -408,7 +412,8 @@ export async function checkShell(
 
     // A dock with nothing left in it goes, and the view takes its room; opened again, the view gives it back.
     const layers = width('layers');
-    for (const id of ['properties', 'cut', 'builder', 'reserves', 'workflow'] as const) api.getPanel(id)?.api.close();
+    dockProperties(false);
+    for (const id of ['cut', 'builder', 'reserves', 'workflow'] as const) api.getPanel(id)?.api.close();
     await settle();
     const noTools = { view: size().width, layers: width('layers') };
     await tool('Cut');
@@ -879,8 +884,8 @@ export async function checkShell(
     // Properties shows only: no string command is run from it.
     showPanel(api, 'properties');
     await settle();
-    const properties = api.getPanel('properties')?.group.element ?? null;
-    const propertyButtons = [...(properties?.querySelectorAll<HTMLButtonElement>('.dv-content-container button') ?? [])].map((b) => b.textContent?.trim() ?? '');
+    const properties = document.querySelector<HTMLElement>('[data-slot="properties-card"]');
+    const propertyButtons = [...(properties?.querySelectorAll<HTMLButtonElement>('button') ?? [])].map((b) => b.textContent?.trim() ?? '');
     const commandWords = ['Apply', 'Reverse', 'Close', 'Open', 'Draw across', 'Offset'];
     expect('Properties shows the string and runs no string command', (properties?.textContent ?? '').includes('Length (plan)') && !(properties?.textContent ?? '').includes('String tools') && propertyButtons.every((b) => !commandWords.some((w) => b.startsWith(w))), {
       buttons: propertyButtons,
@@ -1192,7 +1197,7 @@ export async function checkShell(
     expect('a tool panel says what it does in one line that fits, and its name only on its tab', headsOk, heads);
 
     // The panels that aren't tools have their head too (Two sides plan, workstream 6): one line that fits, 28 px.
-    const others = ['layers', 'properties', 'runlog'] as const;
+    const others = ['layers', 'runlog'] as const;
     const otherHeads: Record<string, unknown> = {};
     let othersOk = true;
     for (const id of others) {
@@ -1204,7 +1209,7 @@ export async function checkShell(
       otherHeads[id] = { line: line?.textContent?.trim() ?? '', height, whole, first_at: firstAt(id) };
       othersOk &&= !!head && height === 28 && whole && (firstAt(id) ?? 99) <= 40;
     }
-    expect('Layers, Properties and the Run log say what they are for in a line that fits, their first control within 40 px of the tab', othersOk, otherHeads);
+    expect('Layers and the Run log say what they are for in a line that fits, their first control within 40 px of the tab', othersOk, otherHeads);
 
     await toFront('builder');
     const mark = headOf('builder')?.querySelector<HTMLButtonElement>('[data-slot="panel-head-more"]');
@@ -1242,7 +1247,7 @@ export async function checkShell(
     });
 
     const firsts: Record<string, number | null> = {};
-    for (const id of [...everyPanel, 'runlog', 'properties', 'layers'] as const) {
+    for (const id of [...everyPanel, 'runlog', 'layers'] as const) {
       await toFront(id);
       firsts[id] = firstAt(id);
     }

@@ -8,10 +8,12 @@ import { type Bands, INTERVALS, rlColour, rlRampCss } from '@/viewport/rlColour'
 import { DEFAULT_CONTOURS, type SeamShown } from '@/viewport/sceneSync';
 import { valueBands } from '@/viewport/bands';
 import { useWorkspace } from '@/workspace/context';
+import { OnDesign } from '@/workspace/WhileShown';
 import type { ColourBy, Material } from '@/bridge';
 import { ColourLegends } from './ColourLegends';
 import { letGo, onContours, placesBy, sameBy } from './colourSums';
 import { fmt } from './format';
+import { PropertiesCard } from './PropertiesCard';
 import { ViewBar } from './ViewBar';
 import { WorksOnBar } from './WorksOnBar';
 import { ViewMenu } from './ViewMenu';
@@ -281,6 +283,9 @@ export function ViewportPanel() {
       <Legends />
       <TypedEntry />
       <ViewMenu />
+      <OnDesign>
+        <PropertiesCard />
+      </OnDesign>
     </div>
   );
 }

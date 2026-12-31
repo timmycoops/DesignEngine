@@ -96,6 +96,8 @@ export async function checkFirstMinute(viewport: Viewport, path: string, log: (l
   expect('New downtime adds a row', await until(() => count() === before + 1), count());
   const box = () => q<HTMLInputElement>(`input[aria-label="reason of row ${before + 1}"]`);
   await until(() => !!box());
+  // The run that added the row is still being put on show for a moment on a cold start: typed once it has settled.
+  await wait(400);
   box()?.focus();
   if (box()) setValue(box()!, 'Easter', 'input');
   await wait(50);

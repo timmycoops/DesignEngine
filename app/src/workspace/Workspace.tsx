@@ -34,6 +34,7 @@ import { LicencePanel } from '@/panels/LicencePanel';
 import { ViewControlsPanel } from '@/panels/ViewControlsPanel';
 import { TablesSidePanel } from '@/panels/TablesSidePanel';
 import { ScheduleSidePanel } from '@/panels/ScheduleSide';
+import { openCard, setCardRoom, setDocker } from './propertiesCard';
 import { setScheduleShower } from './scheduleSide';
 import { setSideNow } from './sideNow';
 import { OnDesign } from './WhileShown';
@@ -118,8 +119,8 @@ const dockOf = (id: string): Dock | undefined => PANELS.find((p) => p.id === id)
  * The saved layout, and beside it which edge each minimised group shrank to, by group id (the layout itself keeps that
  * it's hidden). Layouts saved before the docks (v3, and its v1 edges) aren't read: the app opens once on the new default.
  */
-export const LAYOUT_KEYS = ['zd.workspace.layout.v4', 'zd.workspace.minimised.v2'] as const;
-const [LAYOUT_KEY, MINIMISED_KEY] = LAYOUT_KEYS;
+export const LAYOUT_KEYS = ['zd.workspace.layout.v4', 'zd.workspace.minimised.v2', 'zd.properties.docked'] as const;
+const [LAYOUT_KEY, MINIMISED_KEY, DOCKED_KEY] = LAYOUT_KEYS;
 const OLD_LAYOUT_KEYS = ['zd.workspace.layout.v3', 'zd.workspace.minimised.v1'];
 
 type Edge = 'left' | 'right' | 'top' | 'bottom';
@@ -491,10 +492,46 @@ function bareView(api: DockviewApi) {
   if (group.locked !== alone) group.locked = alone;
 }
 
-/** The layer tree on the left, the tool dock with Properties on the right, the results dock with the run log under the view. */
+/**
+ * Properties is docked only where the planner asked for it (decision 0148), kept on the machine; else it's a card over the
+ * view while something's picked. A layout from before has no word on it: Properties is closed there once.
+ */
+let docked = false;
+function setDocked(on: boolean) {
+  docked = on;
+  try {
+    localStorage.setItem(DOCKED_KEY, on ? '1' : '0');
+  } catch {
+    // Storage unavailable: docked until the app closes.
+  }
+}
+/** Properties taken off the layout by the workspace itself, not closed by its tab: it stays docked. */
+let puttingAway = false;
+function putAway(api: DockviewApi) {
+  puttingAway = true;
+  api.getPanel('properties')?.api.close();
+  puttingAway = false;
+}
+
+const toolOpen = (api: DockviewApi) => api.panels.some((p) => inSlot(p.id));
+
+/** Docked, Properties comes back to the side once the tool that took its place has closed. */
+function putPropertiesBack(api: DockviewApi) {
+  if (docked && currentSide === 'design' && !api.hasMaximizedGroup() && !api.getPanel('properties') && !toolOpen(api)) bringToFront(api, 'properties');
+}
+
+/** The card's Dock and the panel's Undock. */
+function dockPropertiesAt(api: DockviewApi, on: boolean) {
+  setDocked(on);
+  if (on) bringToFront(api, 'properties');
+  else putAway(api);
+}
+
+/** The layer tree on the left and the results dock with the run log under the view; the right is the view's until a tool opens. */
 function defaultLayout(api: DockviewApi) {
   addViewport(api);
-  const first = ['layers', 'properties', 'runlog'] as const;
+  setDocked(false);
+  const first = ['layers', 'runlog'] as const;
   for (const id of first) showPanel(api, id);
   // Splits start even; give the viewport the room.
   const size = () => first.forEach((id) => api.getPanel(id)?.group.api.setSize(dockSize(PANELS.find((p) => p.id === id)!)));
@@ -504,15 +541,16 @@ function defaultLayout(api: DockviewApi) {
 }
 
 /**
- * A layout saved before the tool slot (decision 0108) put right: the tool in front kept and the others closed,
- * Properties in a group of its own under it, and Face design over the view.
+ * A layout saved before put right: the tool in front kept and the others closed (decision 0108), Properties closed unless
+ * it has been docked since it became a card (0148), and Face design over the view.
  */
 function tidyDocks(api: DockviewApi) {
   const tools = api.panels.filter((p) => inSlot(p.id));
   const kept = tools.find((p) => p.group.activePanel?.id === p.id) ?? tools[0];
   for (const p of tools) if (p !== kept) p.api.close();
-  const props = api.getPanel('properties');
-  if (props && props.group.panels.length > 1) props.api.moveTo({ group: props.group, position: 'bottom' });
+  const word = localStorage.getItem(DOCKED_KEY);
+  setDocked(word === '1');
+  if (word === null) putAway(api);
   for (const p of PANELS.filter((q) => q.dock === 'document')) {
     const open = api.getPanel(p.id);
     const view = api.getPanel('viewport');
@@ -549,7 +587,7 @@ function restoreLayout(api: DockviewApi) {
 }
 
 /**
- * Brings a panel to the front. One that was closed opens as a tab in its dock: a tool beside Properties, a table under
+ * Brings a panel to the front. One that was closed opens as a tab in its dock: a tool down the right of the window, a table under
  * the view, so the view keeps its room. A minimised dock comes back with the panel in front. A dock with nothing left
  * in it is made again: the tools down the right of the window, the tables under the view.
  */
@@ -565,6 +603,11 @@ export function showPanel(api: DockviewApi, id: PanelId) {
     showSide(api, side);
   }
   if (currentSide !== 'design' && panelSide(id) === currentSide) return showOnSide(api, id, currentSide);
+  // Properties not at the side is the card over the view, so the view is brought in front of a document over it (0148).
+  if (id === 'properties' && !api.getPanel(id) && !(docked && !toolOpen(api))) {
+    api.getPanel('viewport')?.api.setActive();
+    return openCard();
+  }
   bringToFront(api, id);
   keepMounted(api);
 }
@@ -609,22 +652,18 @@ function bringToFront(api: DockviewApi, id: PanelId) {
     bareView(api);
     return;
   }
-  // One tool at a time: the one in the slot makes way for the one asked for.
-  if (inSlot(id)) for (const other of api.panels.filter((p) => p.id !== id && inSlot(p.id))) other.api.close();
+  // One tool at a time: the one in the slot makes way for the one asked for, once that's in, so the slot and the view
+  // beside it keep their sizes.
+  const others = inSlot(id) ? api.panels.filter((p) => inSlot(p.id)) : [];
   const dock = dockGroup(api, panel.dock);
   if (!dock) {
-    // The tool slot sits over Properties, the inspector, where it's open; else down the right of the window.
+    // Properties docked at the right gives a tool its place, and comes back when the tool closes (decision 0148).
     const props = panel.dock === 'tools' ? api.getPanel('properties') : undefined;
-    const position =
-      panel.dock === 'results'
-        ? ({ referencePanel: 'viewport', direction: 'below' } as const)
-        : props && props.group.api.isVisible
-          ? ({ referencePanel: 'properties', direction: 'above' } as const)
-          : ({ direction: panel.dock === 'left' ? 'left' : 'right' } as const);
-    if (props && props.group.api.isVisible) {
-      api.addPanel({ id, component: id, title: panel.title, position });
-      return;
+    if (props && props.group.panels.length === 1 && props.group.api.isVisible && edgeOf(api, props.group) === 'right') {
+      api.addPanel({ id, component: id, title: panel.title, position: { referenceGroup: props.group, direction: 'within' } });
+      return putAway(api);
     }
+    const position = panel.dock === 'results' ? ({ referencePanel: 'viewport', direction: 'below' } as const) : ({ direction: panel.dock === 'left' ? 'left' : 'right' } as const);
     const held = dockSizes(api);
     const made = api.addPanel({ id, component: id, title: panel.title, position }).group;
     made.api.setSize(dockSize(panel));
@@ -633,6 +672,7 @@ function bringToFront(api: DockviewApi, id: PanelId) {
     return;
   }
   api.addPanel({ id, component: id, title: panel.title, position: { referenceGroup: dock, direction: 'within' } });
+  for (const other of others) other.api.close();
   if (!dock.api.isVisible) return restore(api, dock.id, id);
   // A table gets the height it asks for; the dock never shrinks under one, and a tool never widens its dock.
   if (panel.dock === 'results' && !dock.api.isMaximized() && dock.api.height < panel.size) dock.api.setSize({ height: panel.size });
@@ -796,6 +836,9 @@ export function Workspace({
         .map((g) => g.activePanel?.id)
         .filter((id): id is PanelId => !!id && id !== 'viewport')
         .sort();
+      // The other sides leave the card as Design had it.
+      const props = api.getPanel('properties');
+      if (currentSide === 'design') setCardRoom({ atSide: !!props && (!props.group.api.isVisible || props.group.activePanel?.id === 'properties'), tool: shown.some(inSlot) });
       if (shown.join() !== told.current) {
         told.current = shown.join();
         onShown?.(shown);
@@ -812,6 +855,7 @@ export function Workspace({
     setPopped(!!poppedGroup(api));
     const layout = api.onDidLayoutChange(() => {
       backFromWindow(api);
+      putPropertiesBack(api);
       bareView(api);
       if (!api.hasMaximizedGroup()) held = dockSizes(api);
       saveLayout(api);
@@ -823,6 +867,13 @@ export function Workspace({
       if (currentSide !== 'design' && !sideGroup(api, currentSide)) showSide(api, currentSide);
     });
     const fronted = api.onDidActivePanelChange(() => refresh());
+    setDocker((on) => dockPropertiesAt(api, on));
+    // Closed by its tab, Properties is undocked; one only moved to another dock is still on the layout.
+    const gone = api.onDidRemovePanel((p) => {
+      if (p.id !== 'properties' || puttingAway || !docked) return;
+      setDocked(false);
+      setTimeout(() => api.getPanel('properties') && setDocked(true), 0);
+    });
     // The window resized, or the strips came or went: dockview scales every panel, so once it has, the docks are put
     // back at their sizes and the view takes the difference.
     let frame = 0;
@@ -835,6 +886,8 @@ export function Workspace({
       layout.dispose();
       closed.dispose();
       fronted.dispose();
+      gone.dispose();
+      setDocker(null);
       resized.disconnect();
       cancelAnimationFrame(frame);
       if (onMinimisedChange === refresh) onMinimisedChange = null;
