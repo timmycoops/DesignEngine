@@ -8,8 +8,12 @@ export type ReadyTone = 'ok' | 'warning' | 'none';
 /** A line's mark: a tick where it's met, an orange ! where something is missing. */
 export const READY_MARK: Record<'ok' | 'warning', string> = { ok: '✓', warning: '!' };
 
-/** The Tables list's Schedule cell: a tick and its words, orange naming what's missing, or a dash with no rows yet. */
-export function listedScheduleWords(t: Pick<TableListed, 'rows' | 'schedule_ready' | 'schedule_said'>): { mark: string; words: string; tone: ReadyTone } {
+/**
+ * The Tables list's Schedule cell: a tick and its words, orange naming what's missing, or a dash with no rows yet. A
+ * calendars or downtime table says what it is: a schedule reads it, and never digs from it (decision 0147).
+ */
+export function listedScheduleWords(t: Pick<TableListed, 'rows' | 'schedule_ready' | 'schedule_said' | 'plain'>): { mark: string; words: string; tone: ReadyTone } {
+  if (t.plain) return { mark: '', words: t.plain === 'calendars' ? 'Calendars' : 'Downtime', tone: 'none' };
   if (t.rows === 0) return { mark: '', words: '–', tone: 'none' };
   const tone = t.schedule_ready ? 'ok' : 'warning';
   return { mark: READY_MARK[tone], words: t.schedule_said, tone };

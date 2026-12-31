@@ -101,6 +101,8 @@ export function rulesOfProcess(rows: { rule: string; processes: string; on: stri
 // ---- P3: groups, reporting and the inputs' pages ---------------------------------------------------------------------
 
 /** A CSV cell, quoted where it holds a comma, a quote or a line break. */
+/** A table's rows as a CSV, its column names first. */
+export const csvOfRows = (columns: readonly string[], rows: readonly (readonly string[])[]): string => [columns, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
 const csvCell = (w: string) => (/[",\r\n]/.test(w) ? `"${w.replace(/"/g, '""')}"` : w);
 
 /**

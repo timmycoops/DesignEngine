@@ -13,8 +13,12 @@ where things live. Workstreams 2 to 4 of 0108 brought it in; 0076's docks below 
 Design. A plan names where its feature goes on this map; a feature that needs a new place
 changes the map here first, in its own decision.
 
-- **The frame, on every side** (0144, `workspace/Frame.tsx`): two bars of 40 px. The first: the project menu (New, Open, Save
-  as, Import, Export, Licence, View controls), Save, Undo and Redo, the Design · Tables · Schedule switch, the side's groups
+- **The start page** (0147, `workspace/StartPage.tsx`): over the whole window but its foot when the app opens with no project. The
+  projects opened or saved on this machine (`workspace/recents.ts`, kept by path in the machine's storage, never in a project;
+  Open recent in the project menu reads the same list), New, Open and an older folder. Gone once a project opens, a new one is
+  started or a tool is asked for; never on the app's own checks but `--first-minute`. A new way in goes on it.
+- **The frame, on every side** (0144, `workspace/Frame.tsx`): two bars of 40 px. The first: the project menu (New, Open, Open
+  recent, Save as, Import, Export, Licence, View controls), Save, Undo and Redo, the Design · Tables · Schedule switch, the side's groups
   (`FrameGroups`), how things stand and **Run** (`FrameRight`, `FrameRun`: the one place to run), Find a command. The second:
   one row of the group's tools (`FrameTools`). What's in front on a side puts its parts in with `FrameTop`; `inline` draws
   the same two bars where it stands, in a window of its own or a dock. What a run said goes in the foot (`FrameSaid`), cut to a
@@ -58,6 +62,9 @@ changes the map here first, in its own decision.
   `reserves_breakdown`'s `revision`), Changed only narrows, and Put it back undoes it. In the table's place only a step
   at a time (`setTableView('recipe')`; `'table'` is the table itself). Use a template…, Take in again…, Copy table…,
   Save to library… and Add from library… are forms under the frame (`TableForms`).
+  A calendars or downtime table opens as its rows alone (0147, `PlainTable.tsx`; the engine's `plain_table` says which are), in the
+  grids Schedule edits them in (`Calendars.tsx`, `SetupGrid.tsx`), with none of a reserves table's buttons; All table tools
+  opens the full page. A table that needs only its rows edited goes the same way.
   The side also shows a library item, and the Parameters editor for one the Library lists. Each section is an item in `PANELS`
   (`dock: 'item'`), so Find a command and `showPanel` open it there; `params` and `results` stay items, opening in the
   table open. What's open, the table's view and the table the top row runs live in `tablesSide.ts`; an object a table

@@ -423,6 +423,17 @@ pub async fn schedule_table_state(schedule: ObjectId, state: State<'_, AppState>
     .await?
 }
 
+/// A calendars or downtime table as the plain grid it opens as (decision 0147), or none for any other table.
+#[tauri::command]
+pub async fn plain_table(table: ObjectId, state: State<'_, AppState>) -> Result<Option<zd_commands::builtin::PlainTableView>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        Ok(zd_commands::builtin::plain_table(app.session.project(), table))
+    })
+    .await?
+}
+
 /// The Groups card's plan (0122, D2c): the scheduled table's blocks in plan and each leaf's groups, worked out each time
 /// it's asked.
 #[tauri::command]
@@ -1619,6 +1630,19 @@ pub async fn open_project(path: String, state: State<'_, AppState>) -> Result<Pr
         Ok(changes(&mut app, true))
     })
     .await?
+}
+
+/// A project on the start page's list (decision 0147): its file's size, or an older project folder with none.
+#[derive(Serialize)]
+pub struct ProjectThere {
+    bytes: Option<u64>,
+}
+
+/// Whether a project is still where it was last opened. Asked one at a time, off the app's lock, as a network share
+/// that's gone can be slow to say so.
+#[tauri::command]
+pub async fn project_there(path: String) -> Result<Option<ProjectThere>, String> {
+    blocking(move || std::fs::metadata(&path).ok().map(|m| ProjectThere { bytes: m.is_file().then_some(m.len()) })).await
 }
 
 /// Where every seam model's grids are now, and what opening did about any that had moved (decision 0058, stage 4).
@@ -3781,6 +3805,8 @@ pub struct BenchConfig {
     /// With `--play <project.zdp>`, its schedule played on the Schedule side: ready, frames playing, a year scrubbed
     /// (decision 0123, SS2). Counts and timings only.
     play: Option<String>,
+    /// The start page with projects to open again, then a calendars and a downtime table as plain grids (decision 0147).
+    first_minute: Option<String>,
     /// A big project to open and orbit at Full and at 1 px (decision 0097, workstream 5).
     lod: Option<String>,
 }
@@ -3867,6 +3893,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         ready: args.iter().position(|a| a == "--ready").and_then(|i| args.get(i + 1)).cloned(),
         schedule: args.iter().position(|a| a == "--schedule").and_then(|i| args.get(i + 1)).cloned(),
         play: args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)).cloned(),
+        first_minute: args.iter().position(|a| a == "--first-minute").and_then(|i| args.get(i + 1)).cloned(),
         lod: args.iter().position(|a| a == "--lod").and_then(|i| args.get(i + 1)).cloned(),
     })
 }

@@ -1,7 +1,7 @@
 import { type DockviewApi, DockviewDefaultTab, type DockviewReadyEvent, DockviewReact, type IDockviewPanelHeaderProps, type IDockviewPanelProps, type SerializedDockview, themeDark, themeLight } from 'dockview-react';
 import { BookOpen, PictureInPicture2, Plus, SquareArrowOutUpRight } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ObjectMenu, refused, SAID_CLASS, type Said, SaidLine } from '@/design-system/kit';
+import { ObjectMenu, PanelButton, refused, SAID_CLASS, type Said, SaidLine } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type CaseHeadline, type ObjectSummary, setTableTabs, type TableListed, tablesList, tableTabs } from '@/bridge';
 import { useWorkspace } from '@/workspace/context';
@@ -15,6 +15,7 @@ import { useCases } from './CasesBar';
 import { useGoneNames } from './goneNames';
 import { Parameters } from './ParametersPanel';
 import { ReservesCasePanel } from './ReservesCasePanel';
+import { PlainTable, usePlainTable } from './PlainTable';
 import { ReservesTable } from './ReservesTablePanel';
 import { RibbonButton, RibbonGroup } from './TableRibbon';
 import { LibraryFileLine, LibraryItemView, TableForms, TableName, useLibraryItems } from './TableItem';
@@ -299,8 +300,32 @@ function TableTab({ params }: IDockviewPanelProps<{ table: string }>) {
   useEffect(() => {
     if (view === 'recipe') setSeenCase(true);
   }, [view]);
+  // A calendars or downtime table is a plain grid of its rows (decision 0147), unless every table tool is asked for.
+  const { plain, reload } = usePlainTable(tableId);
+  const [full, setFull] = useState(false);
   const was = useGoneNames(table ? [] : [tableId]).get(tableId);
   if (!table) return <Empty words={was ? `This table is gone: ${was}.` : 'This table is gone.'} />;
+  // Not known yet: nothing drawn, so a calendar never shows a reserves table's buttons first.
+  if (plain === undefined) return <main className="h-full" data-slot="tables-item-view" data-table={table.id} data-view="reading" />;
+  if (plain && !full)
+    return (
+      <main className="flex h-full min-h-0 min-w-0 flex-col text-xs" data-slot="tables-item-view" data-table={table.id} data-view="plain">
+        <PlainTable
+          table={table}
+          plain={plain}
+          reload={reload}
+          onDeleted={openHome}
+          onFull={() => setFull(true)}
+          head={
+            <>
+              <AllTables />
+              <TableName table={table} />
+            </>
+          }
+          tail={<WindowButton />}
+        />
+      </main>
+    );
   // The table is the whole tab (decision 0121, decision 1): its header line and ribbon, then the table, its set-up in
   // sheets beside it (decision 7); a step at a time shown in its place.
   return (
@@ -313,6 +338,11 @@ function TableTab({ params }: IDockviewPanelProps<{ table: string }>) {
           <>
             <AllTables />
             <TableName table={table} />
+            {plain && (
+              <PanelButton row onClick={() => setFull(false)} title="Back to its rows alone" data-slot="plain-back">
+                Rows only
+              </PanelButton>
+            )}
           </>
         }
         tail={<WindowButton />}

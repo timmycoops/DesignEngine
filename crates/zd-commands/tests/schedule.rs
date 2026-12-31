@@ -2379,3 +2379,32 @@ fn a_setup_kept_is_the_setup_made_afresh_whatever_changes() {
     s.run("object.delete", json!({ "object": block })).unwrap();
     kept_as_fresh(&s, id, "a solid deleted");
 }
+
+/// A calendars and a downtime table open plain (decision 0147): known by the schedule that reads them, or by their
+/// columns when none does. The rows are the table's as written, and a downtime row may be for any calendar, class or unit
+/// of the schedules that read it. A reserves table, a schedule's own part and any other CSV aren't plain.
+#[test]
+fn a_calendars_or_downtime_table_is_plain_and_any_other_is_not() {
+    use zd_commands::builtin::{plain_table, tables_list};
+    let mut s = session();
+    let csv = |s: &mut Session, name: &str, csv: &str| created(&s.run("table.import", json!({ "name": name, "csv": csv })).unwrap())[0];
+    let dug = csv(&mut s, "Dug", "block,coal\nB1,100\nB2,200\n");
+    let roster = csv(&mut s, "Roster", "calendar,from,hours,availability\nSite,2027-01-01,24,85\nTrucks,2027-01-01,20,80\n");
+    let lost = csv(&mut s, "Days lost", "who,from,to,hours,reason\nSite,2027-04-02,2027-04-05,,Easter\n");
+    let units = csv(&mut s, "Units", "unit,class,calendar\nEX1,Digger,Site\nEX2,Digger,Site\n");
+    let part = |s: &Session, id| plain_table(s.project(), id).map(|p| p.table.part);
+    // No schedule yet: by their columns, with nobody to name.
+    assert_eq!((part(&s, roster).as_deref(), part(&s, lost).as_deref()), (Some("calendars"), Some("downtime")));
+    assert_eq!((part(&s, dug), part(&s, units)), (None, None));
+    assert!(plain_table(s.project(), lost).unwrap().who.is_empty());
+
+    s.run("schedule.new", json!({ "name": "Base", "table": dug, "equipment": units, "calendars": roster, "downtime": lost })).unwrap();
+    let days = plain_table(s.project(), lost).unwrap();
+    assert_eq!(days.who, ["Site", "Trucks", "Digger", "EX1", "EX2"], "calendars, then classes, then units, each once");
+    assert_eq!(days.readers.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Base"]);
+    assert_eq!(days.table.rows, [["Site", "2027-04-02", "2027-04-05", "", "Easter"]]);
+    assert!(days.table.own_rows);
+    assert_eq!(part(&s, dug), None, "the table it digs is never plain");
+    let list: Vec<(String, Option<&str>)> = tables_list(s.project(), s.log()).into_iter().map(|t| (t.name, t.plain)).collect();
+    assert_eq!(list, [("Dug".to_string(), None), ("Roster".to_string(), Some("calendars")), ("Days lost".to_string(), Some("downtime"))]);
+}

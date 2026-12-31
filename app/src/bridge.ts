@@ -3014,6 +3014,8 @@ export interface TableListed {
   schedule_ready: boolean;
   schedule_missing: string[];
   schedule_said: string;
+  /** `calendars` or `downtime` for one of those, which opens as a plain grid (0147); null for any other. */
+  plain: 'calendars' | 'downtime' | null;
 }
 
 /** One run a table's Run makes (decision 0117, decision 8): the command, its settings, the step it is, in words. */
@@ -3083,6 +3085,23 @@ export const tableRunSteps = (table: string, only: string[] = []) => invoke<Plan
 
 /** Every table of the project, the Objects table's own formulas left out, in the project's order. */
 export const tablesList = () => invoke<TableListed[]>('tables_list');
+
+/** A calendars or downtime table as a plain page (0147): its rows, who reads it, and the names a downtime row may be for. */
+export interface PlainTableView {
+  table: SetupTableView;
+  readers: { id: string; name: string }[];
+  who: string[];
+}
+
+/** The table as a plain page, or null when it isn't a calendars or downtime table. */
+export const plainTable = (table: string) => invoke<PlainTableView | null>('plain_table', { table });
+
+/** A project on the start page's list, still where it was: its file's size, null for an older project folder. */
+export interface ProjectThere {
+  bytes: number | null;
+}
+
+export const projectThere = (path: string) => invoke<ProjectThere | null>('project_there', { path });
 
 /** The starter dataflow and its settings table from a seam model (0073), for New case with no dataflow in the project. */
 export const dataflowStarter = async (model: string, name: string): Promise<{ dataflow: string; parameters: string; summary: ProjectSummary }> => {
@@ -4273,6 +4292,8 @@ export interface BenchConfig {
   compare: string | null;
   /** With `--path-pad <project.zdp>`, a unit's path written on the path pad; `time:<project.zdp>`, timed (0133, PP3). */
   path_pad: string | null;
+  /** The start page and the plain calendar and downtime tables, on this project (0147). */
+  first_minute: string | null;
   release_logic: string | null;
   /** The Blend page driven on a made-up pit (0135, CB2). */
   blend: boolean;
