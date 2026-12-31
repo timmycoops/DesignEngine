@@ -31,64 +31,8 @@ import { numberCell, saidCell } from './caseSums';
 import { fromWords, givePrices, leastWords, moneyAt, millions, movesOf, noPriceWords, periodRowsMoney, plainNumber, priceCell, priceChanges, priceLeftOut, pricesFor, pricesOf, pricesUnfinished, renamePrices, setPrice, soldAt, tonnePrice, unpriced } from './priceSums';
 import { AddPlant, Campaigns, hasPlant, noPlantWords, NotWashed, PlanSteps, PlantGantt, PlantSheet, WashedAt } from './BlendPlan';
 import { alike, BlendCard, Box, escaped, FEED_COLUMNS, LEFT, partOf, PeriodChart, picks, Pill, PLANT_COLUMNS, PRICE_COLUMNS, PRODUCT_COLUMNS, RIGHT, rowsFor, Swatch, TD, TDN, TH, THN, tonnes, useColours, wide } from './blendKit';
-import { fmt, numbered } from './format';
-import {
-  addProduct,
-  addSpec,
-  allAt,
-  type Answer,
-  answerColour,
-  answerIn,
-  answersOf,
-  answerWords,
-  averageOf,
-  BLEND_BYS,
-  type BlendBy,
-  type BlendColours,
-  blendNext,
-  type BlendSum,
-  BY_WORDS,
-  bypassTicks,
-  bypassWords,
-  changeCell,
-  coalAt,
-  densitiesRunOut,
-  csvOf,
-  curvesOf,
-  cutWords,
-  kt,
-  type Looked,
-  madeAt,
-  oneOf,
-  pairsOf,
-  pastAsh,
-  pasteOf,
-  periodWords,
-  plannedWords,
-  plantLeftOut,
-  plantOf,
-  plantUnfinished,
-  plantWords,
-  productColour,
-  type ProductSheet,
-  productsOf,
-  qualityIn,
-  qualityRange,
-  qualityText,
-  qualityWords,
-  rawCheck,
-  type Rows,
-  setCell,
-  setOnProduct,
-  sinceWords,
-  specCell,
-  sumOf,
-  unfinished,
-  washQualities,
-  whyWords,
-  withPair,
-  worthWords,
-} from './blendSums';
+import { fmt, kt, numbered, periodWords } from './format';
+import { addProduct, addSpec, allAt, type Answer, answerColour, answerIn, answersOf, answerWords, averageOf, BLEND_BYS, type BlendBy, type BlendColours, blendNext, type BlendSum, BY_WORDS, bypassTicks, bypassWords, changeCell, coalAt, densitiesRunOut, csvOf, curvesOf, cutWords, type Looked, madeAt, oneOf, pairsOf, pastAsh, pasteOf, plannedWords, plantLeftOut, plantOf, plantUnfinished, plantWords, productColour, type ProductSheet, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, type Rows, setCell, setOnProduct, sinceWords, specCell, sumOf, unfinished, washQualities, whyWords, withPair, worthWords } from './blendSums';
 import type { PathEdit } from './SchedulePath';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 
@@ -723,7 +667,7 @@ function Result({ id, view, blend, products, held, edit, look, onLook }: { id: s
               small={ranked ? `rank ${p.rank}` : undefined}
             >
               <div className="pb-2">
-                <span className="text-2xl font-semibold tabular-nums">{kt(madeAt(m, lead).tonnes)}</span>{' '}
+                <span className="text-lg font-semibold tabular-nums">{kt(madeAt(m, lead).tonnes)}</span>{' '}
                 <span className="ml-1 text-muted-foreground" data-slot="blend-product-share">
                   {plan ? plannedWords(plan.tonnes, m.tonnes, inWords.ideal) : plant ? plantWords(plant.tonnes, m.tonnes) : `${share(m.tonnes)} % of the coal`}
                   {changed && ` · ${changed}`}
@@ -1014,8 +958,8 @@ function TonnesChart({ blend, money, drawn, at, onPick, colours }: { blend: Blen
       return {
         tooltip: { trigger: 'axis', axisPointer: { type: 'none' }, formatter: (p: { dataIndex: number }[]) => (p[0] ? periodHtml(blend, p[0].dataIndex, null) : '') },
         grid: { left: LEFT, right: RIGHT, top: 10, bottom: 24 },
-        xAxis: { type: 'category', data: blend.periods.map((p) => periodWords(p.label)), axisLabel: { color: muted, fontSize: 11, hideOverlap: true }, axisTick: { show: false }, axisLine: { lineStyle: { color: line } } },
-        yAxis: { type: 'value', axisLabel: { color: muted, fontSize: 11, formatter: (v: number) => fmt(v / (money ? 1e6 : 1000), v !== 0 && Math.abs(v) < (money ? 5e6 : 5000) ? 1 : 0) }, splitLine: { lineStyle: { color: line } } },
+        xAxis: { type: 'category', data: blend.periods.map((p) => periodWords(p.label)), axisLabel: { color: muted, fontSize: 12, hideOverlap: true }, axisTick: { show: false }, axisLine: { lineStyle: { color: line } } },
+        yAxis: { type: 'value', axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => fmt(v / (money ? 1e6 : 1000), v !== 0 && Math.abs(v) < (money ? 5e6 : 5000) ? 1 : 0) }, splitLine: { lineStyle: { color: line } } },
         series: [...bars.map((b) => ({ type: 'bar', stack: b.stack, name: b.name, barMaxWidth: [46, 46, 24, 18][drawn.length], barGap: '6%', barCategoryGap: '28%', data: sums.map((s) => b.of(s)), itemStyle: { color: b.colour, borderColor: surface, borderWidth: 1 } })), priceMarks(changes, muted, ink, surface)],
       };
     },
@@ -1041,7 +985,7 @@ function priceMarks(changes: { at: number; words: string }[], line: string, ink:
         type: 'group',
         children: [
           { type: 'line', shape: { x1: x, x2: x, y1: y, y2: y + height }, style: { stroke: line, lineDash: [3, 3], lineWidth: 1 } },
-          { type: 'text', style: { text: changes[params.dataIndex].words, x: right ? x - 5 : x + 5, y, align: right ? 'right' : 'left', fill: ink, fontSize: 11, stroke: surface, lineWidth: 4 } },
+          { type: 'text', style: { text: changes[params.dataIndex].words, x: right ? x - 5 : x + 5, y, align: right ? 'right' : 'left', fill: ink, fontSize: 12, stroke: surface, lineWidth: 4 } },
         ],
       };
     },
@@ -1067,8 +1011,8 @@ function QualityChart({ blend, quality, drawn: answers, at, onPick, colours }: {
       return {
         tooltip: { trigger: 'axis', formatter: (p: { dataIndex: number }[]) => (p[0] ? periodHtml(blend, p[0].dataIndex, quality) : '') },
         grid: lines.map((_, n) => ({ left: LEFT, right: RIGHT, top: 28 + n * each, height: each - 58 })),
-        xAxis: lines.map((_, n) => ({ type: 'category', gridIndex: n, data: labels, axisLabel: { color: muted, fontSize: 11, hideOverlap: true }, axisTick: { show: false }, axisLine: { onZero: false, lineStyle: { color: line } } })),
-        yAxis: lines.map((l, n) => ({ type: 'value', gridIndex: n, min: l.min, max: l.max, name: `${l.p.name}, ${qualityIn(quality)}`, nameTextStyle: { color: ink, align: 'left', padding: [0, 0, 0, -44] }, axisLabel: { color: muted, fontSize: 11, showMinLabel: false, showMaxLabel: false, formatter: (v: number) => qualityText(quality, v) }, splitNumber: 2, splitLine: { show: false } })),
+        xAxis: lines.map((_, n) => ({ type: 'category', gridIndex: n, data: labels, axisLabel: { color: muted, fontSize: 12, hideOverlap: true }, axisTick: { show: false }, axisLine: { onZero: false, lineStyle: { color: line } } })),
+        yAxis: lines.map((l, n) => ({ type: 'value', gridIndex: n, min: l.min, max: l.max, name: `${l.p.name}, ${qualityIn(quality)}`, nameTextStyle: { color: ink, align: 'left', padding: [0, 0, 0, -44] }, axisLabel: { color: muted, fontSize: 12, showMinLabel: false, showMaxLabel: false, formatter: (v: number) => qualityText(quality, v) }, splitNumber: 2, splitLine: { show: false } })),
         series: lines.flatMap((l, n) => l.drawn.map((d, first) => ({
           type: 'line',
           name: l.p.name,
@@ -1079,7 +1023,7 @@ function QualityChart({ blend, quality, drawn: answers, at, onPick, colours }: {
           symbolSize: 8,
           lineStyle: { width: 2 },
           itemStyle: { color: d.colour, borderColor: surface, borderWidth: 1.5 },
-          markLine: first > 0 ? undefined : { silent: true, symbol: 'none', lineStyle: { color: ink, type: 'dashed', width: 1 }, label: { position: 'insideEndTop', color: ink, fontSize: 11, formatter: '{c}' }, data: l.limits.map((v) => ({ yAxis: v })) },
+          markLine: first > 0 ? undefined : { silent: true, symbol: 'none', lineStyle: { color: ink, type: 'dashed', width: 1 }, label: { position: 'insideEndTop', color: ink, fontSize: 12, formatter: '{c}' }, data: l.limits.map((v) => ({ yAxis: v })) },
         }))),
       };
     },

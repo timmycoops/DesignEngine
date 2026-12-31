@@ -15,14 +15,14 @@ export class ViewMarks {
   private last = '';
 
   constructor(host: HTMLElement) {
-    this.box.style.cssText = 'position:absolute;right:14px;bottom:12px;z-index:5;display:flex;align-items:flex-end;gap:14px;color:var(--foreground);font-size:11px;pointer-events:none;user-select:none';
+    this.box.style.cssText = 'position:absolute;right:14px;bottom:12px;z-index:5;display:flex;align-items:flex-end;gap:14px;color:var(--foreground);font-size:12px;pointer-events:none;user-select:none';
     this.box.dataset.slot = 'view-marks';
     this.box.innerHTML = `
       <div style="text-align:center"><div data-slot="scale-words" style="margin-bottom:3px;font-variant-numeric:tabular-nums"></div><div data-slot="scale-bar" style="height:6px;border:1.5px solid currentColor;border-top:0"></div></div>
       <div style="width:46px;height:46px;perspective:160px"><svg data-slot="north-arrow" viewBox="-23 -23 46 46" width="46" height="46" style="overflow:visible">
         <circle r="21" fill="var(--card)" fill-opacity=".75" stroke="currentColor" stroke-opacity=".35"/>
         <path d="M0-15 5 1H-5Z" fill="#c0392b"/><path d="M0 15 5 1H-5Z" fill="currentColor" fill-opacity=".35"/>
-        <text y="-16" text-anchor="middle" font-size="9" font-weight="700" fill="currentColor" stroke="var(--card)" stroke-width="2.5" paint-order="stroke">N</text></svg></div>`;
+        <text y="-16" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor" stroke="var(--card)" stroke-width="2.5" paint-order="stroke">N</text></svg></div>`;
     host.appendChild(this.box);
   }
 

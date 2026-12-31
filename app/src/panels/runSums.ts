@@ -4,7 +4,8 @@
  * Stockpiles table's rows. Every tonne is one the engine wrote; only sums and words are made here.
  */
 import type { BlendRun, BlendView } from '@/bridge';
-import { dayWords, kt, oneOf, periodWords, type Rows, togetherOf, when } from './blendSums.ts';
+import { oneOf, type Rows, togetherOf, when } from './blendSums.ts';
+import { dayWords, kt, periodWords } from './format.ts';
 
 /** Under a tonne on a pile is a solver's rounding. */
 const EMPTY = 1;

@@ -239,7 +239,7 @@ function Card({ stage }: { stage: boolean }) {
           const on = row.choice ? sameBy(line.by, row.choice.by) : !line.by;
           return (
             <div key={row.choice ? JSON.stringify(row.choice.by) : 'own'}>
-              {row.title !== undefined && <div className="mt-1 border-t border-border px-1.5 pt-1.5 pb-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">{row.title}</div>}
+              {row.title !== undefined && <div className="mt-1 border-t border-border px-1.5 pt-1.5 pb-0.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">{row.title}</div>}
               <div role="option" aria-selected={on} data-lit={k === lit} data-slot="colour-choice" className={cn('flex cursor-default items-baseline gap-2 rounded-md px-1.5 py-1', k === lit && MENU_LIT, on && 'text-primary')} onMouseEnter={() => setLit(k)} onClick={() => pick(row)}>
                 <span className="min-w-0 flex-1 truncate" title={row.choice?.label}>
                   {row.choice?.label ?? "Their layer's own colour"}

@@ -4,8 +4,7 @@
  * the app's tests read it without the page.
  */
 import type { FleetTries, FleetTry, NoLimitView, PeriodsView, ScheduleResultsView, SteadyTrucks, TrucksPageView } from '@/bridge';
-import { periodWords } from './blendSums.ts';
-import { fmt } from './format.ts';
+import { dayWords, fmt, periodWords } from './format.ts';
 
 /** A setup table's columns and rows, as an edit reads and writes them. */
 export interface Rows {
@@ -78,10 +77,6 @@ export function laterWords(hours: number): string | null {
   if (Math.abs(days) < 1) return `less than a day ${way}`;
   return `${plural(Math.round(Math.abs(days)), 'day')} ${way}`;
 }
-
-const DAY = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-/** A schedule's date and time as its day: `2028-01-12 06:00` as `12 Jan 2028`. */
-export const dayWords = (stamp: string) => DAY.format(Date.parse(`${stamp.slice(0, 10)}T00:00:00Z`));
 
 /** What a run's trucks came to, in a few sentences. `free` is the schedule with no limit, once it's worked out. */
 export function leadWords(r: ScheduleResultsView, fleet: number, periods: PeriodsView, free: Pick<NoLimitView, 'end_hour'> | null): Said {

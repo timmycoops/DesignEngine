@@ -102,7 +102,7 @@ export async function checkDeadheads(viewport: Viewport, log: (line: string) => 
   // A run shows its output: back to the path.
   await until(() => q('[data-slot="schedule-gantt"]')?.dataset.deadheads === '1');
   tab('equipment');
-  expect('the run says when it was walked beside the line', await until(() => /last run: 2027-01-05 04:00 to 2027-01-06 16:00/.test(said(2))), said(2));
+  expect('the run says when it was walked beside the line', await until(() => /last run: 5 Jan 2027 04:00 to 6 Jan 2027 16:00/.test(said(2))), said(2));
   await picture('2-path');
   all<HTMLButtonElement>('[data-slot="unit-path-shown"] button').find((b) => b.textContent?.trim() === 'Table')?.click();
   expect('the table has it across its row, its time to type', (await until(() => all('[data-slot="unit-path-deadhead"]').length === 1)) && /36/.test(q<HTMLInputElement>('[data-slot="unit-path-deadhead-time"] input, input[data-slot="unit-path-deadhead-time"]')?.value ?? q('[data-slot="unit-path-deadhead-time"]')?.textContent ?? ''));

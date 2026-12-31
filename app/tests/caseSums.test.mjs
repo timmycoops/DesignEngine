@@ -24,7 +24,7 @@ test('a run against the scenario as it is, in days, tonnes and hours', () => {
   const v = view();
   const [finish, coal, ratio, waited] = ['finish', 'coal', 'ratio', 'waited'].map((k) => measureOf(v, k));
   const [low, high] = [v.levers[1].low, v.levers[1].high];
-  assert.equal(valueWords(finish, v.base), '23 June 2032');
+  assert.equal(valueWords(finish, v.base), '23 Jun 2032');
   assert.equal(apart(finish, v.base, low), 22);
   assert.equal(apartWords(finish, 22), '22 days later');
   assert.equal(apartWords(finish, -4.5), '4.5 days sooner');

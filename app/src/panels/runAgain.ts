@@ -1,11 +1,13 @@
 // Run again (decision 0123, SS3): the side says how a run's finish moved against the one before.
 
+import { dayWords } from './format.ts';
+
 const trim = (w: string) => w.replace(/\.0$/, '');
 
-/** The finish of a run again against the one before: `finishes 16 Sept 2027, 3 days sooner`. */
+/** The finish of a run again against the one before: `finishes 16 Sep 2027, 3 days sooner`. */
 export function finishMoved(name: string, results: { start: string; end_hour: number }, before: number): string {
-  const end = new Date(Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`) + results.end_hour * 3_600_000);
-  const day = end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const end = Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`) + results.end_hour * 3_600_000;
+  const day = dayWords(end);
   const hours = results.end_hour - before;
   const by = Math.abs(hours);
   const days = by / 24;

@@ -4,8 +4,9 @@
  * one the engine wrote; only sums, differences and words are made here.
  */
 import type { BlendView } from '@/bridge';
-import { type BlendSum, campaignsOf, kt, qualityIn, qualityText, setTo, sumOf } from './blendSums.ts';
+import { type BlendSum, campaignsOf, qualityIn, qualityText, setTo, sumOf } from './blendSums.ts';
 import { overRoom, pilesOf, type PileSum, runSum } from './runSums.ts';
+import { kt } from './format.ts';
 
 /** Under a tonne is a solver's rounding. */
 const EMPTY = 1;

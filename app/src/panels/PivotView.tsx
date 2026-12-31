@@ -5,9 +5,9 @@ import { Field, ok, PanelButton, refused, type Said, SaidLine, Select } from '@/
 import { cn } from 'cn';
 import { ColourThisButton } from './ColourThis';
 import { materialIn } from './colourSums';
-import { fmt } from './format';
+import { fmt, unitName } from './format';
 import { pivotFields, type PivotPick, pivotPickFor, pivotTsv } from './pivotTable';
-import { decimals, unitLabel } from './reservesTable';
+import { decimals } from './reservesTable';
 
 /** The pivot asked for on each table, kept while the app is open: a pivot isn't saved (decision 0121, question 4). */
 const kept = new Map<string, PivotPick>();
@@ -79,7 +79,7 @@ export function PivotView({ table, node, when, levels, fields, crumbs }: { table
                   .map((f) => (
                     <option key={f.column} value={f.column}>
                       {f.column.split('\\').join(' › ')}
-                      {f.unit ? ` (${unitLabel(f.unit)})` : ''}
+                      {f.unit ? ` (${unitName(f.unit)})` : ''}
                     </option>
                   ))}
               </optgroup>
@@ -109,7 +109,7 @@ export function PivotView({ table, node, when, levels, fields, crumbs }: { table
             <thead className="sticky top-0 z-10 bg-card">
               <tr>
                 <th className="sticky left-0 z-20 border-b border-border bg-card px-2 py-1 text-left font-semibold whitespace-nowrap" data-slot="pivot-corner">
-                  {pivot.down} \ {pivot.across} <span className="font-normal text-muted-foreground">{unitLabel(pivot.unit)}</span>
+                  {pivot.down} \ {pivot.across} <span className="font-normal text-muted-foreground">{unitName(pivot.unit)}</span>
                 </th>
                 {pivot.columns.map((c) => (
                   <th key={c} className="border-b border-border px-2 py-1 text-right font-medium whitespace-nowrap">

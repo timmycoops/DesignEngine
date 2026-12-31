@@ -161,7 +161,7 @@ const hovered = StateField.define<DecorationSet>({
 });
 
 const look = EditorView.theme({
-  '&': { fontSize: '13.5px', backgroundColor: 'transparent', color: 'var(--foreground)', maxHeight: '60vh' },
+  '&': { fontSize: '13px', backgroundColor: 'transparent', color: 'var(--foreground)', maxHeight: '60vh' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '22px' },
   '.cm-content': { caretColor: 'var(--foreground)', padding: '6px 0', minHeight: '11em' },
@@ -171,9 +171,9 @@ const look = EditorView.theme({
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--foreground)' },
   '.cm-activeLine, .cm-path-over': { backgroundColor: 'color-mix(in oklch, var(--selection) 55%, transparent)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'color-mix(in oklch, var(--edited) 30%, transparent) !important' },
-  '.cm-path-number': { display: 'flex', alignItems: 'center', gap: '5px', height: '22px', minWidth: '54px', padding: '0 5px 0 4px', borderLeft: '3px solid transparent', fontSize: '11px' },
+  '.cm-path-number': { display: 'flex', alignItems: 'center', gap: '5px', height: '22px', minWidth: '54px', padding: '0 5px 0 4px', borderLeft: '3px solid transparent', fontSize: '12px' },
   '.cm-path-number > span': { width: '18px', textAlign: 'right' },
-  '.cm-path-number > b': { display: 'grid', placeItems: 'center', minWidth: '18px', height: '16px', padding: '0 3px', borderRadius: '4px', color: 'white', fontFamily: 'var(--font-sans)', fontSize: '10px', lineHeight: '1' },
+  '.cm-path-number > b': { display: 'grid', placeItems: 'center', minWidth: '18px', height: '16px', padding: '0 3px', borderRadius: '4px', color: 'white', fontFamily: 'var(--font-sans)', fontSize: '12px', lineHeight: '1' },
   '.cm-path-rail': { borderLeftColor: 'color-mix(in oklch, var(--path-word) 40%, transparent)' },
   '.cm-path-said': { paddingLeft: '16px', fontFamily: 'var(--font-sans)', fontSize: '12px', whiteSpace: 'nowrap', userSelect: 'none' },
   '.cm-path-said > span': { marginRight: '6px' },

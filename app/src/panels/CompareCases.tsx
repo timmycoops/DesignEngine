@@ -122,7 +122,7 @@ function Compared({ c, names, measure, colours }: { c: CasesCompared; names: [st
   const lead = compareLead(c, m, names);
   return (
     <>
-      <p className="max-w-[82ch] text-sm" data-slot="compare-lead" data-lead={wordsOf(lead)}>
+      <p className="max-w-[82ch] text-base" data-slot="compare-lead" data-lead={wordsOf(lead)}>
         {lead.map((s, k) => (s.strong ? <b key={k}>{s.words}</b> : <span key={k}>{s.words}</span>))}
       </p>
       {c.differences.length > 0 && (
@@ -238,8 +238,8 @@ function MonthsCard({ c, names, colours }: { c: CasesCompared; names: [string, s
             return [`<b>${data.months[k]}</b>`, `${escaped(names[0])}: ${said(data.of[0][k])}`, `${escaped(names[1])}: ${said(data.of[1][k])}`].join('<br/>');
           },
         },
-        xAxis: { type: 'category', data: data.months, axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true } },
-        yAxis: { type: 'value', name: unit, nameTextStyle: { color: muted, fontSize: 11 }, splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (v: number) => fmt(v / over, most / over < 5 ? 1 : 0) }, splitLine: { lineStyle: { color: line } } },
+        xAxis: { type: 'category', data: data.months, axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
+        yAxis: { type: 'value', name: unit, nameTextStyle: { color: muted, fontSize: 12 }, splitNumber: 4, axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => fmt(v / over, most / over < 5 ? 1 : 0) }, splitLine: { lineStyle: { color: line } } },
         series: [series(0, colours.from), series(1, colours.to)],
       },
       { notMerge: true },

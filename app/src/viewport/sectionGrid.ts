@@ -129,7 +129,7 @@ export class SectionGrid {
     ];
     stroke(STEPS, () => tags.forEach(({ x }) => upright(x)));
 
-    context.font = '11px system-ui, sans-serif';
+    context.font = '12px system-ui, sans-serif';
     context.textBaseline = 'middle';
     const label = (text: string, x: number, y: number, align: CanvasTextAlign, colour: string) => {
       const width = context.measureText(text).width;

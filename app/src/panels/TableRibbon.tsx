@@ -19,7 +19,7 @@ export const TABLE_GROUPS: readonly FrameGroup<RibbonTab>[] = [
 export function RibbonGroup({ name, children, slot, className }: { name: string; children: ReactNode; slot?: string; className?: string }) {
   return (
     <div role="group" aria-label={name} className="flex shrink-0 items-center border-r border-border px-1.5 first:pl-0 last:border-r-0" data-slot={slot ?? 'ribbon-group'} data-group={name}>
-      <div className="hidden text-[11px] text-muted-foreground" data-group-name="">
+      <div className="hidden text-xs text-muted-foreground" data-group-name="">
         {name}
       </div>
       <div className={cn('flex items-center gap-1.5', className)} data-group-body="">
@@ -60,7 +60,7 @@ export function RibbonButton({
     <button
       type="button"
       className={cn(
-        'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[0.8rem] whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0',
+        'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0',
         pressed ? 'bg-selection text-primary' : 'text-foreground hover:bg-accent',
         primary && !pressed && 'font-medium text-primary',
       )}

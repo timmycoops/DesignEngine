@@ -1,22 +1,21 @@
 // A schedule's Results tab (decision 0100, S2), the parts with no screen: clock hours as dates, what colours each task's
 // bar, which period an hour is in, and what was dug up to a period. Run with `pnpm test` (tests/schedulePeriods.test.mjs).
 import type { PeriodsView, ScheduleResultsView } from '../bridge';
+import { dayWords, timeWords } from './format.ts';
 
 export type PeriodKey = PeriodsView['what'];
 export const PERIOD_KEYS: readonly PeriodKey[] = ['by month', 'by quarter', 'by year', 'reporting'];
 export const PERIOD_WORDS: Record<PeriodKey, string> = { 'by month': 'Month', 'by quarter': 'Quarter', 'by year': 'Year', reporting: 'Reporting period' };
 
 /**
- * Clock hours from the start's midnight as the engine writes a time, to the minute (`2027-02-05 20:34`), or the day
- * alone. Kept to the millisecond first, then cut to the minute, as the event log's times are.
+ * Clock hours from the start's midnight as a date and time, to the minute (`5 Feb 2027 20:34`), or the day alone. Kept to
+ * the millisecond first, then cut to the minute, as the event log's times are.
  */
 export function hourWhen(start: string, hours: number, withTime = true): string {
   const [y, m, d] = start.split('-').map(Number);
   if (!y || !m || !d) return '';
   const at = new Date(Date.UTC(y, m - 1, d) + Math.round(hours * 3_600_000));
-  const two = (n: number) => String(n).padStart(2, '0');
-  const day = `${at.getUTCFullYear()}-${two(at.getUTCMonth() + 1)}-${two(at.getUTCDate())}`;
-  return withTime ? `${day} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())}` : day;
+  return withTime ? timeWords(at.toISOString()) : dayWords(at.getTime());
 }
 
 /** What a task's bar is coloured by: one of the table's levels (its index), the process, or the unit. */

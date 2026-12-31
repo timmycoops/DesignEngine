@@ -103,7 +103,7 @@ function Legend({ now, view, first }: { now: SolidColours; view: LegendView; fir
             </div>
           )}
           <div className="mt-1 max-h-72 overflow-y-auto" onMouseLeave={() => colouring.light(null)}>
-            <div className="flex justify-end gap-2 pr-6 text-[10px] text-muted-foreground">
+            <div className="flex justify-end gap-2 pr-6 text-xs text-muted-foreground">
               <span>Solids</span>
               <span className="w-16 text-right">{amounts.unit}</span>
             </div>

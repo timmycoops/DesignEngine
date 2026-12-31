@@ -75,7 +75,7 @@ export function AgainstTheBest({ view, old }: { view: ScheduleSetupView; old: bo
               <Choice value={over} options={overs(best)} labels={OVER} onChange={setPicked} label="Every load of the run shared at once, or each month's among themselves" />
             </span>
           )}
-          <p className="max-w-[82ch] text-sm" data-slot="hauls-best-lead">
+          <p className="max-w-[82ch] text-base" data-slot="hauls-best-lead">
             <Words said={bestLead(shared, over)} />
           </p>
           {!best.whole && <p className="max-w-[82ch] text-muted-foreground">{tooMany(best)}</p>}

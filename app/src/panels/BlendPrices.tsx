@@ -67,7 +67,7 @@ export function WorthLead({ blend }: { blend: BlendView }) {
   const said = useMemo(() => worthLead(blend), [blend]);
   if (!said) return null;
   return (
-    <p className="max-w-[78ch] text-sm" data-slot="blend-worth-lead" data-kept={said.rank ? 'rank' : blend.by_price ? 'price' : ''}>
+    <p className="max-w-[78ch] text-base" data-slot="blend-worth-lead" data-kept={said.rank ? 'rank' : blend.by_price ? 'price' : ''}>
       {said.rank ? <b>{said.before}</b> : said.before} {said.rank ? said.worth : <b>{said.worth}</b>}
       {said.against && (
         <>

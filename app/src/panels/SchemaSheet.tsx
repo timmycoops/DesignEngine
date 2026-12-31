@@ -346,7 +346,7 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
         ) : (
         <div className="max-h-[60vh] min-h-0 overflow-auto rounded border border-border">
           <table className="w-full border-separate border-spacing-0" data-slot="schema-rows">
-            <thead className="sticky top-0 z-10 bg-card text-left text-[11px] text-muted-foreground">
+            <thead className="sticky top-0 z-10 bg-card text-left text-xs text-muted-foreground">
               <tr>
                 <th className="w-10 border-b border-border px-1 py-1" />
                 {COLUMNS.map((c) => (
@@ -394,7 +394,7 @@ export function SchemaSheet({ table, name, onClose }: { table: string; name: str
                         <SheetCell row={r} column={c} onSet={(text) => edit(at, c, text)} autoFocus={c === 'name' && r.key === fresh} dataflow={c === 'default' && r.was !== null && defaultsFrom?.[1].includes(r.was) ? defaultsFrom[0] : undefined} />
                       </td>
                     ))}
-                    <td className={cn('border-b border-border/40 px-1 text-[11px]', state === 'new' ? 'text-edited' : 'text-warning')}>{state}</td>
+                    <td className={cn('border-b border-border/40 px-1 text-xs', state === 'new' ? 'text-edited' : 'text-warning')}>{state}</td>
                   </tr>
                 );
               })}

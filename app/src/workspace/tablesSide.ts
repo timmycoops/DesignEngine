@@ -1,5 +1,6 @@
 import { openSheet } from '../panels/tableLook.ts';
 import { openSchedule } from './scheduleSide.ts';
+import { doneWords } from '../panels/format.ts';
 
 /**
  * The Tables side (decision 0108; decision 0117, decisions 3 and 4): a Tables tab (the front screen, the library, the
@@ -97,7 +98,8 @@ export function lastRunWords(ms: number | null, now: Date = new Date()): string 
   const at = new Date(ms);
   const time = at.toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit', hour12: false });
   if (at.toDateString() === now.toDateString()) return `today ${time}`;
-  const date = at.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+  const day = doneWords(at.getTime());
+  const date = at.getFullYear() === now.getFullYear() ? day.slice(0, -5) : day;
   return date;
 }
 

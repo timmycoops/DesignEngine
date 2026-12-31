@@ -170,8 +170,8 @@ test('a picked leaf shows on its block, its seam opened', () => {
 });
 
 test("a block's dip reads in degrees, its geometry with the detail fields (decision 0086)", async () => {
-  const { unitLabel, isDetail } = await import('../src/panels/reservesTable.ts');
-  assert.equal(unitLabel('deg'), '°');
+  const { unitName } = await import('../src/panels/format.ts');
+  assert.equal(unitName('deg'), '°');
   assert.ok(['width', 'dip', 'centroid_z'].every(isDetail) && !isDetail('thickness'));
 });
 

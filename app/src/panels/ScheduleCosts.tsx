@@ -89,7 +89,7 @@ export function CostsPage({ view, held, costs, edit, run, ribbonSlot }: { view: 
         )}
       <div ref={root} className="flex flex-col gap-3" data-slot="costs-page" data-sheet={sheet} data-total={page?.run?.total ?? ''} data-stale={stale ?? ''}>
         <div className="flex flex-wrap items-baseline gap-x-3">
-          <h2 className="text-sm font-bold">{title}</h2>
+          <h2 className="text-base font-bold">{title}</h2>
           <p className="text-muted-foreground">{line}</p>
         </div>
         {costs.error && <p className="text-destructive">{costs.error}</p>}
@@ -299,8 +299,8 @@ function Bars({ rows, what, colour }: { rows: CostRow[]; what: Exclude<Shown, 't
         animation: false,
         grid: { left: 60, right: 8, top: 10, bottom: 24 },
         tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true, formatter: (at: { dataIndex: number }[]) => (rows[at[0]?.dataIndex] ? said(rows[at[0].dataIndex]) : '') },
-        xAxis: { type: 'category', data: rows.map((r) => r.label), axisTick: { show: false }, axisLine: { onZero: true, lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 11, hideOverlap: true } },
-        yAxis: { type: 'value', splitNumber: 4, axisLabel: { color: muted, fontSize: 11, formatter: (x: number) => (what === 'total' ? money(x) : `$${fmt(x, 2)}`) }, splitLine: { lineStyle: { color: line } } },
+        xAxis: { type: 'category', data: rows.map((r) => r.label), axisTick: { show: false }, axisLine: { onZero: true, lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
+        yAxis: { type: 'value', splitNumber: 4, axisLabel: { color: muted, fontSize: 12, formatter: (x: number) => (what === 'total' ? money(x) : `$${fmt(x, 2)}`) }, splitLine: { lineStyle: { color: line } } },
         series: [{ type: 'bar', name: what, data: rows.map((r) => r[what]), barMaxWidth: 46, barCategoryGap: '38%', itemStyle: { color: colour, borderRadius: [3, 3, 0, 0] } }],
       },
       { notMerge: true },

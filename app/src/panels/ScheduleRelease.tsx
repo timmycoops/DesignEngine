@@ -207,7 +207,7 @@ export function ReleasePanel({ onSwitchOff }: { onSwitchOff: ((rows: number[]) =
   return (
     <div className="flex flex-col gap-2" data-slot="release-panel" data-busy={busy ? 'yes' : 'no'}>
       <div>
-        <h2 className="text-sm font-bold">Release logic</h2>
+        <h2 className="text-base font-bold">Release logic</h2>
         <p className="text-muted-foreground">Every dependency read together, before any equipment: each step does everything released, then sees what that lets go. It has no rates or dates, so a lag moves no step.</p>
       </div>
       {error && (

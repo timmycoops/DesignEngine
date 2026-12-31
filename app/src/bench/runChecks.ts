@@ -27,6 +27,7 @@ import {
   writeResults,
 } from '../bridge';
 import { loadStaged } from '../viewport/load';
+import { lookSeen } from './lookScan';
 import { takePalettePictures, takePictures } from './pictures';
 import { checkDataflow } from './dataflowCheck';
 import { checkCase } from './caseCheck';
@@ -232,7 +233,7 @@ export async function runChecks(
     log(`error: ${String(e)}`);
   }
 
-  const path = await writeResults(JSON.stringify(results, null, 2));
+  const path = await writeResults(JSON.stringify({ ...results, look: lookSeen() }, null, 2));
   log(`results written to ${path}`);
   await exitApp();
 }

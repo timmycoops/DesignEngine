@@ -12,7 +12,7 @@ import { Badge } from '../ui/badge';
 export function ShownSection({ title, children, className }: { title: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={cn('border-b py-2', className)}>
-      <h3 className="px-3 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{title}</h3>
+      <h3 className="px-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{title}</h3>
       {children}
     </section>
   );

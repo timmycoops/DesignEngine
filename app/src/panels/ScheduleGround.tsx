@@ -14,6 +14,7 @@ import { alongRamp, dateWords, GROUND_PERIOD, namesWithRoom } from './minedOut';
 import { type Ramps, RAMPS_TIP } from './ScheduleRamps';
 import { PERIOD_KEYS, PERIOD_WORDS, type PeriodKey } from './schedulePeriods';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
+import { periodWords } from './format';
 
 /** What's on show and how Make makes it, kept as the scenario picked changes. */
 const kept = { ground: true, outlines: false, as: 'grid' as 'grid' | 'surface' };
@@ -37,7 +38,7 @@ export async function readyGround(viewport: Viewport, schedule: string, of: stri
   }
 }
 
-const count = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
+const count = (n: number, one: string) => `${n.toLocaleString('en-AU')} ${one}${n === 1 ? '' : 's'}`;
 
 export type Live = 'off' | 'working' | 'shown';
 export interface LiveGround {
@@ -282,7 +283,8 @@ export function PeriodNames({ periods, into }: { periods: ScheduleOutlines['peri
         const display = p === undefined ? 'none' : '';
         if (name.style.display !== display) name.style.display = display;
         if (p === undefined) return;
-        if (name.textContent !== periods[p].label) name.textContent = periods[p].label;
+        const words = periodWords(periods[p].label);
+        if (name.textContent !== words) name.textContent = words;
         name.style.transform = `translate(${Math.round(at[p]!.x)}px, ${Math.round(at[p]!.y)}px) translate(-50%, -50%)`;
       });
     };
@@ -299,7 +301,7 @@ export function PeriodNames({ periods, into }: { periods: ScheduleOutlines['peri
           ref={(el) => {
             refs.current[k] = el;
           }}
-          className="absolute left-0 top-0 rounded bg-background/80 px-1 text-[10px] font-semibold whitespace-nowrap text-foreground"
+          className="absolute left-0 top-0 rounded bg-background/80 px-1 text-xs font-semibold whitespace-nowrap text-foreground"
           style={{ display: 'none' }}
           data-slot="period-name"
         />

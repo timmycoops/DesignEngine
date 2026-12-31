@@ -268,7 +268,7 @@ function HomeTab() {
               + New script
             </button>
             <LibraryFileLine />
-            {library.error && <div className="px-3 text-[11px] text-destructive">{library.error}</div>}
+            {library.error && <div className="px-3 text-xs text-destructive">{library.error}</div>}
           </nav>
         )}
         <main className="flex min-w-0 flex-1 flex-col" data-slot="tables-item-view">
@@ -434,7 +434,7 @@ function TablesHome() {
       {tables && tables.length > 0 && (
         <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full border-collapse" data-slot="tables-rows">
-            <thead className="sticky top-0 bg-card text-left text-[11px] text-muted-foreground">
+            <thead className="sticky top-0 bg-card text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-3 py-1 font-semibold">Table</th>
                 <th className="px-2 py-1 font-semibold">Levels</th>
@@ -515,7 +515,7 @@ function ListItem({ row, lit, head, object }: { row: ListRow; lit: boolean; head
       title={row.name}
     >
       <span className="min-w-0 flex-1 truncate">{row.name}</span>
-      {row.note && <span className="shrink-0 text-[10px] font-normal text-muted-foreground">{row.note}</span>}
+      {row.note && <span className="shrink-0 text-xs font-normal text-muted-foreground">{row.note}</span>}
     </button>
   );
   // A parameter table, dataflow or script lit: its menu beside it (rename, copy, delete), as the Parameters list had.

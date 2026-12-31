@@ -296,7 +296,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                         {i === at ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
                         <span className="w-4 shrink-0 text-right text-muted-foreground tabular-nums">{i + 1}</span>
                         <span className="font-semibold">{l.name}</span>
-                        <span className={cn('shrink-0 rounded border px-1 text-[10px]', l.fixed ? 'border-primary/50 text-primary' : 'border-border text-muted-foreground')}>{l.fixed ? 'Fixed' : 'Open'}</span>
+                        <span className={cn('shrink-0 rounded border px-1 text-xs', l.fixed ? 'border-primary/50 text-primary' : 'border-border text-muted-foreground')}>{l.fixed ? 'Fixed' : 'Open'}</span>
                         {l.default ? (
                           <span className="shrink-0 text-muted-foreground" title={`A solid with no word for ${l.name} is placed in ${l.default}`}>
                             else {l.default}

@@ -34,7 +34,7 @@ export function FindCommand({ open, onOpenChange, use }: { open: boolean; onOpen
       <div className="flex items-center gap-2 border-b px-3">
         <Search className="size-4 shrink-0 text-muted-foreground" />
         <Command.Input placeholder="Find a command: a tool's name, its stage, or what it does" aria-label="Find a command" className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" />
-        <kbd className="shrink-0 rounded border px-1 text-[10px] text-muted-foreground">Esc</kbd>
+        <kbd className="shrink-0 rounded border px-1 text-xs text-muted-foreground">Esc</kbd>
       </div>
       <Command.List className="max-h-[26rem] overflow-y-auto p-1">
         <Command.Empty className="px-3 py-6 text-center text-xs text-muted-foreground">No tool by that name.</Command.Empty>
@@ -42,7 +42,7 @@ export function FindCommand({ open, onOpenChange, use }: { open: boolean; onOpen
           <Command.Group
             key={group.title}
             heading={group.title}
-            className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
+            className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:uppercase"
           >
             {group.tools.map((tool) => (
               <Command.Item
@@ -58,7 +58,7 @@ export function FindCommand({ open, onOpenChange, use }: { open: boolean; onOpen
                 </span>
                 <span className="shrink-0 font-medium">{tool.label}</span>
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">{tool.tip.charAt(0).toUpperCase() + tool.tip.slice(1)}</span>
-                {toolShortcut(tool) && <kbd className="shrink-0 rounded border px-1 text-[10px] text-muted-foreground">{toolShortcut(tool)}</kbd>}
+                {toolShortcut(tool) && <kbd className="shrink-0 rounded border px-1 text-xs text-muted-foreground">{toolShortcut(tool)}</kbd>}
               </Command.Item>
             ))}
           </Command.Group>

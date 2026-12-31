@@ -4,6 +4,7 @@
  * rows hold them, and when a scenario blends by itself. Nothing is blended here: every tonne and quality comes from the tables the blend wrote.
  */
 import type { BlendCampaign, BlendCoal, BlendMade, BlendView } from '@/bridge';
+import { dollars, kt } from './format.ts';
 
 /** A colour by a product's place, light and dark: rejects and coal not placed are greys, never a product's. */
 export interface BlendColours {
@@ -63,15 +64,6 @@ export const BLEND_BYS: readonly BlendBy[] = ['month', 'quarter', 'year', 'repor
 export const BY_WORDS: Record<BlendBy, string> = { month: 'Month', quarter: 'Quarter', year: 'Year', reporting: 'Reporting' };
 /** One of them, in a sentence. */
 export const oneOf = (by: string) => (by === 'reporting' ? 'period' : by || 'month');
-
-export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** A period's label as the page says it: `2027-01` as Jan 2027, `2027 Q1` as Q1 2027, any other as it is. */
-export function periodWords(label: string): string {
-  const month = label.match(/^(\d{4})-(\d{2})$/);
-  if (month) return `${MONTHS[Number(month[2]) - 1] ?? month[2]} ${month[1]}`;
-  const quarter = label.match(/^(\d{4}) (Q[1-4])$/);
-  return quarter ? `${quarter[2]} ${quarter[1]}` : label;
-}
 
 /** A sum weighted by tonnes, none where any part of it with tonnes has no value. */
 function weighted(parts: { tonnes: number; value: number | null }[]): number | null {
@@ -253,13 +245,6 @@ export function when(words: string): number {
   const [y, m, d, h = 0, min = 0] = words.split(/[- :T]/).map(Number);
   return Date.UTC(y, m - 1, d, h, min);
 }
-const DAY = 86_400_000;
-/** A time as a day: `30 Jan 2027`, or `30 Jan` where the year's plain. */
-export function dayWords(ms: number, year = true): string {
-  const d = new Date(ms);
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year ? ` ${d.getUTCFullYear()}` : ''}`;
-}
-
 /** A campaign with the period it's in, and whether the plant's densities changed for it. */
 export type Ran = BlendCampaign & { period: number; changed: boolean };
 /** The campaigns of a period, or of the run, in the order they're run. A change between two periods is the later's. */
@@ -302,7 +287,7 @@ export function notWashed(view: BlendView, at: number | null, shortest: number):
     const total = p.coal.reduce((a, c) => a + c.tonnes - c.no_yield, 0);
     // The days the coal was washed over, by a campaign's own; by its dates with none run.
     const c = p.campaigns.find((x) => x.fed > 0);
-    const days = c ? (total * c.days) / c.fed : (when(p.to) - when(p.from)) / DAY + 1;
+    const days = c ? (total * c.days) / c.fed : (when(p.to) - when(p.from)) / 86_400_000 + 1;
     const groups = new Map<string, { fed: number; left: number }>();
     for (const s of p.coal) {
       const g = groups.get(s.plan?.group ?? '') ?? { fed: 0, left: 0 };
@@ -384,13 +369,6 @@ export function qualityRange(values: readonly (number | null)[], limits: readonl
   return { min: Math.max(lo - room, lo >= 0 ? 0 : -Infinity), max: hi + room };
 }
 
-/** Tonnes as kt, or in t under one. */
-export function kt(tonnes: number): string {
-  if (Math.abs(tonnes) < 1000) return `${Math.round(tonnes).toLocaleString('en-AU')} t`;
-  const k = tonnes / 1000;
-  return `${k.toLocaleString('en-AU', { maximumFractionDigits: k < 10 ? 1 : 0 })} kt`;
-}
-
 /** The coal the plant washes at each density, as shares of what was dug, with what's sold as dug and not washed. */
 export function washedAt(view: BlendView, sum: BlendSum): { words: string; tonnes: number; share: number; washed: boolean }[] {
   if (!view.plant?.used || !sum.plant) return [];
@@ -398,13 +376,6 @@ export function washedAt(view: BlendView, sum: BlendSum): { words: string; tonne
   const sold = sum.total - washed.reduce((a, t) => a + t, 0) - sum.plant.notPlaced;
   const row = (words: string, t: number, is: boolean) => ({ words, tonnes: t, share: sum.total > 0 ? (100 * t) / sum.total : 0, washed: is });
   return [...view.plant.washes.map((w, k) => row(w, washed[k], true)), ...(sold > HELD ? [row('Sold as dug', sold, false)] : []), ...(sum.plant.notPlaced > HELD ? [row('Not washed', sum.plant.notPlaced, false)] : [])];
-}
-
-/** Money short: `$950`, `$12 k`, `$3.4 M`. */
-export function dollars(v: number): string {
-  const [x, sign] = [Math.abs(v), v < 0 ? '-' : ''];
-  const words = (n: number) => n.toLocaleString('en-AU', { maximumFractionDigits: n < 10 ? 1 : 0 });
-  return x < 999.5 ? `${sign}$${Math.round(x)}` : x < 999_500 ? `${sign}$${words(x / 1000)} k` : `${sign}$${words(x / 1e6)} M`;
 }
 
 /** What a spec that holds a product back is worth: `In 9 of 17 months. 0.1 easier adds about 5 kt.`, or by price in dollars. */

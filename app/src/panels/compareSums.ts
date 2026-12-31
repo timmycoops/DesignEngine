@@ -5,10 +5,11 @@
  * says which. Under a product on its table's plant are the perfect cut's tonnes of it and the plant's best.
  */
 import type { BlendView, TrucksRunTotal } from '@/bridge';
-import { answerWords, campaignsOf, dayWords, leadView, oneOf, periodWords, sumOf, when } from './blendSums.ts';
+import { answerWords, campaignsOf, leadView, oneOf, sumOf, when } from './blendSums.ts';
 import { tonnePrice, worthSum } from './priceSums.ts';
 import { pilesOf, runSum } from './runSums.ts';
-import { dayWords as dayOf, laterWords } from './truckSums.ts';
+import { laterWords } from './truckSums.ts';
+import { dayWords, periodWords } from './format.ts';
 
 const EMPTY = 1;
 const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -145,7 +146,7 @@ function truckTotals(all: readonly Compared[]): CompareRow[] {
 /** A figure as the table has it: kt to a tenth under ten, $M under a hundred, a share to a tenth, $ to the cent, a count whole. */
 export function figure(unit: CompareRow['unit'], value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '–';
-  if (unit === 'day') return dayOf(new Date(value * 3_600_000).toISOString());
+  if (unit === 'day') return dayWords(value * 3_600_000);
   if (unit === '%') return value.toFixed(1);
   if (unit === '$') return value.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (unit === '$M') return (value / 1e6).toLocaleString('en-AU', Math.abs(value) < 1e8 ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : { maximumFractionDigits: 0 });

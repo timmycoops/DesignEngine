@@ -7,13 +7,12 @@ import { type PathTasksView, schedulePathTasks, type ScheduleSetupView } from '@
 import { Choice, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { dayOf, fmt } from './format';
+import { dayWords, fmt, spanWords, timeWords, unitName } from './format';
 import { hexOf, lineColour } from './pitPaint';
 
 /** How many tasks are listed at first; every run is headed with its whole count however many are. */
 const MOST = 400;
 const sortedBy = (x: number | string | null) => (x === null ? '–' : typeof x === 'string' ? x : x.toLocaleString('en-AU', { maximumFractionDigits: Math.abs(x) >= 100 ? 0 : 2 }));
-const span = (from: string, to: string) => (dayOf(from) === dayOf(to) ? dayOf(to) : `${dayOf(from)} to ${dayOf(to)}`);
 /** This line or the whole path, kept from unit to unit. */
 let wholeWas = false;
 
@@ -77,7 +76,7 @@ export function PathTasks({ view, unit, row, line, piece, tried, stale, numbers,
         {got && (
           <span className="text-muted-foreground">
             {fmt(got.tasks)} task{got.tasks === 1 ? '' : 's'}
-            {got.unit ? ` · ${fmt(got.quantity)} ${got.unit}` : ''} · {fmt(got.hours)} h
+            {got.unit ? ` · ${fmt(got.quantity)} ${unitName(got.unit)}` : ''} · {fmt(got.hours)} h
           </span>
         )}
         <span className="flex-1" />
@@ -120,7 +119,7 @@ export function PathTasks({ view, unit, row, line, piece, tried, stale, numbers,
                     {u && <span className="font-normal text-muted-foreground"> {u}</span>}
                   </th>
                 ))}
-                <th className="px-1.5 py-1 text-right font-normal">{got.unit || 'quantity'}</th>
+                <th className="px-1.5 py-1 text-right font-normal">{unitName(got.unit) || 'quantity'}</th>
                 <th className="px-1.5 py-1 text-right font-normal">h</th>
                 {got.ran && (
                   <th className="px-1.5 py-1 text-right font-normal" title="The day the last run finished it">
@@ -138,7 +137,7 @@ export function PathTasks({ view, unit, row, line, piece, tried, stale, numbers,
                       <td colSpan={cols - (got.ran ? 1 : 0)} className="px-1.5 py-1">
                         <span className="text-muted-foreground">{open ? '▾' : '▸'}</span>{' '}
                         {all && (
-                          <b className="mr-1 rounded px-1 text-[10px] text-white" style={{ background: hexOf(lineColour(placeOf.get(run.line) ?? 0)) }} title={`Line ${fmt(run.line, run.line % 1 ? 1 : 0)}`}>
+                          <b className="mr-1 rounded px-1 text-xs text-white" style={{ background: hexOf(lineColour(placeOf.get(run.line) ?? 0)) }} title={`Line ${fmt(run.line, run.line % 1 ? 1 : 0)}`}>
                             {fmt(run.line, run.line % 1 ? 1 : 0)}
                           </b>
                         )}
@@ -155,7 +154,7 @@ export function PathTasks({ view, unit, row, line, piece, tried, stale, numbers,
                       </td>
                       {got.ran && (
                         <td className={cn('px-1.5 py-1 text-right text-muted-foreground', got.stale && 'opacity-60')} title={run.dug ? `${run.from} to ${run.to}` : undefined}>
-                          {run.dug ? span(run.from, run.to) : ''}
+                          {run.dug ? spanWords(run.from, run.to) : ''}
                         </td>
                       )}
                     </tr>
@@ -177,8 +176,8 @@ export function PathTasks({ view, unit, row, line, piece, tried, stale, numbers,
                         <td className="px-1.5 text-right">{fmt(r.quantity)}</td>
                         <td className="px-1.5 text-right">{fmt(r.hours)}</td>
                         {got.ran && (
-                          <td className={cn('px-1.5 text-right', got.stale && 'text-muted-foreground opacity-60')} data-slot="path-tasks-dug" title={r.dug ? `${r.dug.unit} dug it, ${r.dug.start} to ${r.dug.finish}${got.stale ? `; ${got.stale}` : ''}` : 'The last run never dug it'}>
-                            {r.dug ? `${r.dug.unit.toLowerCase() === unit.toLowerCase() ? '' : `${r.dug.unit} `}${dayOf(r.dug.finish)}` : '–'}
+                          <td className={cn('px-1.5 text-right', got.stale && 'text-muted-foreground opacity-60')} data-slot="path-tasks-dug" title={r.dug ? `${r.dug.unit} dug it, ${timeWords(r.dug.start)} to ${timeWords(r.dug.finish)}${got.stale ? `; ${got.stale}` : ''}` : 'The last run never dug it'}>
+                            {r.dug ? `${r.dug.unit.toLowerCase() === unit.toLowerCase() ? '' : `${r.dug.unit} `}${dayWords(r.dug.finish)}` : '–'}
                           </td>
                         )}
                       </tr>

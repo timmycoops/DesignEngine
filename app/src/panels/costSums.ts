@@ -3,8 +3,7 @@
  * what it is a BCM and a tonne, period by period, and the rows an edit writes. Pure, so the app's tests read it without the page.
  */
 import type { CostLineView, CostPeriodsView, CostsRunView } from '@/bridge';
-import { periodWords } from './blendSums.ts';
-import { fmt } from './format.ts';
+import { fmt, periodWords } from './format.ts';
 import type { Rows, Said } from './truckSums.ts';
 
 export const COST_COLUMNS = ['cost', 'per', 'who', 'process', 'where', 'rate', 'part'];

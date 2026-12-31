@@ -13,7 +13,7 @@ import { cssColour } from './AnalyseView';
 import { CHART_LOOK } from './chartLook';
 import { useColourThis, useNameFills } from './ColourThis';
 import { legendFor, placesBy } from './colourSums';
-import { fmt, numbered } from './format';
+import { datesSaid, fmt, numbered, periodWords, timeWords, unitName } from './format';
 import { focusPart } from '@/workspace/scheduleSide';
 import { byStart, leafSpans, leafState, startedBy, stripRatio, underWay } from './scheduleNow';
 import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, PERIOD_KEYS, PERIOD_WORDS, periodAt, periodSpan, taskColours } from './schedulePeriods';
@@ -147,10 +147,10 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
     <RightClickMenu menuFor={menuFor}>
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label} data-show={look.show}>
       <div className="shrink-0 text-muted-foreground">
-        <span className="font-medium text-foreground">{view.start}</span> to <span className="font-medium text-foreground">{view.end}</span> · {numbered(view.unit_hours.reduce((n, u) => n + u.tasks, 0), 'task')} on {numbered(view.units.length, 'unit')} · at {hourWhen(view.start, hour)}, in{' '}
-        <span className="font-medium text-foreground">{label}</span>:{' '}
+        <span className="font-medium text-foreground">{timeWords(view.start)}</span> to <span className="font-medium text-foreground">{timeWords(view.end)}</span> · {numbered(view.unit_hours.reduce((n, u) => n + u.tasks, 0), 'task')} on {numbered(view.units.length, 'unit')} · at {hourWhen(view.start, hour)}, in{' '}
+        <span className="font-medium text-foreground">{periodWords(label)}</span>:{' '}
         <span data-slot="schedule-upto" data-dug={dugTo(periods, pick)}>
-          {dugTo(periods, pick).toLocaleString()} of {leaves.toLocaleString()} leaves dug by its end
+          {dugTo(periods, pick).toLocaleString('en-AU')} of {leaves.toLocaleString('en-AU')} leaves dug by its end
         </span>
       </div>
       {view.fields_said.length > 0 && (
@@ -240,6 +240,8 @@ export function useChart(onReady?: (c: echarts.ECharts) => void) {
   return { box, chart };
 }
 
+/** Room at the left of a period's bars for a figure such as 1,200,000. */
+const BARS_LEFT = 66;
 /**
  * A bar chart a process and a reporting field, one over another, each on its own axis and unit; the picked period a band laid over the bars,
  * moved without drawing them again (the date passes six months a quarter second on the large mine's 123 years).
@@ -254,7 +256,7 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
     const b = band.current;
     if (!b) return;
     const n = Math.max(1, periods.labels.length);
-    const width = (c.getWidth() - 48 - 6) / n;
+    const width = (c.getWidth() - BARS_LEFT - 6) / n;
     const x = c.convertToPixel({ xAxisIndex: 0 }, pickNow.current) as number;
     b.style.display = Number.isFinite(x) ? '' : 'none';
     b.style.left = `${x - width / 2}px`;
@@ -266,8 +268,8 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
   });
   // A chart a process, then a chart a reporting field (0130, S4), each its own axis and unit.
   const charts = [
-    ...view.processes.map((pr, p) => ({ name: `${pr.name}, ${pr.unit}`, data: periods.done[p] as (number | null)[] })),
-    ...view.fields.map((f, j) => ({ name: f.unit ? `${f.name}, ${f.unit}` : f.name, data: periods.fields[j] ?? [] })),
+    ...view.processes.map((pr, p) => ({ name: `${pr.name}, ${unitName(pr.unit)}`, data: periods.done[p] as (number | null)[] })),
+    ...view.fields.map((f, j) => ({ name: f.unit ? `${f.name}, ${unitName(f.unit)}` : f.name, data: periods.fields[j] ?? [] })),
   ];
   const n = charts.length;
   const processFills = useNameFills('Process', view.processes.map((p) => p.name));
@@ -278,19 +280,21 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
     const muted = cssColour(box.current, '--muted-foreground', '#777');
     const line = cssColour(box.current, '--border', '#ddd');
     const colours = palette(box.current);
-    const grids = charts.map((_, p) => ({ left: 48, right: 6, top: 18 + p * each, height: each - 40 }));
+    const grids = charts.map((_, p) => ({ left: BARS_LEFT, right: 6, top: 26 + p * each, height: each - 52 }));
     c.setOption(
       {
         animation: false,
         tooltip: { trigger: 'item', valueFormatter: (v: unknown) => fmt(Number(v), Math.abs(Number(v)) < 100 ? 2 : 0) },
         grid: grids,
-        xAxis: charts.map((_, p) => ({ type: 'category', gridIndex: p, data: periods.labels, axisLabel: { color: muted, fontSize: 9 }, axisLine: { lineStyle: { color: line } } })),
+        xAxis: charts.map((_, p) => ({ type: 'category', gridIndex: p, data: periods.labels.map(periodWords), axisLabel: { color: muted, fontSize: 12 }, axisLine: { lineStyle: { color: line } } })),
         yAxis: charts.map((ch, p) => ({
           type: 'value',
           gridIndex: p,
           name: ch.name,
-          nameTextStyle: { color: ink, align: 'left', padding: [0, 0, 0, -42] },
-          axisLabel: { color: muted, fontSize: 9, formatter: (v: number) => fmt(v, p >= view.processes.length && Math.abs(v) < 1_000 ? (Math.abs(v) < 10 ? 2 : 1) : 0) },
+          nameGap: 8,
+          nameTextStyle: { color: ink, fontSize: 12, align: 'left', padding: [0, 0, 0, 6 - BARS_LEFT] },
+          splitNumber: each < 130 ? 2 : 4,
+          axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => fmt(v, p >= view.processes.length && Math.abs(v) < 1_000 ? (Math.abs(v) < 10 ? 2 : 1) : 0) },
           splitLine: { lineStyle: { color: line } },
           scale: p >= view.processes.length,
         })),
@@ -313,13 +317,13 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
 
 function taskHtml(t: TaskWordsView): string {
-  const done = t.done === null ? '' : `${fmt(t.done)} ${t.done_unit}`;
+  const done = t.done === null ? '' : `${fmt(t.done)} ${unitName(t.done_unit)}`;
   const rate = t.rate === null ? '' : ` at ${fmt(t.rate)} an hour`;
   return [
     `<b>${escape(t.unit)}: ${escape(t.process)} on ${escape(t.words.filter(Boolean).join(' › '))}</b>`,
-    `${escape(t.start)} → ${escape(t.finish)}`,
+    `${escape(timeWords(t.start))} → ${escape(timeWords(t.finish))}`,
     `${escape(done)}${escape(rate)}${t.hours === null ? '' : `, ${fmt(t.hours)} operating h`}`,
-    escape(t.why),
+    escape(datesSaid(t.why)),
   ].join('<br/>');
 }
 
@@ -387,7 +391,7 @@ function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView
           },
         },
         dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'weakFilter' }, { type: 'slider', xAxisIndex: 0, height: 14, bottom: 6, filterMode: 'weakFilter', labelFormatter: (v: number) => hourWhen(view.start, v, false) }],
-        xAxis: { type: 'value', min: 0, max: view.end_hour, axisLabel: { color: muted, fontSize: 10, formatter: (v: number) => hourWhen(view.start, v, false), hideOverlap: true }, splitLine: { lineStyle: { color: rule } } },
+        xAxis: { type: 'value', min: 0, max: view.end_hour, axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => hourWhen(view.start, v, false), hideOverlap: true }, splitLine: { lineStyle: { color: rule } } },
         yAxis: { type: 'category', data: view.units, inverse: true, axisLabel: { color: ink }, axisLine: { lineStyle: { color: rule } } },
         series: [
           {
@@ -417,7 +421,7 @@ function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView
               const cs = (params as { coordSys: { x: number; y: number; width: number; height: number } }).coordSys;
               const shape = echarts.graphic.clipRectByRect({ x: a[0] + 0.5, y: a[1] - h / 2 + 0.5, width: Math.max(1, b[0] - a[0] - 1), height: h - 1 }, cs);
               if (!shape) return shape;
-              const words = shape.width > 58 ? { type: 'text', style: { text: 'deadhead', x: shape.x + shape.width / 2, y: shape.y + shape.height / 2, align: 'center', verticalAlign: 'middle', fill: muted, fontSize: 10 }, silent: true } : null;
+              const words = shape.width > 58 ? { type: 'text', style: { text: 'deadhead', x: shape.x + shape.width / 2, y: shape.y + shape.height / 2, align: 'center', verticalAlign: 'middle', fill: muted, fontSize: 12 }, silent: true } : null;
               return { type: 'group', children: [{ type: 'rect', shape, style: { fill: 'rgba(127,127,127,0.08)', stroke: muted, lineDash: [3, 2], lineWidth: 1 } }, ...(words ? [words] : [])] };
             },
           },
@@ -536,7 +540,7 @@ function EventLog({ view, hour, follow }: { view: ScheduleResultsView; hour: num
           {view.fields.map((f) => (
             <span key={f.name} className="truncate text-right" title={`${f.field}, carried by ${f.process}: ${f.rule}`}>
               {f.name}
-              {f.unit ? `, ${f.unit}` : ''}
+              {f.unit ? `, ${unitName(f.unit)}` : ''}
             </span>
           ))}
           <span>Start</span>
@@ -554,7 +558,7 @@ function EventLog({ view, hour, follow }: { view: ScheduleResultsView; hour: num
             <span className="truncate">{p?.name}</span>
             <span className="truncate">{view.leaves[t.leaf[i]]?.join(' › ')}</span>
             <span className="text-right">
-              {fmt(t.done?.[i] ?? 0)} {p?.unit}
+              {fmt(t.done?.[i] ?? 0)} {unitName(p?.unit ?? '')}
             </span>
             {view.fields.map((f) => (
               <span key={f.name} className="text-right tabular-nums">
@@ -591,14 +595,14 @@ function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView
           <span>To</span>
           {view.processes.map((p) => (
             <span key={p.name} className="text-right">
-              {p.name}, {p.unit}
+              {p.name}, {unitName(p.unit)}
             </span>
           ))}
           {withRatio && <span className="text-right">Strip ratio</span>}
           {view.fields.map((f) => (
             <span key={f.name} className="truncate text-right" title={`${f.field}, carried by ${f.process}: ${f.rule}`}>
               {f.name}
-              {f.unit ? `, ${f.unit}` : ''}
+              {f.unit ? `, ${unitName(f.unit)}` : ''}
             </span>
           ))}
           <span className="text-right">Leaves dug</span>
@@ -607,9 +611,9 @@ function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView
       }
       row={(k) => (
         <div className={rowClass(k === pick, k < pick)} style={{ gridTemplateColumns: columns }} onClick={() => goToHour(periods.edges[k])} title="Click: the date to its start" data-slot="schedule-period-row" data-now={k === pick ? 'yes' : 'no'}>
-          <span>{periods.labels[k]}</span>
-          <span>{periods.from[k]}</span>
-          <span>{periods.to[k]}</span>
+          <span>{periodWords(periods.labels[k])}</span>
+          <span>{timeWords(periods.from[k])}</span>
+          <span>{timeWords(periods.to[k])}</span>
           {view.processes.map((p, j) => (
             <span key={p.name} className="text-right">
               {fmt(periods.done[j]?.[k] ?? 0)}
@@ -621,7 +625,7 @@ function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView
               {fieldWords(periods.fields[j]?.[k] ?? null)}
             </span>
           ))}
-          <span className="text-right">{periods.dug[k]?.toLocaleString()}</span>
+          <span className="text-right">{periods.dug[k]?.toLocaleString('en-AU')}</span>
           <span className="text-primary">{k === pick ? 'now' : ''}</span>
         </div>
       )}
@@ -656,7 +660,7 @@ function LeafRows({ view, hour, follow }: { view: ScheduleResultsView; hour: num
           <span>{view.levels.join(' › ')}</span>
           {view.processes.map((p) => (
             <span key={p.name} className="text-right">
-              {p.name}, {p.unit}
+              {p.name}, {unitName(p.unit)}
             </span>
           ))}
           <span>First start</span>

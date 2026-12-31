@@ -75,7 +75,7 @@ export function StepSettings({ rows, hidden, caseName, revision, valueOf, set }:
   const inCase = caseName !== BASE;
   return (
     <div className="my-1 rounded border border-border/60 px-2 py-1">
-      <div className="mb-0.5 text-[11px]">{inCase ? `As ${caseName}: an empty box reads as Base, what ${caseName} changes is blue` : 'Base: the step as it stands'}</div>
+      <div className="mb-0.5 text-xs">{inCase ? `As ${caseName}: an empty box reads as Base, what ${caseName} changes is blue` : 'Base: the step as it stands'}</div>
       <div className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-2 gap-y-0.5">
         {rows.map((row) => {
           const own = valueOf(row);
@@ -100,7 +100,7 @@ export function StepSettings({ rows, hidden, caseName, revision, valueOf, set }:
           );
         })}
       </div>
-      {hidden > 0 && <div className="mt-0.5 text-[11px]">{plural(hidden, 'more setting')} (lists and tables) set in its tool</div>}
+      {hidden > 0 && <div className="mt-0.5 text-xs">{plural(hidden, 'more setting')} (lists and tables) set in its tool</div>}
     </div>
   );
 }

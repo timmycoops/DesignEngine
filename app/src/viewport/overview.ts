@@ -157,7 +157,7 @@ export class SectionOverview {
     };
     label('A', a);
     label('B', b);
-    const text = offset === 0 ? 'At the start' : `${offset > 0 ? '+' : '−'}${Math.abs(offset).toLocaleString()} m`;
+    const text = offset === 0 ? 'At the start' : `${offset > 0 ? '+' : '−'}${Math.abs(offset).toLocaleString('en-AU')} m`;
     context.font = `${4.4 * scale}px system-ui, sans-serif`;
     context.textAlign = 'left';
     context.textBaseline = 'top';

@@ -10,7 +10,7 @@ import { Choice, PanelButton, TextButton, ToolSection } from '@/design-system/ki
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { goToHour, setPeriodKind } from '@/workspace/scheduleDate';
-import { fmt } from './format';
+import { datesSaid, fmt, periodWords, timeWords, unitName } from './format';
 import { PickedProperties } from './PropertiesPanel';
 import { deadheadsAt, dugBefore, dugShare, stripRatio, unitTasksAt } from './scheduleNow';
 import { fieldWords, PeriodBars, useScheduleDate } from './ScheduleResults';
@@ -58,7 +58,7 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
             <Picked view={view} of={of} hour={hour} />
             <PeriodCard view={view} pick={pick} onTrace={(process) => setTrace({ what: periods.what, period: pick, process })} />
             <ReportPart title={`A bar a ${PERIOD_WORDS[periods.what].toLowerCase()}`} note="click one to go to its start">
-              <PeriodBars view={view} periods={periods} pick={pick} onPick={(k) => goToHour(periods.edges[k] ?? 0)} each={96} />
+              <PeriodBars view={view} periods={periods} pick={pick} onPick={(k) => goToHour(periods.edges[k] ?? 0)} each={122} />
             </ReportPart>
             <UnitsNow view={view} pick={pick} hour={hour} />
             <WholeSchedule view={view} />
@@ -89,17 +89,17 @@ function PeriodCard({ view, pick, onTrace }: { view: ScheduleResultsView; pick: 
   const ratio = stripRatio(view.processes, done);
   const ratioBefore = stripRatio(view.processes, before);
   return (
-    <ReportPart title={`${periods.labels[pick]}`} note={`${periods.from[pick]} to ${periods.to[pick]}`} slot="schedule-period-card">
+    <ReportPart title={periodWords(periods.labels[pick])} note={`${timeWords(periods.from[pick])} to ${timeWords(periods.to[pick])}`} slot="schedule-period-card">
       <table className="w-full tabular-nums">
         <tbody>
           {view.processes.map((p, k) => (
             <tr key={p.name} className="border-t border-border" data-slot="schedule-period-figure" data-process={p.name} data-done={done[k]}>
               <td className="py-0.5">{p.name}</td>
               <td className="text-right">
-                {fmt(done[k])} {p.unit}
+                {fmt(done[k])} {unitName(p.unit)}
               </td>
               <td className="w-14 text-right">
-                <TextButton tone="primary" onClick={() => onTrace(p.name)} title={`Where ${fmt(done[k])} ${p.unit} comes from: the tasks in ${periods.labels[pick]}, their leaves, the table's rows and the solids, each step checked`} data-slot="schedule-trace-open" data-process={p.name}>
+                <TextButton tone="primary" onClick={() => onTrace(p.name)} title={`Where ${fmt(done[k])} ${unitName(p.unit)} comes from: the tasks in ${periodWords(periods.labels[pick])}, their leaves, the table's rows and the solids, each step checked`} data-slot="schedule-trace-open" data-process={p.name}>
                   <Search className="inline size-3" /> Trace
                 </TextButton>
               </td>
@@ -108,7 +108,7 @@ function PeriodCard({ view, pick, onTrace }: { view: ScheduleResultsView; pick: 
           {ratio && (
             <tr className="border-t border-border" data-slot="schedule-strip-ratio" data-ratio={ratio.ratio ?? ''}>
               <td className="py-0.5">Strip ratio</td>
-              <td className="text-right">{ratio.ratio === null ? '—' : `${fmt(ratio.ratio, 2)} ${ratio.wasteUnit}/${ratio.coalUnit}`}</td>
+              <td className="text-right">{ratio.ratio === null ? '—' : `${fmt(ratio.ratio, 2)} ${unitName(ratio.wasteUnit)}/${unitName(ratio.coalUnit)}`}</td>
               <td />
             </tr>
           )}
@@ -116,7 +116,7 @@ function PeriodCard({ view, pick, onTrace }: { view: ScheduleResultsView; pick: 
             <tr key={f.name} className="border-t border-border" data-slot="schedule-period-field" data-field={f.name} data-value={periods.fields[j]?.[pick] ?? ''} title={`${f.field}, carried by ${f.process}: ${f.rule}`}>
               <td className="py-0.5">{f.name}</td>
               <td className="text-right">
-                {fieldWords(periods.fields[j]?.[pick])} {f.unit}
+                {fieldWords(periods.fields[j]?.[pick])} {unitName(f.unit)}
               </td>
               <td />
             </tr>
@@ -124,7 +124,7 @@ function PeriodCard({ view, pick, onTrace }: { view: ScheduleResultsView; pick: 
         </tbody>
       </table>
       <div className="text-muted-foreground" data-slot="schedule-dug-before">
-        Dug before {periods.labels[pick]}: {view.processes.map((p, k) => `${p.name} ${fmt(before[k])} ${p.unit}`).join(' · ')}
+        Dug before {periodWords(periods.labels[pick])}: {view.processes.map((p, k) => `${p.name} ${fmt(before[k])} ${unitName(p.unit)}`).join(' · ')}
         {ratioBefore?.ratio != null && ` · strip ratio ${fmt(ratioBefore.ratio, 2)}`}
       </div>
     </ReportPart>
@@ -138,7 +138,7 @@ function UnitsNow({ view, pick, hour }: { view: ScheduleResultsView; pick: numbe
   const now = unitTasksAt(view, hour), walking = deadheadsAt(view, hour);
   const walked = view.units.map((_, k) => periods.deadhead[k]?.[pick] ?? 0);
   return (
-    <ReportPart title={`Units in ${periods.labels[pick]}`} note="busy is hours worked of operating hours">
+    <ReportPart title={`Units in ${periodWords(periods.labels[pick])}`} note="busy is hours worked of operating hours">
       <table className="w-full tabular-nums">
         <tbody>
           {view.units.map((u, k) => {
@@ -172,7 +172,7 @@ function WholeSchedule({ view }: { view: ScheduleResultsView }) {
                   {p.name}
                 </td>
                 <td className="text-right">
-                  {fmt(p.done)} {p.unit}
+                  {fmt(p.done)} {unitName(p.unit)}
                 </td>
                 <td className={cn('w-14 pl-2', same === false ? 'text-destructive' : 'text-ok')}>{same === null ? '' : same ? 'equal' : 'differs'}</td>
               </tr>
@@ -184,7 +184,7 @@ function WholeSchedule({ view }: { view: ScheduleResultsView }) {
                 {f.name}
               </td>
               <td className="text-right">
-                {fieldWords(f.total)} {f.unit}
+                {fieldWords(f.total)} {unitName(f.unit)}
               </td>
               <td className="w-14 pl-2 text-muted-foreground">{f.rule.startsWith('adds') ? '' : f.rule.split(' ')[0]}</td>
             </tr>
@@ -196,14 +196,14 @@ function WholeSchedule({ view }: { view: ScheduleResultsView }) {
 }
 
 /** The checks of a trace, each step's two figures agreeing or not. */
-function Checks({ checks }: { checks: { step: string; ok: boolean; said: string }[] }) {
+function Checks({ checks, names }: { checks: { step: string; ok: boolean; said: string }[]; names: readonly string[] }) {
   return (
     <ul className="flex flex-col gap-0.5">
       {checks.map((c) => (
         <li key={c.step} className="flex gap-1.5" data-slot="trace-check" data-ok={c.ok ? 'yes' : 'no'}>
           <span className={cn('shrink-0 font-semibold', c.ok ? 'text-ok' : 'text-destructive')}>{c.ok ? '✓' : '✗'}</span>
           <span>
-            <span className="font-medium">{c.step}</span>: {c.said}
+            <span className="font-medium">{c.step}</span>: {datesSaid(c.said, names)}
           </span>
         </li>
       ))}
@@ -246,32 +246,32 @@ function Trace({ view, of, ask, onBack }: { view: ScheduleResultsView; of: strin
       <div className="flex items-baseline gap-2 px-3 py-1">
         {back}
         <span className="font-semibold">
-          Trace: {t.process} in {t.period}
+          Trace: {t.process} in {periodWords(t.period)}
         </span>
         <span className="ml-auto text-muted-foreground">{fmt(t.ms)} ms</span>
       </div>
       <div className="px-3">
-        <Checks checks={t.checks} />
+        <Checks checks={t.checks} names={[t.schedule, t.table_name]} />
       </div>
-      <ReportPart title={`1. ${t.schedule} ${t.what}`} note={`${t.from} to ${t.to}`}>
+      <ReportPart title={`1. ${t.schedule} ${t.what}`} note={`${timeWords(t.from)} to ${timeWords(t.to)}`}>
         <span>
-          {t.process} in {t.period}: <b>{fmt(t.in_period_table)} {t.unit}</b>, read from {t.field ? `${t.table_name}'s ${t.field}` : t.table_name} by the run
+          {t.process} in {periodWords(t.period)}: <b>{fmt(t.in_period_table)} {unitName(t.unit)}</b>, read from {t.field ? `${t.table_name}'s ${t.field}` : t.table_name} by the run
         </span>
       </ReportPart>
-      <ReportPart title={`2. The ${t.tasks.length.toLocaleString()} task${t.tasks.length === 1 ? '' : 's'} in it`} note="a task over the period's edge split by its unit's operating hours">
+      <ReportPart title={`2. The ${t.tasks.length.toLocaleString('en-AU')} task${t.tasks.length === 1 ? '' : 's'} in it`} note="a task over the period's edge split by its unit's operating hours">
         <div className="max-h-64 overflow-auto">
           <table className="w-full tabular-nums">
             <thead className="sticky top-0 bg-card text-muted-foreground">
               <tr>
                 <th className="text-left font-normal">Unit</th>
                 <th className="text-left font-normal">{t.levels.join(' › ')}</th>
-                <th className="text-right font-normal">In {t.period}</th>
+                <th className="text-right font-normal">In {periodWords(t.period)}</th>
                 <th className="text-right font-normal">Of the task</th>
               </tr>
             </thead>
             <tbody>
               {t.tasks.map((task) => (
-                <tr key={task.index} className="cursor-pointer border-t border-border hover:bg-accent" onClick={() => goToHour(task.start_hour)} title={`${task.start} → ${task.finish}; ${task.why}. Click: the date to its start`} data-slot="trace-task">
+                <tr key={task.index} className="cursor-pointer border-t border-border hover:bg-accent" onClick={() => goToHour(task.start_hour)} title={`${timeWords(task.start)} → ${timeWords(task.finish)}; ${datesSaid(task.why)}. Click: the date to its start`} data-slot="trace-task">
                   <td>{task.unit}</td>
                   <td className="truncate">{task.words.join(' › ')}</td>
                   <td className="text-right">{fmt(task.in_period)}</td>
@@ -282,7 +282,7 @@ function Trace({ view, of, ask, onBack }: { view: ScheduleResultsView; of: strin
           </table>
         </div>
       </ReportPart>
-      <ReportPart title={`3. Their ${t.leaves.length.toLocaleString()} lea${t.leaves.length === 1 ? 'f' : 'ves'} in ${t.table_name}, and the solids`} note="click one to pick its solids in the view">
+      <ReportPart title={`3. Their ${t.leaves.length.toLocaleString('en-AU')} lea${t.leaves.length === 1 ? 'f' : 'ves'} in ${t.table_name}, and the solids`} note="click one to pick its solids in the view">
         <div className="max-h-72 overflow-auto">
           <table className="w-full tabular-nums">
             <thead className="sticky top-0 bg-card text-muted-foreground">
@@ -290,7 +290,7 @@ function Trace({ view, of, ask, onBack }: { view: ScheduleResultsView; of: strin
                 <th className="text-left font-normal">Leaf</th>
                 <th className="text-right font-normal">Scheduled</th>
                 <th className="text-right font-normal">In the table</th>
-                <th className="text-right font-normal">Solids, m3</th>
+                <th className="text-right font-normal">Solids, m³</th>
                 <th />
               </tr>
             </thead>
@@ -377,7 +377,7 @@ function Picked({ view, of, hour }: { view: ScheduleResultsView; of: string | nu
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span className="whitespace-nowrap font-medium">{p.process}</span>
               <span className="whitespace-nowrap tabular-nums">
-                {fmt(p.scheduled)} of {fmt(p.in_table)} {p.unit} scheduled
+                {fmt(p.scheduled)} of {fmt(p.in_table)} {unitName(p.unit)} scheduled
               </span>
               <span className="ml-auto whitespace-nowrap tabular-nums" title="By clock hours, as the view cuts the block down">
                 {share(p.in_table > 0 ? dug / p.in_table : null)} dug at the date
@@ -386,9 +386,9 @@ function Picked({ view, of, hour }: { view: ScheduleResultsView; of: string | nu
             {p.tasks.map((t) => (
               <button key={t.index} type="button" className="flex flex-col rounded px-1 text-left hover:bg-accent" onClick={() => goToHour(t.start_hour)} title="Click: the date to its start" data-slot="schedule-pick-task">
                 <span className="tabular-nums">
-                  {t.unit}: {t.start} → {t.finish}, {fmt(t.done)} {p.unit}
+                  {t.unit}: {timeWords(t.start)} → {timeWords(t.finish)}, {fmt(t.done)} {unitName(p.unit)}
                 </span>
-                <span className="text-muted-foreground">{t.why}</span>
+                <span className="text-muted-foreground">{datesSaid(t.why)}</span>
               </button>
             ))}
           </div>
@@ -403,7 +403,7 @@ function Picked({ view, of, hour }: { view: ScheduleResultsView; of: string | nu
           </span>
         ))}
       </div>
-      <Checks checks={l.checks} />
+      <Checks checks={l.checks} names={[]} />
     </ReportPart>
     {properties && <PickedProperties showOnly />}
     </>

@@ -149,7 +149,7 @@ export function CalculatedEditor({
         </div>
       )}
       {trace && (
-        <div className="flex flex-col gap-0.5 font-mono text-[11px]" data-slot="calculated-trace">
+        <div className="flex flex-col gap-0.5 font-mono text-xs" data-slot="calculated-trace">
           <span className="font-sans text-muted-foreground">On {trace.block}:</span>
           {trace.lines.map((l, i) => (
             <span key={i}>

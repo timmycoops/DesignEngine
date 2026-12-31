@@ -9,10 +9,11 @@ import type { BlendView } from '@/bridge';
 import { Choice, PanelButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { BlendCard, Swatch, useColours } from './blendKit';
-import { type BlendColours, COLOURS_DARK, kt, leadView, oneOf, periodWords, productColour } from './blendSums';
+import { type BlendColours, COLOURS_DARK, leadView, oneOf, productColour } from './blendSums';
 import { BOX, boxWords, drawFlow, factsOf, type Flow, type FlowBox, flowOf, type FlowSize, heldWords, sizeOf } from './flowSums';
 import { leadWords } from './runSums';
 import type { BlendLook } from './ScheduleBlend';
+import { kt, periodWords } from './format';
 
 const WHAT = ['one', 'whole'] as const;
 /** The least it's drawn across: narrower and its names run into each other, so it's scrolled. */
@@ -59,7 +60,7 @@ export function FlowSheet({ blend: whole, look, onLook }: { blend: BlendView; lo
         )}
       </div>
       {said && (
-        <p className="max-w-[78ch] text-sm" data-slot="flow-lead">
+        <p className="max-w-[78ch] text-base" data-slot="flow-lead">
           {said}
         </p>
       )}
@@ -153,7 +154,7 @@ function Drawn({ blend, at, flow, size, picked, onPick, colours }: { blend: Blen
               <text x={x} y={y - 2} textAnchor={left ? 'end' : 'start'} className={cn('fill-foreground stroke-background text-xs font-semibold', on && 'underline')} strokeWidth={4} paintOrder="stroke">
                 {b.name.length > 18 ? `${b.name.slice(0, 17)}…` : b.name}
               </text>
-              <text x={x} y={y + 12} textAnchor={left ? 'end' : 'start'} className="fill-muted-foreground stroke-background text-[11px] tabular-nums" strokeWidth={4} paintOrder="stroke">
+              <text x={x} y={y + 12} textAnchor={left ? 'end' : 'start'} className="fill-muted-foreground stroke-background text-xs tabular-nums" strokeWidth={4} paintOrder="stroke">
                 {words}
               </text>
             </g>

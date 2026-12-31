@@ -4,7 +4,8 @@
  * table a product a row and a date a column. Every dollar is one the engine wrote; only sums and words are made here.
  */
 import type { BlendView } from '@/bridge';
-import { alike, type Answer, answersOf, answerWords, blankRow, cell, kt, MONTHS, NOTHING, oneOf, periodRows, periodWords, qualityIn, qualityText, type Rows, withCell } from './blendSums.ts';
+import { alike, type Answer, answersOf, answerWords, blankRow, cell, NOTHING, oneOf, periodRows, qualityIn, qualityText, type Rows, withCell } from './blendSums.ts';
+import { kt, MONTHS, periodWords } from './format.ts';
 
 // ---- Money in words ----------------------------------------------------------------------------------------------------
 

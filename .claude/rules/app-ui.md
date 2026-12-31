@@ -205,6 +205,12 @@ changes the map here first, in its own decision.
   `viewport/look.ts` when drawn, never from a constant. A part that draws differently in each look reads `useLook`.
   Words in a token's colour read at 4.5 to 1 on the page and on a 15 % tint of themselves, in both looks
   (`tests/look.test.mjs`). Every chart starts with `CHART_LOOK` (`panels/chartLook.ts`), so its tips follow.
+- **Words come in four sizes** (0145): `text-xs` 12 px, `text-sm` 13, `text-base` 15 for a page's title and lead, `text-lg` 18 for a
+  figure that stands alone; a chart's words 12. No other size works, and `tests/look.test.mjs` fails one typed in.
+- **A date, a unit and an amount are written by `panels/format.ts`**, never by hand (0145): `dayWords` 31 May 2027, `timeWords`
+  31 May 2027 20:00, `periodWords` May 2027, `spanWords`, `doneWords` for this machine's clock, `unitName` m³ and BCM, `kt`,
+  `dollars`, and `datesSaid` for a sentence of the engine's. What's typed or kept in a table stays 2027-05-31. An `m3` is never
+  called BCM unless the page knows it's in the ground.
 - **A count and its word:** `numbered` in `panels/format.ts` (1 unit, 2 units), never a plural typed by hand.
 - **A row never wraps, scrolls or cuts a tool off:** `FoldingRow` (`workspace/Frame.tsx`) folds the groups with no room
   (`RibbonGroup`) into More, from the first that doesn't fit on. `--ready` walks a table's groups at two widths, `--schedule` every part.

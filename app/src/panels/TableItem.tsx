@@ -506,11 +506,11 @@ export function OwnObjects({ table, own, shown, onShow }: { table: string; own: 
           <span key={o.id} className={cn('flex items-center rounded border', o.id === shown ? 'border-primary bg-selection' : 'border-border')}>
             <button type="button" className={cn('px-1.5 py-0.5 hover:bg-accent', o.id === shown && 'font-semibold text-primary')} onClick={() => onShow(o.id)} title={`${o.name}, a ${o.kind}${o.owned ? ', its own' : ', shared with another table'}${o.library_item ? `; from the library's ${o.library_item} r${o.library_revision ?? '?'}` : ''}`} data-slot="own-object" data-id={o.id} data-name={o.name} data-owned={o.owned ? 'yes' : 'no'}>
               {o.name}
-              {o.library_item && <span className="ml-1 text-[10px] text-muted-foreground">r{o.library_revision}</span>}
-              {!o.owned && <span className="ml-1 text-[10px] text-warning">shared</span>}
+              {o.library_item && <span className="ml-1 text-xs text-muted-foreground">r{o.library_revision}</span>}
+              {!o.owned && <span className="ml-1 text-xs text-warning">shared</span>}
             </button>
             {o.library_item && o.kind === 'parameter table' && (
-              <button type="button" className="border-l border-border px-1 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50" disabled={!library} onClick={() => setUpdating(updating === o.id ? null : o.id)} title={library ? `What the library's latest ${o.library_item} changes` : 'Set a library file first'} data-slot="own-object-update">
+              <button type="button" className="border-l border-border px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50" disabled={!library} onClick={() => setUpdating(updating === o.id ? null : o.id)} title={library ? `What the library's latest ${o.library_item} changes` : 'Set a library file first'} data-slot="own-object-update">
                 Update…
               </button>
             )}
@@ -600,7 +600,7 @@ export function LibraryItemView({ name }: { name: string }) {
 export function LibraryFileLine() {
   const library = useLibraryFile();
   return (
-    <div className="flex items-center gap-1 py-0.5 pr-2 pl-3 text-[11px] text-muted-foreground" data-slot="library-file" data-file={library ?? ''}>
+    <div className="flex items-center gap-1 py-0.5 pr-2 pl-3 text-xs text-muted-foreground" data-slot="library-file" data-file={library ?? ''}>
       <span className="min-w-0 flex-1 truncate" title={library ?? 'No library file: the Library is this project’s own'}>
         {library ? fileName(library) : 'No library file set'}
       </span>

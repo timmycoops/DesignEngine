@@ -272,7 +272,7 @@ export function PitBar({
           : (groups.value?.refused ?? groups.why) || (groupings.length ? '' : 'No groups yet: pick solids on the pit, then Put in group')
         : shown === 'off'
         ? ''
-        : `${order.value?.said ?? order.why}${upTo !== null ? ` — playing, ${upTo.toLocaleString()} of ${Math.max(...(order.value?.order ?? [0])).toLocaleString()}` : ''}`;
+        : `${order.value?.said ?? order.why}${upTo !== null ? ` — playing, ${upTo.toLocaleString('en-AU')} of ${Math.max(...(order.value?.order ?? [0])).toLocaleString('en-AU')}` : ''}`;
   const processes = map.value?.processes ?? [];
 
   return (
@@ -312,7 +312,7 @@ export function PitBar({
       </div>
       {!editing && putting && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-selection/40 px-2 py-1" data-slot="pit-put" data-picked={pickedSolids.length}>
-          <span className="font-medium">{pickedSolids.length ? `${pickedSolids.length.toLocaleString()} solid${pickedSolids.length === 1 ? '' : 's'} picked` : 'Pick solids on the pit'}</span>
+          <span className="font-medium">{pickedSolids.length ? `${pickedSolids.length.toLocaleString('en-AU')} solid${pickedSolids.length === 1 ? '' : 's'} picked` : 'Pick solids on the pit'}</span>
           <span className="text-muted-foreground">into</span>
           <TextInput size="sm" className="w-32" label="The grouping: one you have, or a new name" placeholder={groupingNow || 'Area'} value={grouping} onChange={setGrouping} list="pit-groupings" />
           <datalist id="pit-groupings">
@@ -368,7 +368,7 @@ export function PitBar({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground" data-slot="pit-line-legend" data-lines={digs.filter(Boolean).length}>
           {tableLines.map((l, i) => digs[i] && (
             <span key={l} className="inline-flex items-center gap-1" data-slot="pit-line-key" data-colour={hexOf(lineColour(i))}>
-              <span className="inline-flex min-w-4 justify-center rounded px-1 text-[10px] font-semibold text-white" style={{ background: hexOf(lineColour(i)) }}>
+              <span className="inline-flex min-w-4 justify-center rounded px-1 text-xs font-semibold text-white" style={{ background: hexOf(lineColour(i)) }}>
                 {Number.isInteger(l) ? l : l.toFixed(1)}
               </span>
               line {Number.isInteger(l) ? l : l.toFixed(1)}
@@ -457,7 +457,7 @@ function PitLabels({ labels, spacing, origin }: { labels: readonly PitLabel[]; s
         >
           <span
             className={cn(
-              'block -translate-x-1/2 -translate-y-1/2 whitespace-nowrap text-[10px] leading-none font-semibold',
+              'block -translate-x-1/2 -translate-y-1/2 whitespace-nowrap text-xs leading-none font-semibold',
               l.kind === 'line' ? 'text-white [text-shadow:0_0_2px_rgba(0,0,0,0.9),0_0_1px_rgba(0,0,0,0.9)]' : 'rounded bg-background/80 px-1 py-0.5 text-foreground shadow-sm',
             )}
           >

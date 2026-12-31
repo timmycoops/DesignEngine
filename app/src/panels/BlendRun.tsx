@@ -15,8 +15,8 @@ import { cssColour } from './AnalyseView';
 import { numberCell, saidCell } from './caseSums';
 import { alike, BlendCard, Box, escaped, FEED_COLUMNS, partOf, PeriodChart, PRODUCT_COLUMNS, STOCKPILE_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { balanceOf, type BalanceRow, groupsOf, HELD_WORDS, leadWords, overRoom, overWords, pileGiven, type PileKind, pilesOf, type PileSum, removeRow, setPile, setTrains, shutWords, strayPiles, trainsOf } from './runSums';
-import { answerIn, type BlendColours, COLOURS_DARK, kt, oneOf, periodWords, productColour, productsOf, type Rows, sumOf } from './blendSums';
-import { fmt } from './format';
+import { answerIn, type BlendColours, COLOURS_DARK, oneOf, productColour, productsOf, type Rows, sumOf } from './blendSums';
+import { fmt, kt, periodWords } from './format';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
 
@@ -35,7 +35,7 @@ const runColours = (colours: BlendColours) => (colours === COLOURS_DARK ? DARK :
 // ---- On Result -------------------------------------------------------------------------------------------------------
 
 export const RunLead = ({ blend }: { blend: BlendView }) => (
-  <p className="max-w-[78ch] text-sm" data-slot="blend-lead">
+  <p className="max-w-[78ch] text-base" data-slot="blend-lead">
     {leadWords(blend, !blend.valued)}
   </p>
 );
@@ -103,15 +103,15 @@ export function RunPanels({ blend, at, onPick, colours }: { blend: BlendView; at
         ['ROM piles', `kt at ${by} end`, dashed === null ? '' : 'dashed: room'],
         ['Product piles', `kt at ${by} end`, ''],
       ];
-      const text = (words: string, y: number, bold = false) => ({ type: 'text', left: 0, top: y, silent: true, style: { text: words, fill: bold ? ink : muted, fontSize: bold ? 12 : 11, fontWeight: bold ? 600 : 'normal', fontFamily } });
+      const text = (words: string, y: number, bold = false) => ({ type: 'text', left: 0, top: y, silent: true, style: { text: words, fill: bold ? ink : muted, fontSize: 12, fontWeight: bold ? 600 : 'normal', fontFamily } });
       const labels = blend.periods.map((p) => periodWords(p.label));
       const bar = (grid: number, name: string, colour: string, data: number[]) => ({ type: 'bar', name, stack: `s${grid}`, xAxisIndex: grid, yAxisIndex: grid, barMaxWidth: 34, barCategoryGap: '38%', data, itemStyle: { color: colour, borderColor: surface, borderWidth: 0.5 } });
       return {
         graphic: [...names.flatMap(([a, b, d], n) => [text(a, top(n), true), text(b, top(n) + 17), ...(d ? [text(d, top(n) + 32)] : [])]), text('Held back by', pills + 2, true)],
         tooltip: { trigger: 'axis', axisPointer: { type: 'none' }, formatter: (p: { dataIndex: number }[]) => (p[0] ? runHtml(blend, p[0].dataIndex) : '') },
         grid: [...[0, 1, 2].map((n) => ({ left: NAMES, right: 10, top: top(n), height: HIGH })), { left: NAMES, right: 10, top: pills, height: 18 }],
-        xAxis: [0, 1, 2, 3].map((n) => ({ type: 'category', gridIndex: n, data: labels, axisTick: { show: false }, axisLine: { show: n < 3, lineStyle: { color: line } }, axisLabel: { show: n === 3, color: muted, fontSize: 11, hideOverlap: true } })),
-        yAxis: [0, 1, 2, 3].map((n) => (n === 3 ? { type: 'value', gridIndex: n, min: 0, max: 1, show: false } : { type: 'value', gridIndex: n, splitNumber: 2, max: (v: { max: number }) => (n === 1 && dashed !== null ? Math.max(v.max, dashed) * 1.04 : v.max > 0 ? undefined : 1000), axisLabel: { color: muted, fontSize: 11, showMaxLabel: n !== 1 || dashed === null, formatter: (v: number) => fmt(v / 1000, v !== 0 && Math.abs(v) < 5000 ? 1 : 0) }, splitLine: { lineStyle: { color: line } } })),
+        xAxis: [0, 1, 2, 3].map((n) => ({ type: 'category', gridIndex: n, data: labels, axisTick: { show: false }, axisLine: { show: n < 3, lineStyle: { color: line } }, axisLabel: { show: n === 3, color: muted, fontSize: 12, hideOverlap: true } })),
+        yAxis: [0, 1, 2, 3].map((n) => (n === 3 ? { type: 'value', gridIndex: n, min: 0, max: 1, show: false } : { type: 'value', gridIndex: n, splitNumber: 2, max: (v: { max: number }) => (n === 1 && dashed !== null ? Math.max(v.max, dashed) * 1.04 : v.max > 0 ? undefined : 1000), axisLabel: { color: muted, fontSize: 12, showMaxLabel: n !== 1 || dashed === null, formatter: (v: number) => fmt(v / 1000, v !== 0 && Math.abs(v) < 5000 ? 1 : 0) }, splitLine: { lineStyle: { color: line } } })),
         series: [
           bar(0, 'Washed', c.washed, runs.map((r) => r?.washed ?? 0)),
           {
@@ -145,7 +145,7 @@ export function RunPanels({ blend, at, onPick, colours }: { blend: BlendView; at
               const w = Math.min(Math.max(2, each - 3), 50);
               const [on, ground] = c.held[held] ?? c.held.Coal;
               const words = each > 50 ? held : each > 13 ? held[0] : '';
-              return { type: 'group', children: [{ type: 'rect', shape: { x: x - w / 2, y: y - 9, width: w, height: 18, r: Math.min(9, w / 2) }, style: { fill: ground } }, ...(words ? [{ type: 'text', style: { text: words, x, y, fill: on, fontFamily, fontSize: 10.5, fontWeight: 600, align: 'center', verticalAlign: 'middle' } }] : [])] };
+              return { type: 'group', children: [{ type: 'rect', shape: { x: x - w / 2, y: y - 9, width: w, height: 18, r: Math.min(9, w / 2) }, style: { fill: ground } }, ...(words ? [{ type: 'text', style: { text: words, x, y, fill: on, fontFamily, fontSize: 12, fontWeight: 600, align: 'center', verticalAlign: 'middle' } }] : [])] };
             },
           },
         ],
@@ -258,7 +258,7 @@ export function Makes({ blend, colours }: { blend: BlendView; colours: BlendColo
           <div key={p.name} data-slot="blend-plant-made" data-product={p.name} data-plan={sum.made[k].plan?.tonnes}>
             <Swatch colour={productColour(colours, k)} />
             {p.name}
-            <div className="text-2xl font-semibold tabular-nums">{kt(sum.made[k].plan?.tonnes ?? 0)}</div>
+            <div className="text-lg font-semibold tabular-nums">{kt(sum.made[k].plan?.tonnes ?? 0)}</div>
             <span className="text-muted-foreground">
               {words.ideal} makes {kt(sum.made[k].tonnes)}
               {sum.made[k].plant && `, ${words.plant} ${kt(sum.made[k].plant.tonnes)}`}
@@ -318,7 +318,7 @@ function PileChart({ blend, pile, colour, colours, swatch }: { blend: BlendView;
         ))}
         {pile.room !== null && <line x1={0} x2={W} y1={y(pile.room)} y2={y(pile.room)} stroke={c.room} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />}
       </svg>
-      <div className="flex justify-between text-[11px] text-muted-foreground">
+      <div className="flex justify-between text-xs text-muted-foreground">
         <span>{periodWords(periods[0]?.label ?? '')}</span>
         <span>{periodWords(periods.at(-1)?.label ?? '')}</span>
       </div>

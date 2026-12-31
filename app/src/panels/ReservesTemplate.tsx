@@ -27,9 +27,9 @@ export function UseTemplate({ table, onDone }: { table: { id: string; name: stri
         <span className="w-24 text-muted-foreground">Template</span>
         <button type="button" aria-pressed className="flex flex-col gap-0.5 rounded-md border border-primary bg-selection px-2.5 py-1.5 text-left" data-slot="template-card" data-template="reserves">
           <span className="font-semibold">Reserves</span>
-          <span className="text-[11px] text-muted-foreground">Tonnes and qualities for every block, seam and bench, from block solids</span>
+          <span className="text-xs text-muted-foreground">Tonnes and qualities for every block, seam and bench, from block solids</span>
         </button>
-        <span className="text-[11px] text-muted-foreground">Fills in what the table hasn't got. Everything it adds is a step in its Dataflow sheet, changed or taken out there.</span>
+        <span className="text-xs text-muted-foreground">Fills in what the table hasn't got. Everything it adds is a step in its Dataflow sheet, changed or taken out there.</span>
       </div>
       <ReservesTemplate table={table} onDone={onDone} />
     </div>
@@ -250,7 +250,7 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
             <Check checked={interrogate} onChange={setInterrogate} label="Read each coal block's qualities from the seam model on Run" slot="template-interrogate">
               <span>
                 Read each coal block's qualities from it on Run
-                <span className="block text-[11px] text-muted-foreground">An Interrogate step, first: its grids averaged over every coal block. Leave it off only where the blocks carry their qualities already.</span>
+                <span className="block text-xs text-muted-foreground">An Interrogate step, first: its grids averaged over every coal block. Leave it off only where the blocks carry their qualities already.</span>
               </span>
             </Check>
           )}
@@ -305,13 +305,13 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
               </Select>
             </div>
           )}
-          <div className="text-[11px] text-muted-foreground">The table gets its own copy: changing it later never changes the one it came from.</div>
+          <div className="text-xs text-muted-foreground">The table gets its own copy: changing it later never changes the one it came from.</div>
         </Question>
       </div>
 
       <aside className="space-y-2 lg:self-start">
         <div className="rounded border border-border bg-card p-3" data-slot="template-what">
-          <div className="mb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">What it will add</div>
+          <div className="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">What it will add</div>
           <p className="mb-2" data-slot="template-said">
             {whatHappens(answers)}
           </p>
@@ -332,7 +332,7 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
               <PanelButton variant="default" className="mt-1 w-full" disabled={why !== null} onClick={() => void add()} data-slot="template-go">
                 Add Reserves
               </PanelButton>
-              <div className="mt-1 text-[11px] text-muted-foreground" data-slot="template-why">
+              <div className="mt-1 text-xs text-muted-foreground" data-slot="template-why">
                 {why ?? 'One undo takes it all back.'}
               </div>
             </>
@@ -365,7 +365,7 @@ function RecipeCard({ lit, title, words, onClick, slot }: { lit: boolean; title:
   return (
     <button type="button" aria-pressed={lit} className={cn('flex flex-col gap-0.5 rounded-md border px-2.5 py-2 text-left hover:border-input', lit ? 'border-primary bg-selection' : 'border-border bg-card')} onClick={onClick} data-slot="template-recipe" data-recipe={slot}>
       <span className="font-semibold">{title}</span>
-      <span className="text-[11px] text-muted-foreground">{words}</span>
+      <span className="text-xs text-muted-foreground">{words}</span>
     </button>
   );
 }

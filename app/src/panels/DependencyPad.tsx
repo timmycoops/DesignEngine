@@ -33,7 +33,7 @@ const STEEP = 10;
 const css = (hex: number) => `#${hex.toString(16).padStart(6, '0')}`;
 
 const same = (a: string | undefined, b: string | undefined) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
-const n = (x: number) => x.toLocaleString();
+const n = (x: number) => x.toLocaleString('en-AU');
 const items = (list: string) => list.split(',').map((x) => x.trim()).filter(Boolean);
 const cells = (t: SetupTableView | undefined, name: string) => {
   const k = t?.columns.findIndex((c) => same(c.name, name)) ?? -1;

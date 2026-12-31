@@ -440,7 +440,7 @@ function StepRow({ number, step, surfaces, rules, above, carries, ramps, bridged
       <td className="whitespace-nowrap py-0.5 text-right">
         {step.step === 'berm' && (step.join !== undefined || ramps.filter(({ name }) => bridged(name) === 'turns').length >= 2) && (
           <button
-            className={`mr-0.5 rounded border px-1 py-0.5 text-[10px] leading-none ${step.join ? 'border-primary bg-selection text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+            className={`mr-0.5 rounded border px-1 py-0.5 text-xs leading-none ${step.join ? 'border-primary bg-selection text-primary' : 'text-muted-foreground hover:text-foreground'}`}
             title={(() => {
               const turning = ramps.filter(({ name }) => bridged(name) === 'turns');
               const which = turning.length >= 2 ? `the switchbacks of ${turning.map(({ name }) => name).join(' and ')}` : 'switchbacks';
@@ -550,7 +550,7 @@ function RampRow({ ramp, stringName, placed, onWalls, waits, turns, results, swa
         {placed ? (
           <>
             <TextButton tone="plain" className="truncate" title="Where the road starts, measured along the string the design runs on. Click to light up its marker" onClick={onShow}>
-              Starts {Math.round(placed.metres).toLocaleString()} m along {placed.line}
+              Starts {Math.round(placed.metres).toLocaleString('en-AU')} m along {placed.line}
               {placed.from !== null && `, up from step ${placed.from}`}
             </TextButton>
             <PanelButton disabled={!onMove} title="Click a new start on the line, then the way the road runs" onClick={() => onMove?.()}>

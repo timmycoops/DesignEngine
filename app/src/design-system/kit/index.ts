@@ -21,7 +21,7 @@ export { type Asker, type AskStep, AskSteps, useAsking } from './Asking';
 export { ScriptEditor, type ScriptProblem } from './ScriptEditor';
 export type { ScriptName, ScriptNames } from './scriptCompletions';
 export { ok, quiet, refused, SAID_CLASS, type Said, saidOf, saidOfError, type SaidTone, warning } from './said';
-export { SaidLine } from './SaidLine';
+export { SaidLine, WordsSaid } from './SaidLine';
 export { Check, Disclosure, PanelButton, TextButton } from './buttons';
 export { TextInput } from './TextInput';
 export { DialogList, KitDialog, KitSheet } from './Dialog';

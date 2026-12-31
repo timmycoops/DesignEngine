@@ -122,7 +122,7 @@ function RunDetails({ record }: { record: RunRecord }) {
           {record.outputs.length > OUTPUTS_IN_DETAILS && <span className="text-muted-foreground">and {record.outputs.length - OUTPUTS_IN_DETAILS} more</span>}
         </div>
       )}
-      <pre className="max-h-40 overflow-auto rounded bg-muted px-2 py-1 font-mono text-[11px]">{JSON.stringify(record.params, null, 2)}</pre>
+      <pre className="max-h-40 overflow-auto rounded bg-muted px-2 py-1 font-mono text-xs">{JSON.stringify(record.params, null, 2)}</pre>
       {record.notes.length > 0 && (
         <div className="flex flex-col gap-0.5">
           {record.notes.map((note, i) => (
@@ -204,7 +204,8 @@ export function RunLogPanel() {
             </Button>
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-auto">
+        {/* What a run made, by its own name, which may hold a date. */}
+        <div className="min-h-0 flex-1 overflow-auto" data-own-words>
           <DataTable
             data={rows}
             columns={columns}

@@ -47,7 +47,7 @@ export function ReservesBalance({ fields, node, table, path }: { fields: Breakdo
               data-balance={r.key}
               data-kind={r.kind}
               data-holds={r.holds === undefined ? undefined : r.holds ? 'yes' : 'no'}
-              className={cn(r.kind === 'stage' && 'font-semibold', r.kind === 'move' && 'text-muted-foreground', r.kind === 'check' && 'text-[11px]')}
+              className={cn(r.kind === 'stage' && 'font-semibold', r.kind === 'move' && 'text-muted-foreground', r.kind === 'check' && 'text-xs')}
             >
               <td className={cn('px-2 py-0.5', r.kind !== 'stage' && 'pl-6', r.kind === 'stage' && 'border-t border-border')}>{r.label}</td>
               {[r.coal, r.waste, r.total].map((x, i) => (

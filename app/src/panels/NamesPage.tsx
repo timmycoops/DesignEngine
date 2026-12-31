@@ -20,7 +20,7 @@ import { pieceAt, pieceMoved } from './pathText';
 import type { PathEdit } from './SchedulePath';
 
 const same = (a: string | undefined, b: string | undefined) => (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
-const n = (x: number) => x.toLocaleString();
+const n = (x: number) => x.toLocaleString('en-AU');
 const css = (hex: number) => `#${hex.toString(16).padStart(6, '0')}`;
 const left: PadsLeft<NameRow> = new Map();
 

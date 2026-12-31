@@ -445,7 +445,7 @@ function PathTable({ view, unit, edit, picked, onPick, onHover, naming, onNaming
                     <td className="px-1 whitespace-nowrap" data-slot="unit-path-takes" data-tasks={said?.tasks ?? ''}>
                       {said ? (
                         <span className={cn(!said.tasks && 'text-warning')} title={said.tasks ? `${numbered(said.tasks, 'task')}, ${fmt(said.quantity)} ${paths?.processes.find((p) => p.process === said.process)?.unit ?? ''}, ${fmt(said.hours)} operating hours` : undefined}>
-                          {said.tasks ? `${said.tasks.toLocaleString()} · ${fmt(said.hours, 0)} h` : said.held_above ? 'covered above' : 'fits no blocks'}
+                          {said.tasks ? `${said.tasks.toLocaleString('en-AU')} · ${fmt(said.hours, 0)} h` : said.held_above ? 'covered above' : 'fits no blocks'}
                         </span>
                       ) : (
                         <span className="text-muted-foreground">—</span>
@@ -607,7 +607,7 @@ export function NamedRanges({ view, unit, edit }: { view: ScheduleSetupView; uni
   return (
     <section className="flex flex-col gap-1 border-t border-border pt-2" data-slot="unit-path-ranges" data-ranges={ranges.length}>
       <h3 className="px-2 font-semibold">Named ranges</h3>
-      <p className="px-2 text-[11px] text-muted-foreground">A saved range of reserves records several paths share. It keeps the rule, not a list, so it follows the table: change it once and every path naming it follows. Save a line as one from its Named range cell.</p>
+      <p className="px-2 text-xs text-muted-foreground">A saved range of reserves records several paths share. It keeps the rule, not a list, so it follows the table: change it once and every path naming it follows. Save a line as one from its Named range cell.</p>
       {ranges.length === 0 ? (
         <div className="px-2 text-muted-foreground">None on {view.table.name} yet.</div>
       ) : (
@@ -616,8 +616,8 @@ export function NamedRanges({ view, unit, edit }: { view: ScheduleSetupView; uni
           return (
             <div key={r.id} className="flex flex-col gap-0.5 rounded-md border border-border px-2 py-1" data-slot="unit-path-range-item" data-range={r.name}>
               <span className="font-semibold">{r.name}</span>
-              <span className="text-[11px] text-muted-foreground">{r.said}</span>
-              <span className="text-[11px] text-muted-foreground">{users.length ? `Used by ${users.join(', ')}` : 'Not used by a path yet'}</span>
+              <span className="text-xs text-muted-foreground">{r.said}</span>
+              <span className="text-xs text-muted-foreground">{users.length ? `Used by ${users.join(', ')}` : 'Not used by a path yet'}</span>
               <span>
                 <TextButton disabled={!t} onClick={() => add(r)} title={`A line naming ${r.name}, last on ${unit.name}'s path`} data-slot="unit-path-range-add">
                   Add to {unit.name}
@@ -648,7 +648,7 @@ function PathCover({ paths, unit }: { paths: PathsView; unit: PathUnit }) {
               {': '}
               {p.open
                 ? 'open: no path names it, so every unit with a rate digs it anywhere'
-                : [p.shared ? `${p.shared.toLocaleString()} block${p.shared === 1 ? '' : 's'} on more than one path (${p.shared_where})` : 'no block on two paths', p.gap ? `${p.gap.toLocaleString()} on no path (${p.gap_where}; ${fmt(p.gap_quantity, 0)} ${p.unit})` : 'none on no path'].join('; ')}
+                : [p.shared ? `${p.shared.toLocaleString('en-AU')} block${p.shared === 1 ? '' : 's'} on more than one path (${p.shared_where})` : 'no block on two paths', p.gap ? `${p.gap.toLocaleString('en-AU')} on no path (${p.gap_where}; ${fmt(p.gap_quantity, 0)} ${p.unit})` : 'none on no path'].join('; ')}
             </span>
           </div>
         ))}

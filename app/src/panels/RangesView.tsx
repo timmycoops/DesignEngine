@@ -89,7 +89,7 @@ export function RangesView({ table }: { table: { id: string; name: string } }) {
                   <Pencil />
                 </IconButton>
                 <IconButton label={`Rename ${r.name}`} onClick={() => (setSaid(null), setForm({ kind: 'rename', range: r }))} data-slot="range-rename">
-                  <span className="text-[10px]">Aa</span>
+                  <span className="text-xs">Aa</span>
                 </IconButton>
                 <IconButton label={`Delete ${r.name}`} onClick={() => void run('range.delete', { table: table.id, range: r.id })} data-slot="range-delete">
                   <Trash2 />

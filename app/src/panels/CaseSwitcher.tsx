@@ -97,7 +97,7 @@ export function CaseSwitcher({ state, open, running, onRun, compact = false }: {
               <div className="min-w-0">
                 <div className="flex flex-wrap items-baseline gap-x-2">
                   <span className="font-semibold">{d.name}</span>
-                  <span className="text-[10px] text-muted-foreground uppercase">{d.reserves ? 'Reserves · makes the rows' : 'Rows'}</span>
+                  <span className="text-xs text-muted-foreground uppercase">{d.reserves ? 'Reserves · makes the rows' : 'Rows'}</span>
                 </div>
                 <div className="text-muted-foreground">
                   On {rangeWords(d)} · reads {d.reserves ? 'the blocks, the seam order' : 'the columns above it'}

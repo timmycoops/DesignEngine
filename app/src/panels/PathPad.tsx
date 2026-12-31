@@ -10,7 +10,7 @@ import { type LineFieldsView, type PathLineView, type PathsView, type RangeView,
 import { Check, Choice, PanelButton, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { fmt } from './format';
+import { fmt, timeWords } from './format';
 import { goToLine, type LineMark, type LineSaid, makePathEditor, markLines, type PathEditorHooks, putLines, showChoices } from './pathEditor';
 import { type PadsLeft, padSays, usePadText } from './padText';
 import type { UnitLine } from './pathLines';
@@ -371,7 +371,7 @@ function Pad({
       if (l.kind === 'walk' && !dirty && !writing) {
         const row = (stored.at[(l.line ?? 0) - 1]?.[0] ?? -1) + 1;
         const ran = paths?.deadheads.find((d) => d.row === row && same(d.unit, unit.name));
-        if (ran) said.push({ words: `last run: ${ran.from} to ${ran.to}`, tone: 'count', title: 'When it set off and got there when the schedule last ran' });
+        if (ran) said.push({ words: `last run: ${timeWords(ran.from)} to ${timeWords(ran.to)}`, tone: 'count', title: 'When it set off and got there when the schedule last ran' });
       }
       else if (l.kind === 'part') said.push({ words: `next: ${l.says ?? ''}`, tone: 'next' });
       else if (l.kind === 'set' || l.kind === 'more' || l.kind === 'walk') said.push({ words: l.says ?? '', tone: 'said' });

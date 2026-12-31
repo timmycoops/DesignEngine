@@ -4,9 +4,8 @@
  * without the page.
  */
 import type { HaulLegView, HaulMoveView, HaulPeriodsView, HaulRouteView, HaulsBestView, HaulsPageView, HaulsRunView, HaulsSharedView } from '@/bridge';
-import { periodWords } from './blendSums.ts';
-import { fmt } from './format.ts';
-import { dayWords, type Rows, type Said, setRow } from './truckSums.ts';
+import { dayWords, fmt, periodWords } from './format.ts';
+import { type Rows, type Said, setRow } from './truckSums.ts';
 
 export const ROAD_COLUMNS = ['road', 'from', 'to', 'limit', 'resistance'];
 export const SPEED_COLUMNS = ['fleet', 'grade', 'loaded', 'empty'];

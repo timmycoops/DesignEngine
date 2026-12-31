@@ -47,7 +47,7 @@ export function BlendCard({ title, small, slot, children, flush = false }: { tit
 export const Swatch = ({ colour }: { colour: string }) => <i className="mr-1.5 inline-block size-2.5 rounded-sm align-[-1px]" style={{ background: colour }} />;
 const PILLS = { ok: 'bg-ok/15 text-ok', hold: 'bg-warning/15 font-semibold text-warning', plain: 'bg-muted text-muted-foreground' };
 export const Pill = ({ tone, children }: { tone: keyof typeof PILLS; children: ReactNode }) => (
-  <span className={cn('justify-self-start rounded-full px-2 py-px text-[11px] whitespace-nowrap', PILLS[tone])} data-tone={tone}>
+  <span className={cn('justify-self-start rounded-full px-2 py-px text-xs whitespace-nowrap', PILLS[tone])} data-tone={tone}>
     {children}
   </span>
 );

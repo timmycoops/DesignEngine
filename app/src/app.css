@@ -5,6 +5,20 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* The four text sizes, and no others (decision 0145, tests/look.test.mjs): small words, what's read, a heading, a figure
+   that stands alone. Tailwind's own are cleared, so a size from outside these does nothing. A chart's words are 12. */
+@theme {
+    --text-*: initial;
+    --text-xs: 12px;
+    --text-xs--line-height: calc(16 / 12);
+    --text-sm: 13px;
+    --text-sm--line-height: calc(19 / 13);
+    --text-base: 15px;
+    --text-base--line-height: calc(21 / 15);
+    --text-lg: 18px;
+    --text-lg--line-height: calc(24 / 18);
+}
+
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
@@ -136,7 +150,11 @@
     @apply h-full overflow-hidden;
   }
   body {
-    @apply bg-background text-foreground text-[13px] antialiased;
+    @apply bg-background text-foreground text-sm antialiased;
+  }
+  /* A browser's own small is four fifths of what it's in, which is under 12 px. */
+  small {
+    @apply text-xs;
   }
   button:not(:disabled), [role="button"]:not(:disabled) {
     cursor: pointer;
@@ -257,7 +275,7 @@
   padding: 0 4px;
   border-radius: 3px;
   color: white;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 16px;
   text-align: center;
@@ -292,7 +310,7 @@
   border-radius: 3px;
   background: var(--popover);
   color: var(--popover-foreground);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   /* A line a line: Measure's leg, and its running total under it. */
   white-space: pre;

@@ -38,7 +38,7 @@ export function RepairDialog({ meshes, onLeave, onFix }: { meshes: NotASolid[] |
       open={meshes !== null}
       onClose={onLeave}
       width={720}
-      title={`${n === 1 ? '1 mesh' : `${n.toLocaleString()} meshes`} couldn't be made solids`}
+      title={`${n === 1 ? '1 mesh' : `${n.toLocaleString('en-AU')} meshes`} couldn't be made solids`}
       line="They came in as surfaces, flagged not_a_solid with why. Repair takes fins off, joins cracks, fills holes up to 10 % of the surface and rebuilds crossings to the solid each encloses, checked against the original. Each one fixed replaces its surface, keeping its name, layer and attributes; undo brings the surfaces back."
       foot={
         <>
@@ -54,7 +54,7 @@ export function RepairDialog({ meshes, onLeave, onFix }: { meshes: NotASolid[] |
       <ul className="list-disc pl-5">
         {[...counts].map(([what, count]) => (
           <li key={what}>
-            {count.toLocaleString()} {what}
+            {count.toLocaleString('en-AU')} {what}
           </li>
         ))}
       </ul>
@@ -64,7 +64,7 @@ export function RepairDialog({ meshes, onLeave, onFix }: { meshes: NotASolid[] |
             {m.name}: <span className="text-muted-foreground">{m.why}</span>
           </div>
         ))}
-        {n > LISTED && <div className="px-2 py-0.5 text-muted-foreground">and {(n - LISTED).toLocaleString()} more</div>}
+        {n > LISTED && <div className="px-2 py-0.5 text-muted-foreground">and {(n - LISTED).toLocaleString('en-AU')} more</div>}
       </DialogList>
     </KitDialog>
   );

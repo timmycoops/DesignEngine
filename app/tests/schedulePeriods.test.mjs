@@ -22,9 +22,9 @@ const months = { labels: ['2027-01', '2027-02'], edges: [0, 48], dug: [2, 8] };
 
 test('clock hours are the event log’s times, cut to the minute', () => {
   // 120 operating hours at 17.5 a day: 6 days and 15 operating hours, 20.571 clock hours, 20:34 on 5 February.
-  assert.equal(hourWhen('2027-01-30', 144 + (15 * 24) / 17.5), '2027-02-05 20:34');
-  assert.equal(hourWhen('2027-01-30', 48, false), '2027-02-01');
-  assert.equal(hourWhen('2027-12-31', 24), '2028-01-01 00:00', 'into the next year');
+  assert.equal(hourWhen('2027-01-30', 144 + (15 * 24) / 17.5), '5 Feb 2027 20:34');
+  assert.equal(hourWhen('2027-01-30', 48, false), '1 Feb 2027');
+  assert.equal(hourWhen('2027-12-31', 24), '1 Jan 2028 00:00', 'into the next year');
   assert.equal(hourWhen('', 3), '');
 });
 

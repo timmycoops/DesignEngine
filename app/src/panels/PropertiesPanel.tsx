@@ -43,7 +43,7 @@ function IdField({ id }: { id: string }) {
   return (
     <ShownRow label="Id">
       <span className="flex min-w-0 items-center gap-1">
-        <span data-slot="object-id" className="min-w-0 truncate font-mono text-[11px]" title={id}>
+        <span data-slot="object-id" className="min-w-0 truncate font-mono text-xs" title={id}>
           {id}
         </span>
         <Button
@@ -492,7 +492,7 @@ function Measurements({ d }: { d: ObjectDetails }) {
       return (
         <ShownSection title="Script">
           {m.script.note && <p className="px-3 py-1 text-xs text-muted-foreground">{m.script.note}</p>}
-          <pre className="mx-3 my-1 overflow-auto rounded bg-muted/40 p-2 font-mono text-[11px]">{m.script.source}</pre>
+          <pre className="mx-3 my-1 overflow-auto rounded bg-muted/40 p-2 font-mono text-xs">{m.script.source}</pre>
           <p className="px-3 py-1 text-xs text-muted-foreground">Loaded by its name, load("name", "function"); edited in the Parameters tab.</p>
         </ShownSection>
       );

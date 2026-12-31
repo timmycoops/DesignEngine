@@ -107,7 +107,7 @@ export const DETAIL_CHOICES = [0, 1, 2, 4];
 
 /** A count of triangles as the status bar says it: millions to one place, else whole. */
 export function triangleWords(n: number): string {
-  return n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : Math.round(n).toLocaleString();
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : Math.round(n).toLocaleString('en-AU');
 }
 
 /** The detail saved on this machine, else the default. */

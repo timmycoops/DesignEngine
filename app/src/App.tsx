@@ -66,7 +66,7 @@ import { isViewKey } from './viewport/viewControls';
 import { LICENCE_CHANGED, licenceWarning } from './licence';
 import { runChecks } from './bench/runChecks';
 import { useSolidColours } from './workspace/useSolidColours';
-import { lookAt, RunGoing, ShowNote } from './design-system/kit';
+import { lookAt, RunGoing, ShowNote, WordsSaid } from './design-system/kit';
 import { TooltipProvider } from './design-system/ui/tooltip';
 import { CsvMappingDialog } from './panels/CsvMappingDialog';
 import { benchCsv } from './panels/TableSetup';
@@ -100,6 +100,7 @@ import type { Side } from './tools';
 import type { ToolUse } from './workspace/ToolMenu';
 import { solidsWorkedOn, type WorksOn } from './panels/worksOn';
 import { onLook } from './viewport/look';
+import { datesSaid } from './panels/format';
 
 interface Status {
   text: string;
@@ -296,7 +297,7 @@ export default function App() {
           return l === undefined ? [] : (indexes[l] ?? []);
         };
         setPlayed({ schedule, of, results: r, solids: got.solids, layers: got.layers, ms: performance.now() - fetched, tasksOf, solidLayers: s.layers });
-        setStatus({ text: `${of ? `${of}, a case of ${r.name}` : r.name}: ${got.solids.toLocaleString()} solids on ${got.layers} layer${got.layers === 1 ? '' : 's'}${got.dumps ? ` and ${got.dumps.toLocaleString()} dump solid${got.dumps === 1 ? '' : 's'}` : ''}; run read in ${Math.round(fetched - asked)} ms, made ready to play in ${Math.round(got.ms)} ms` });
+        setStatus({ text: `${of ? `${of}, a case of ${r.name}` : r.name}: ${got.solids.toLocaleString('en-AU')} solids on ${got.layers} layer${got.layers === 1 ? '' : 's'}${got.dumps ? ` and ${got.dumps.toLocaleString('en-AU')} dump solid${got.dumps === 1 ? '' : 's'}` : ''}; run read in ${Math.round(fetched - asked)} ms, made ready to play in ${Math.round(got.ms)} ms` });
       })
       .then(() => null)
       .catch((e) => {
@@ -1037,7 +1038,7 @@ export default function App() {
       if (!picked || Array.isArray(picked)) return;
       setStatus({ text: `Listing what ${picked} holds…` });
       const contents = await spryContents(picked);
-      const fields = contents.solidFields.map((f) => ({ name: f.name, bytes: f.bytes, detail: `${f.solids.toLocaleString()} solids` }));
+      const fields = contents.solidFields.map((f) => ({ name: f.name, bytes: f.bytes, detail: `${f.solids.toLocaleString('en-AU')} solids` }));
       setStatus({ text: `${fields.length} Solid fields and ${contents.layers.length} layers in ${picked}: tick those to import` });
       setSpryFile({ path: picked, layers: [...fields, ...contents.layers], solidFields: new Set(fields.map((f) => f.name)) });
     });
@@ -1625,8 +1626,11 @@ export default function App() {
   runToolRef.current = runTool;
   useEffect(() => listenForChords((tool) => runToolRef.current(tool), (text) => setStatus({ text })), []);
 
+  // The engine's sentences with their dates as the app writes them, an object's own name left alone (decision 0145).
+  const wordsSaid = useCallback((text: string) => datesSaid(text, () => (summaryRef.current?.objects ?? []).map((o) => o.name)), []);
+
   return (
-    <TooltipProvider delayDuration={400}>
+    <WordsSaid.Provider value={wordsSaid}><TooltipProvider delayDuration={400}>
       <div className="flex h-full flex-col">
         {/* The ribbon reads the workspace too: on Tables it holds the case and its Run (decision 0108, workstream 4). */}
         <WorkspaceContext.Provider value={workspace}>
@@ -1645,7 +1649,7 @@ export default function App() {
         </main>
 
         <footer className="flex shrink-0 items-center gap-3 border-t bg-card px-3 py-1 text-xs">
-          <FootLine status={status} />
+          <FootLine status={{ ...status, text: wordsSaid(status.text) }} />
           <RunGoing />
           {licenceWord && (
             <button
@@ -1696,6 +1700,6 @@ export default function App() {
         onCancel={() => setSolidsOut(null)}
         onExport={exportSolids}
       />
-    </TooltipProvider>
+    </TooltipProvider></WordsSaid.Provider>
   );
 }

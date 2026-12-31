@@ -5,6 +5,7 @@
  * tree, and the open scenario's check for the tabs' marks.
  */
 import type { BlendState, CheckLineView, ScheduleResultsView, ScheduleTreeView } from '@/bridge';
+import { dayWords, periodWords } from '../panels/format.ts';
 
 let picked: string | null = null;
 const listeners = new Set<() => void>();
@@ -220,7 +221,7 @@ export function tabMark(tab: ScheduleTab, lines: readonly CheckLineView[], resul
     if (run?.changed.length) return { mark: 'note', words: 'old', tip: `${run.changed.join('\n')}\nRun it again` };
     if (!results) return NO_MARK;
     const end = new Date(Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`) + results.end_hour * 3_600_000);
-    return { mark: '', words: end.toLocaleDateString('en-AU', { month: 'short', year: 'numeric', timeZone: 'UTC' }), tip: `Done ${end.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}` };
+    return { mark: '', words: periodWords(end.toISOString().slice(0, 7)), tip: `Done ${dayWords(end.getTime())}` };
   }
   if (tab === 'reporting') {
     if (!results) return NO_MARK;
