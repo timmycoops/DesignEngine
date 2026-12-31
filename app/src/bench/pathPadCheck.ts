@@ -1,5 +1,6 @@
-// `--path-pad <project.zdp>`: the path pad driven as a planner would (decision 0133, PP3), on the synthetic demo's second
-// unit: its path read as text; a line filtered from the choices alone; mistakes put right in a click; lines moved, copied
+// `--path-pad <project.zdp>`: the path pad driven as a planner would (decision 0133, PP3), on the demo mine that
+// `testdata/synthetic/workflow_demo.py` makes, with a schedule made here on its blocks; any other project is said to be the
+// wrong one, not failed step by step. Its second unit: its path read as text; a line filtered from the choices alone; mistakes put right in a click; lines moved, copied
 // and made notes; notes kept in the table; the path following an undo; a change made elsewhere while typing; what's typed
 // written as the unit is left; picks and the ribbon; the table a click away; each example; and beside it (PP4) the tasks in
 // order with the dates they were dug, sorts and groups made, renamed and kept while in use, and the Sorts sheet. Prints the synthetic
@@ -7,7 +8,7 @@
 // counts and timings only; `own:`, PP4's part alone; `hold:<project.zdp>`, opened there and left a while for a debugger to type in. With `--pictures <folder>`, the window at each stage.
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
-import { openProject, type ProjectSummary, runCommand, schedulePathMap, schedulePaths, schedulePathTasks, schedulePathWords, scheduleSetup, scheduleLineFields, scheduleSplit, undo, writePicture } from '../bridge';
+import { openProject, projectSummary, type ProjectSummary, runCommand, schedulePathMap, schedulePaths, schedulePathTasks, schedulePathWords, scheduleSetup, scheduleLineFields, scheduleSplit, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { showPanel } from '../workspace/Workspace';
 import { pickSchedule } from '../workspace/scheduleSide';
@@ -51,6 +52,34 @@ const put = (words: string, row?: number) => {
   v.focus();
 };
 
+/** The demo mine's blocks as a table, and a schedule on it: three excavators each with a path, two loaders. Null where the
+    project has no layer of blocks as the demo's workflow writes them. */
+async function demoSchedule(project: ProjectSummary): Promise<string | null> {
+  const layer = project.layers.find((l) => /^\d+ blocks$/.test(l.name))?.name;
+  if (!layer) return null;
+  const run = async (command: string, params: Record<string, unknown>, name?: string) => {
+    const { outputs } = (await runCommand(command, params)).record;
+    return (name ? outputs.find((o) => o.name === name) : outputs[0])?.id ?? '';
+  };
+  const blocks = await run('table.take_in', { name: 'Pad blocks', layers: [layer], how: 'copy' }, 'Pad blocks');
+  await run('table.read_solids', { table: blocks });
+  const levels = ['strip', 'block', 'horizon'].map((name) => ({ name, fixed: false }));
+  await run('table.schema', { table: blocks, levels, fields: [{ kind: 'source', name: 'volume', no_basis: true, rule: { by: 'sum' }, unit: 'm3', words: false }] });
+  for (const [name, material] of [['waste_bcm', 'waste'], ['coal_bcm', 'coal']])
+    await run('table.calculate', { table: blocks, column: { name, rule: { by: 'sum' }, script: `def formula(row):\n    row.${name} = row.volume if row.material == '${material}' else 0\n`, unit: 'm3' } });
+  const table = (name: string, csv: string) => run('table.import', { name, csv });
+  const parts = {
+    processes: await table('Pad processes', 'process,order,field\nWaste dig,1,waste_bcm\nCoal dig,2,coal_bcm\n'),
+    rates: await table('Pad rates', 'unit,process,where,rate\nEX1,Waste dig,,2500\nEX2,Waste dig,,2500\nEX3,Waste dig,,1200\nLD1,Coal dig,,1200\nLD2,Coal dig,,1200\n'),
+    equipment: await table('Pad equipment', 'unit,class,calendar,count\nEX1,Excavator,Site,1\nEX2,Excavator,Site,1\nEX3,Excavator,Site,1\nLD1,Loader,Site,1\nLD2,Loader,Site,1\n'),
+    calendars: await table('Pad calendars', 'calendar,from,hours\nSite,2027-01-01,20\n'),
+    paths: await table('Pad paths', 'unit,line,process,place\nEX2,1,Waste dig,\nEX2,2,Waste dig,strip: 2; block: B3\nEX3,1,Waste dig,waste_bcm: >50000\nEX1,1,Waste dig,\n'),
+  };
+  const schedule = await run('schedule.new', { name: 'Path pad', table: blocks, ...parts }, 'Path pad');
+  await run('schedule.run', { schedule });
+  return schedule;
+}
+
 export async function checkPathPad(viewport: Viewport, asked: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, pick: (ids: string[]) => void, pictures: boolean) {
   const timing = asked.startsWith('time:'), holding = asked.startsWith('hold:'), onlyOwn = asked.startsWith('own:');
   const results: Record<string, unknown> = {};
@@ -72,7 +101,14 @@ export async function checkPathPad(viewport: Viewport, asked: string, log: (line
   showPanel(api, 'layers');
   const project = await openProject(asked.replace(/^(time|hold|own):/, ''));
   await show(project);
-  const id = project.objects.find((o) => o.kind === 'schedule')!.id;
+  // Timed and held on whatever schedule the project has; driven on one of its own, so no project kept by hand is needed.
+  const id = timing || holding ? project.objects.find((o) => o.kind === 'schedule')?.id : await demoSchedule(project);
+  if (!id) {
+    const error = timing || holding ? 'the project has no schedule to write a path in' : "not the demo mine: this check needs the project testdata/synthetic/workflow_demo.py makes, for its layer of blocks";
+    log(`path pad: ${error}`);
+    return { error, failures: [error] };
+  }
+  if (!timing && !holding) await show(await projectSummary());
   showPanel(api, 'schedule');
   pickSchedule(id);
   (await until(() => q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="equipment"]'), timing ? 60_000 : 10_000))?.click();
@@ -232,7 +268,7 @@ async function driven(viewport: Viewport, id: string, results: Record<string, un
 
     // Run: each task has the day it was dug. Another path: the dates are the old one's, said and in grey; undone, they're not.
     await show((await runCommand('schedule.run', { schedule: id })).summary);
-    expect('once run, each task has the day it was dug', !!(await until(() => Number(list()?.dataset.dug) > 0 && !list()?.dataset.stale && /^(EX\d )?\d+ \w+ \d\d$/.test(listed()[0]?.at(-1) ?? ''), 15_000)), { ...list()?.dataset, last: listed()[0]?.at(-1) });
+    expect('once run, each task has the day it was dug', !!(await until(() => Number(list()?.dataset.dug) > 0 && !list()?.dataset.stale && /^(EX\d )?\d+ \w+ \d{4}$/.test(listed()[0]?.at(-1) ?? ''), 15_000)), { ...list()?.dataset, last: listed()[0]?.at(-1) });
     await picture('21-dug');
     await start('process Waste dig\norder strip ↓\n*', 2);
     expect('the path changed, the dates are said to be the run before it', !!(await until(() => /EX2's path has changed since/.test(list()?.dataset.stale ?? '') && /grey/.test(q('[data-slot="path-tasks-stale"]')?.textContent ?? ''))), { ...list()?.dataset });
