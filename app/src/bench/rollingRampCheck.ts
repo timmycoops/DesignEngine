@@ -2,12 +2,14 @@
 // of eight 100 m blocks and five 10 m benches, the last of them coal. Down a bench a block from B1, a strip leaves 4 + 3 + 2 +
 // 1 = 10 pieces standing, and the last strip's 10 stay. A mistake said on its line; the line's figures; what it ties and
 // what stays on the pit; made from two picked blocks; its ground and the trucks' way out by step in Release logic and by
-// date in Play, off and on. With `--pictures <folder>`, stills. Counts and timings only.
+// date in Play, off and on; and its waste hauled up it by truck, on the Hauls page. With `--pictures <folder>`, stills. Counts and timings only.
 // `--rolling-ramps time:<project.zdp>[|the line]`: a ramp line put on any project, on the pit and in Release logic, timed.
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
-import { newProject, openProject, projectSummary, type ProjectSummary, runCommand, scheduleCases, scheduleRelease, scheduleResults, scheduleSetup, setLayerVisible, tableModel, writePicture } from '../bridge';
+import { type HaulRouteView, newProject, openProject, projectSummary, type ProjectSummary, runCommand, scheduleCases, scheduleHaulRoute, scheduleRelease, scheduleResults, scheduleSetup, setLayerVisible, tableModel, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
+import { travelOf } from '../panels/haulSums';
+import { showHaulOnPit, showHaulsSheet } from '../workspace/haulsSheet';
 import { goToHour } from '../workspace/scheduleDate';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { showPanel } from '../workspace/Workspace';
@@ -408,6 +410,51 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
   expect('Compare has both runs of each strip', await until(() => q('[data-slot="ramps-card"] tbody tr')?.children.length === 5), q('[data-slot="ramps-card"]')?.textContent);
   expect('and says the case leaves 70,000 t more', /leaves 70,000 t more coal/.test(q('[data-slot="compare-lead"]')?.dataset.lead ?? ''), q('[data-slot="compare-lead"]')?.dataset.lead);
   await picture('11-compare');
+
+  // ---- Hauled up it (RR4) ----
+  // A road at the pit's top level, 150 m off its west end, to a dump south of it. By hand every ramp leg is up at 10 % at most.
+  const at = (points: number[][]) => points.map(([x, y, z]) => [300_000 + x, 7_500_000 + y, z]);
+  await runCommand('string.create', { name: 'Top road', layer: 'Roads', points: at([[-150, 200, 200], [-150, -400, 200], [-300, -600, 200]]) });
+  const tip = at(Array.from({ length: 8 }, (_, k) => [k & 1 ? -200 : -400, k & 2 ? -500 : -700, k & 4 ? 200 : 180]));
+  const spoil = (await runCommand('solid.from_mesh', { name: 'Out of pit', layer: 'Dumps', vertices: tip, triangles: FACES })).record.outputs[0].id;
+  await runCommand('object.set_attributes', { cells: [{ object: spoil, attribute: 'dump', value: 'Out' }] });
+  const spoils = await table('Spoil', 'Dump,room (m3)\nOut,20000000\n');
+  await runCommand('table.levels', { table: spoils, levels: [{ name: 'Dump' }] });
+  const haul = {
+    dumps: spoils,
+    processes: await table('Truck processes', 'process,field,order,digs,truck load\nWaste,Waste\\volume,1,yes,waste\nCoal,Coal\\tonnes,2,yes,\n'),
+    trucks: await table('Trucks', 'fleet,from,trucks,calendar,waste,coal,fixed minutes,site factor\n793F,,20,Site,90,180,4.5,0.85\n'),
+    tips: await table('Tips', 'process,where,dumps,pick,swell\nWaste,,,,1.25\n'),
+    roads: await table('Roads', 'road,from,to,limit,resistance\nTop road,,,,\n'),
+    speeds: await table('Speeds', 'fleet,grade,loaded,empty\n,-10,26,34\n,0,32,40\n,10,12,24\n'),
+  };
+  await runCommand('schedule.set', { schedule: id, parts: haul });
+  await show(await projectSummary());
+  const roadsSaid = (await scheduleSetup(id)).check.find((l) => l.title === 'Roads and worked-out cycle times');
+  expect('the check says loads go up the ramps', !!roadsSaid?.ok && /go up the rolling ramps/.test(roadsSaid.said), roadsSaid);
+  await runCommand('schedule.run', { schedule: id });
+  await show(await projectSummary());
+  const hauled = (await scheduleResults(id))!;
+  const ways: { unit: string; day: number; way: HaulRouteView; up: number }[] = [];
+  for (let day = 0; 24 * day + 12 < hauled.end_hour; day++)
+    for (const unit of ['EX1', 'EX2', 'EX3']) {
+      const way = await scheduleHaulRoute(id, unit, 24 * day + 12).catch(() => null);
+      if (way?.at) ways.push({ unit, day, way, up: way.legs.filter((l) => l.on === 'ramp').reduce((a, l) => a + l.metres, 0) });
+    }
+  const off = ways.filter(({ way }) => Math.abs((travelOf(way) + 4.5) / 0.85 - way.cycle) > 1e-6 || way.legs.some((l) => l.on === 'ramp' && Math.abs(l.rise) > 0.1 * l.metres + 1e-6));
+  results.hauled = { days: Math.ceil(hauled.end_hour / 24), looked_at: ways.length, up_a_ramp: ways.filter((w) => w.up > 0).length, no_way_out: ways.filter((w) => w.way.legs.some((l) => l.on === 'lifted')).length, longest: Math.max(...ways.map((w) => w.up)) };
+  expect("each load's legs add up to its cycle, none over 10 % on a ramp", ways.length > 20 && off.length === 0 && ways.some((w) => w.up >= 300), { off: off.slice(0, 2), ...(results.hauled as object) });
+  const longest = ways.reduce((a, w) => (w.up > a.up ? w : a));
+  focusPart(id, 'hauls');
+  showHaulsSheet('result');
+  showHaulOnPit(true);
+  await until(() => q('[data-slot="hauls-day"]'), 20_000);
+  setValue(q<HTMLSelectElement>('[data-slot="hauls-unit"]') as HTMLSelectElement, longest.unit, 'change');
+  setValue(q<HTMLInputElement>('[data-slot="hauls-day"]') as HTMLInputElement, String(longest.day), 'input');
+  const legRows = () => all('[data-slot="hauls-leg"]').map((l) => l.firstElementChild?.textContent ?? '');
+  expect('the ramp is a leg of the way', await until(() => q('[data-slot="hauls-route-body"]')?.dataset.at === longest.way.at && legRows().some((w) => /^Rolling ramp, up /.test(w)) && legRows().includes('Over the ground')), legRows());
+  expect('and it is drawn on the pit', await until(() => viewport.routePoints === longest.way.legs.concat(longest.way.back).reduce((a, l) => a + l.points.length, 0) && viewport.routeInView), viewport.routePoints);
+  await picture('12-hauled');
   expect('the check still passes', (await scheduleSetup(id)).check.every((l) => l.ok || !l.refuses));
   return { ...results, failed };
 }

@@ -328,6 +328,8 @@ pub struct Ramps {
     pub blasts: usize,
     /// The pits with a ramp, strip by strip in the order they're dug, for the way out ([`crate::way_out`]).
     pub(crate) pits: Vec<Vec<Vec<Stack>>>,
+    /// The grade a truck goes up in each of them, as a share.
+    pub(crate) grades: Vec<f64>,
 }
 
 impl Ramps {
@@ -607,6 +609,7 @@ pub(crate) fn work_out(l: &Levels<'_>, asked: &[Asked<'_>], digs: &[bool], order
             road.0 = road.0.max(grade);
         }
     }
+    out.grades = roads.values().map(|r| r.0).collect();
     out.pits = roads.values().map(|&(grade, strips)| stacks(l, strips, &out.held, ground, grade)).collect();
     Ok((out, rolls))
 }

@@ -14,7 +14,7 @@ const NEAR: f64 = 1e-6;
 fn loads(r: &Ran) -> (Vec<Hauled>, Vec<f64>, Vec<Option<f64>>) {
     let of = |e: &crate::sequence::Event| {
         let (h, t) = (e.haul?, e.tip?);
-        Some(Hauled { unit: e.unit, task: e.task, start: e.start, to: t.block, bcm: e.quantity, loose: t.loose, minutes: h.minutes, hours: h.trucks * e.worked })
+        Some(Hauled { unit: e.unit, task: e.task, start: e.start, to: t.block, bcm: e.quantity, loose: t.loose, minutes: h.minutes, hours: h.trucks * e.worked, up: None })
     };
     let d = r.at.dumps.as_ref().unwrap();
     (r.s.events.iter().filter_map(of).collect(), d.room.iter().zip(&r.s.fills).map(|(room, f)| room - f.loose).collect(), r.s.fills.iter().map(|f| f.opened).collect())
@@ -192,7 +192,7 @@ pub(crate) fn time_best(at: &crate::setup::Prepared, s: &crate::sequence::Sequen
     let d = at.dumps.as_ref().unwrap();
     let of = |e: &crate::sequence::Event| {
         let (h, t) = (e.haul?, e.tip?);
-        Some(Hauled { unit: e.unit, task: e.task, start: e.start, to: t.block, bcm: e.quantity, loose: t.loose, minutes: h.minutes, hours: h.trucks * e.worked })
+        Some(Hauled { unit: e.unit, task: e.task, start: e.start, to: t.block, bcm: e.quantity, loose: t.loose, minutes: h.minutes, hours: h.trucks * e.worked, up: None })
     };
     let loads: Vec<Hauled> = s.events.iter().filter_map(of).collect();
     let opened: Vec<Option<f64>> = s.fills.iter().map(|f| f.opened).collect();

@@ -55,6 +55,10 @@ const route = (more = {}) => ({ unit: 'EX1', at: '2027-03-14 06:00', task: 'Pres
 test('each leg, the whole way and the load on it in words', () => {
   assert.deepEqual(legs.map(legWords), ['Along the bench', 'Main, up 8.0 %', 'Main, level', 'Along the dump']);
   assert.equal(legWords({ on: 'road', road: 'Main', metres: 200, rise: -10 }), 'Main, down 5.0 %');
+  assert.equal(legWords({ on: 'ramp', road: null, metres: 300, rise: 30 }), 'Rolling ramp, up 10.0 %');
+  assert.equal(legWords({ on: 'ramp', road: null, metres: 100, rise: 0 }), 'Rolling ramp, level');
+  assert.equal(legWords({ on: 'ground', road: null, metres: 100, rise: 0 }), 'Over the ground');
+  assert.equal(legWords({ on: 'lifted', road: null, metres: 300, rise: 30 }), 'No way out, taken straight up, up 10.0 %');
   assert.equal(wayWords(route()), '1.5 km each way, up 24 m');
   assert.equal(wayWords(route({ back: [legs[0]] })), '1.5 km there and 0.7 km back another way, up 24 m');
   near(travelOf(route()), 1.2375 + 0.99 + 1.25 + 0.5 + 0.375 + 0.3 + 0.675 + 0.54);

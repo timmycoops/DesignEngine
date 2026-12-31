@@ -59,6 +59,10 @@ pub(crate) fn ground(t: &Table, long: f64, thick: &[f64]) -> StripGround {
 
 /// Down each block, each bench of a strip before the same one of the next, and what's given: ramps as name, where, down.
 pub(crate) fn lines(benches: usize, ramps: &[(&str, &str, &str)], more: &[(&str, &str, &str)]) -> Vec<Rule> {
+    rules_from_table(&lines_table(benches, ramps, more)).unwrap()
+}
+
+pub(crate) fn lines_table(benches: usize, ramps: &[(&str, &str, &str)], more: &[(&str, &str, &str)]) -> Table {
     let mut c: [Vec<String>; 6] = Default::default();
     let mut row = |cells: [&str; 6]| c.iter_mut().zip(cells).for_each(|(c, w)| c.push(w.into()));
     row(["down the stack", "", "", "", "", ""]);
@@ -72,7 +76,7 @@ pub(crate) fn lines(benches: usize, ramps: &[(&str, &str, &str)], more: &[(&str,
         row([kind, "", from, to, "", ""]);
     }
     let names = ["rule", "where", "from", "to", "ramp", "down"];
-    rules_from_table(&table(names.iter().zip(&c).map(|(n, w)| text(n, &w.iter().map(String::as_str).collect::<Vec<_>>())).collect())).unwrap()
+    table(names.iter().zip(&c).map(|(n, w)| text(n, &w.iter().map(String::as_str).collect::<Vec<_>>())).collect())
 }
 
 pub(crate) fn planned(t: &Table, rules: &[Rule], ground: Option<StripGround>) -> Result<Plan, String> {

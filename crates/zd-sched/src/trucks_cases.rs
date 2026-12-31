@@ -55,6 +55,9 @@ pub(crate) struct Case {
     pub speeds: Vec<[&'static str; 4]>,
     pub ground: Option<std::sync::Arc<crate::roads::Ground>>,
     pub fixed: Vec<[&'static str; 2]>,
+    /// The dependencies as a whole table, in place of `rules`, and where the leaves are along their strips.
+    pub lines: Option<Table>,
+    pub strips: Option<std::sync::Arc<crate::StripGround>>,
 }
 
 pub(crate) fn words<const N: usize>(names: [&str; N], numbers: &[&str], rows: &[[&'static str; N]]) -> Table {
@@ -108,6 +111,8 @@ pub(crate) fn case(of: &[(f64, f64)], trucks: &'static str) -> Case {
         speeds: Vec::new(),
         ground: None,
         fixed: Vec::new(),
+        lines: None,
+        strips: None,
     }
 }
 
@@ -163,7 +168,7 @@ impl Case {
         };
         let downtime = words(["who", "from", "to"], &[], &self.downtime);
         let rules = words(["rule", "lag", "where"], &[], &self.rules);
-        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: Some(&paths).filter(|_| !self.paths.is_empty()), sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: Some(&rules).filter(|_| !self.rules.is_empty()), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles).filter(|_| self.roads.is_empty() || !self.cycles.is_empty()), truck_limit: self.limit, truck_share: self.share, dumps: self.dumps.as_ref(), tips: Some(&tips), releases: Some(&releases), roads: Some(&roads).filter(|_| !self.roads.is_empty()), speeds: Some(&speeds).filter(|_| !self.speeds.is_empty()), ground: self.ground.as_ref(), strips: None })
+        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: Some(&paths).filter(|_| !self.paths.is_empty()), sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: self.lines.as_ref().or(Some(&rules).filter(|_| !self.rules.is_empty())), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles).filter(|_| self.roads.is_empty() || !self.cycles.is_empty()), truck_limit: self.limit, truck_share: self.share, dumps: self.dumps.as_ref(), tips: Some(&tips), releases: Some(&releases), roads: Some(&roads).filter(|_| !self.roads.is_empty()), speeds: Some(&speeds).filter(|_| !self.speeds.is_empty()), ground: self.ground.as_ref(), strips: self.strips.as_ref() })
     }
 
     pub fn run(&self) -> Ran {

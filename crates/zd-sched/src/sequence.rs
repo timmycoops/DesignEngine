@@ -30,6 +30,7 @@ use std::cell::Cell;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, BinaryHeap};
 
+use crate::climbs::{PitsNow, Up};
 use crate::calendar::{Timeline, UnitClock};
 use crate::deps::Lag;
 use crate::dumps::{Dumps, Fill, Filling, Tip};
@@ -415,11 +416,26 @@ struct Tipping<'a> {
     pours: Vec<Option<Pour>>,
     /// For each unit with no task, since when it's been turned away for want of a dump, and the hours before that.
     away: Vec<(Option<f64>, f64)>,
+    /// The pits with a rolling ramp as they stand, where loads go up it.
+    pits: Option<PitsNow<'a>>,
 }
 
 impl<'a> Tipping<'a> {
-    fn new(dumps: &'a Dumps, units: usize, haulage: Option<&Haulage>) -> Tipping<'a> {
-        Tipping { dumps, fill: Filling::new(dumps, &haulage.map(Haulage::changes).unwrap_or_default()), pours: (0..units).map(|_| None).collect(), away: vec![(None, 0.0); units] }
+    fn new(dumps: &'a Dumps, units: usize, plan: &'a Plan, haulage: Option<&'a Haulage>) -> Tipping<'a> {
+        Tipping { dumps, fill: Filling::new(dumps, &haulage.map(Haulage::changes).unwrap_or_default()), pours: (0..units).map(|_| None).collect(), away: vec![(None, 0.0); units], pits: haulage.and_then(|h| h.pits(plan)) }
+    }
+
+    /// The ways up out of its pit for a unit's loads of a task now.
+    fn up(&self, plan: &Plan, haulage: Option<&Haulage>, u: usize, t: usize) -> Option<Up> {
+        haulage?.up(u, &plan.tasks[t], self.pits.as_ref())
+    }
+
+    /// A task done.
+    fn dug(&mut self, t: usize, now: f64) {
+        self.fill.dug(t, now);
+        if let Some(p) = &mut self.pits {
+            p.dug(t);
+        }
     }
 
     /// Whether a unit is on a task and between dump blocks.
@@ -431,13 +447,15 @@ impl<'a> Tipping<'a> {
     fn nowhere(&self, plan: &Plan, haulage: Option<&Haulage>, u: usize, t: usize, now: f64) -> bool {
         let task = &plan.tasks[t];
         let roads = haulage.filter(|h| h.needs_road(u, task));
-        let ways = roads.map(|h| h.minutes_from(u, task, now));
+        let up = roads.and_then(|_| self.up(plan, haulage, u, t));
+        let ways = roads.map(|h| h.minutes_from(u, task, now, up.as_ref()));
         self.dumps.tipped(t) && !self.fill.takes(t, &|b| ways.as_ref().is_none_or(|w| w(b).is_some()))
     }
 
     /// Where a task's next load would go now.
     fn to(&self, plan: &Plan, haulage: Option<&Haulage>, u: usize, t: usize, now: f64) -> Option<(usize, usize)> {
-        let minutes = haulage.filter(|h| h.by_dump()).map(|h| h.minutes_from(u, &plan.tasks[t], now));
+        let up = self.up(plan, haulage, u, t);
+        let minutes = haulage.filter(|h| h.by_dump()).map(|h| h.minutes_from(u, &plan.tasks[t], now, up.as_ref()));
         self.fill.choose(plan, t, minutes.as_ref().map(|m| m as &dyn Fn(usize) -> Option<f64>), haulage.is_some_and(|h| h.needs_road(u, &plan.tasks[t])))
     }
 
@@ -475,12 +493,13 @@ impl<'a> Tipping<'a> {
         }
         let t = p.task;
         let Some(to) = self.to(plan, haulage, u, t, now) else { return Ok(None) };
+        let up = self.up(plan, haulage, u, t);
         let p = self.pours[u].as_mut().expect("on a task");
         let (quantity, tip) = self.fill.take(to, p.left, plan.tasks[t].quantity, now);
         let last = quantity == p.left;
         let worked = quantity / p.rate;
         let Some(finish) = clock.time_after(now, worked) else { return Err(left_it(p)) };
-        let mut haul = haulage.and_then(|h| h.haul(u, &plan.tasks[t], now, p.rate, Some(tip.block)));
+        let mut haul = haulage.and_then(|h| h.haul(u, &plan.tasks[t], now, p.rate, Some(tip.block), up.as_ref()));
         if let (Some(h), Some(order)) = (&mut haul, order) {
             h.place = order.place(h.place, t);
         }
@@ -639,7 +658,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
     let mut undug: Vec<Vec<usize>> = reach.steps.iter().map(|st| st.iter().map(|s| s.tasks.len()).collect()).collect();
     let mut unstarted = undug.clone();
     let mut hauling = haulage.filter(|_| limit).map(|h| Hauling::new(h, clocks, order));
-    let mut tipping = dumps.map(|d| Tipping::new(d, units, haulage));
+    let mut tipping = dumps.map(|d| Tipping::new(d, units, plan, haulage));
     // Whether a unit was turned away for want of a dump when it last looked.
     let turned: Vec<Cell<bool>> = vec![Cell::new(false); units];
     // When a unit whose fleet has no trucks on site looks again, and when it was last told to.
@@ -657,7 +676,8 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
         let within = || most[u].iter().all(|&(from, hours)| now < from - 1e-9 || tasks[t].quantity / rate <= hours + 1e-9);
         let Some(h) = haulage.filter(|_| limit) else { return tipping.is_none() || within() };
         let to = tipping.and_then(|x| x.to(plan, haulage, u, t, now)).map(|to| to.1);
-        let Some(haul) = h.haul(u, &tasks[t], now, rate, to) else { return tipping.is_none() || within() };
+        let up = tipping.and_then(|x| x.up(plan, haulage, u, t));
+        let Some(haul) = h.haul(u, &tasks[t], now, rate, to, up.as_ref()) else { return tipping.is_none() || within() };
         if let Some(when) = none_till(u, t, now) {
             look[u].set(look[u].get().min(when));
             return false;
@@ -893,7 +913,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                     piece
                 } else {
                     let worked = tasks[t].quantity / fit.rate;
-                    let mut haul = haulage.and_then(|h| h.haul(u, &tasks[t], now, fit.rate, None));
+                    let mut haul = haulage.and_then(|h| h.haul(u, &tasks[t], now, fit.rate, None, None));
                     if let (Some(h), Some(order)) = (&mut haul, order) {
                         h.place = order.place(h.place, t);
                     }
@@ -1016,7 +1036,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                             done[t] = true;
                             reach.holders[t].iter().for_each(|&(v, s, _)| undug[v][s] -= 1);
                             if let Some(x) = &mut tipping {
-                                x.fill.dug(t, now);
+                                x.dug(t, now);
                             }
                         }
                         met.extend(after[t].iter().filter(|_| over).filter_map(|&(s, k)| match tasks[s].waits_on[k].lag {
@@ -1049,7 +1069,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                         done[events[e].task] = true;
                         reach.holders[events[e].task].iter().for_each(|&(v, s, _)| undug[v][s] -= 1);
                         if let Some(x) = &mut tipping {
-                            x.fill.dug(events[e].task, now);
+                            x.dug(events[e].task, now);
                         }
                     }
                 }

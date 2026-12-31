@@ -30,6 +30,8 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   piece that stays has no task. A ramp's links are ties, as `before`'s are. A way out is looked for, never enforced.
   A straight ramp goes down both ways from its start, a switchback one way; trucks get out off strips' ends and over the outer sides of the first and last strips.
   `blocks level` (`level.rs`) goes by the table's benches in order, and is linked last: a link that would loop with another rule is left out and counted (`Gaps.loops`).
+  Loads go up it (RR4, `climbs.rs`): `PitsNow` is the pits as they stand, told of each task done in a run (`Tipping::dug`) and dug again from a run's own dates by
+  whatever looks back at it (`pits_of_run`, `on_to`). Any new caller of `minutes_to` or `route` has to pass the ways `up`, or it won't agree with the run.
   `schedule_ramps.rs` gives the pit what's standing and the ways out at a step or date; the view asks for the ground once and the way out as its clock moves
   (`ScheduleRamps.tsx`, `wayOut.ts`, whose buffers are filled again, never made anew).
   Options are cases (RR3): a change to a ramp's `down` moves it by whole blocks or to a first block, its shape kept, or gives a whole way down

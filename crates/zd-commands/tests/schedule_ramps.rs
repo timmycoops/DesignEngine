@@ -6,7 +6,7 @@ use serde_json::json;
 use zd_commands::Session;
 use std::sync::Arc;
 
-use zd_commands::builtin::{CaseChange, DugIn, schedule_ramp_options, schedule_try_changes, schedule_ramp_ground, schedule_release, schedule_release_why, schedule_results, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_way_out};
+use zd_commands::builtin::{CaseChange, DugIn, schedule_dump_choices, schedule_haul_route, schedule_hauls_best, schedule_ramp_options, schedule_try_changes, schedule_ramp_ground, schedule_release, schedule_release_why, schedule_results, schedule_rule_reach, schedule_setup, schedule_setup_logged, schedule_way_out};
 use zd_core::{Body, ColumnValues, ObjectId, Table};
 
 const DEPS: &str = "rule,ramp,down\ndown the stack,,\nrolling ramp,West,\"from block B1 east, at 10 %\"\n";
@@ -208,6 +208,73 @@ fn the_way_out_is_drawn_from_the_blocks_floors_by_step_and_by_the_run() {
     let (s, id) = mine(true, "rule\ndown the stack\n");
     assert_eq!(schedule_way_out(s.setups(), s.project(), id, steps, 0.0).unwrap(), None);
     assert_eq!(schedule_ramp_ground(s.setups(), s.project(), id, steps).unwrap(), None);
+}
+
+/// Hauled up the ramp (RR4): a road at RL 0 along 150 m west of the pit, a dump at each end of it, trucks at 30 km/h loaded and 60 empty
+/// on the flat, 10 and 30 up and down 10 %, and 3 minutes fixed. S1's block 3 is dug to its floor last, off the bottom of the ramp: 300
+/// m up it at 0.8 minutes a 100 m, 100 m of ground at 0.3 and 1,000 m of road at 0.4 is 6.7 minutes and the 3. Every load's
+/// way, dump and share of the best are worked out again from the run's own dates, and come to the cycle the run used, to a billionth.
+#[test]
+fn a_run_s_loads_go_up_the_ramp_and_are_read_back_the_same() {
+    let (mut s, id) = mine(true, DEPS);
+    let rows = |s: &mut Session, name: &str, columns: &str, row: &[&str]| {
+        let columns: Vec<&str> = columns.split(',').collect();
+        let cells: Vec<Vec<&str>> = row.iter().map(|r| r.split(',').collect()).collect();
+        let t = named(s, name);
+        s.run("table.set_rows", json!({ "table": t, "columns": columns, "rows": cells })).unwrap();
+    };
+    rows(&mut s, "Processes", "process,field,order,digs,truck load", &["Dig,Volume,1,yes,waste"]);
+    let d = import(&mut s, "Spoil", "Dump,room (m3)\nD1,5000000\nD2,5000000\n");
+    s.run("table.levels", json!({ "table": d, "levels": [{ "name": "Dump" }] })).unwrap();
+    for (name, y) in [("D1", -850.0), ("D2", 1350.0)] {
+        let v: Vec<[f64; 3]> = (0..8).map(|i| [if i & 1 == 1 { -100.0 } else { -200.0 }, y + if i >> 1 & 1 == 1 { 50.0 } else { -50.0 }, if i >> 2 & 1 == 1 { 0.0 } else { -10.0 }]).collect();
+        let t = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
+        let made = s.run("solid.from_mesh", json!({ "name": name, "layer": "Dumps", "vertices": v, "triangles": t })).unwrap().outputs[0].id;
+        s.run("object.set_attributes", json!({ "cells": [{ "object": made, "attribute": "Dump", "value": name }] })).unwrap();
+    }
+    s.run("string.create", json!({ "name": "Top road", "layer": "Roads", "points": [[-150.0, 1350.0, 0.0], [-150.0, -850.0, 0.0]] })).unwrap();
+    let trucks = import(&mut s, "Trucks", "fleet,from,trucks,calendar,waste,coal,fixed minutes,site factor\n793F,,20,,100,,3,\n");
+    for part in ["tips", "roads", "speeds"] {
+        s.run("schedule.make_part", json!({ "schedule": id, "part": part })).unwrap();
+    }
+    s.run("schedule.set", json!({ "schedule": id, "parts": { "dumps": d, "trucks": trucks } })).unwrap();
+    rows(&mut s, "Base where waste goes", "process,where,dumps,from,to,pick,swell,note", &["Dig,,,,,,,"]);
+    rows(&mut s, "Base roads", "road,from,to,limit,resistance", &["Top road,,,30,"]);
+    rows(&mut s, "Base truck speeds", "fleet,grade,loaded,empty", &[",-10,30,30", ",0,30,60", ",10,10,20"]);
+    let (ok, roads) = said(&s, id, "Roads and worked-out");
+    assert!(ok && roads.contains("Loads also go up the rolling ramps, then over the ground to a road at that level."), "{roads}");
+
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let out = table(&s, "Base output");
+    let words = |c: &str| match &out.column(c).unwrap_or_else(|| panic!("no {c}")).values {
+        ColumnValues::Text(v) => v.iter().map(|x| x.clone().unwrap_or_default()).collect::<Vec<_>>(),
+        ColumnValues::Number(_) => panic!("{c} is numbers"),
+    };
+    let numbers = |c: &str| match &out.column(c).unwrap_or_else(|| panic!("no {c}")).values {
+        ColumnValues::Number(v) => v.iter().map(|x| x.unwrap()).collect::<Vec<f64>>(),
+        ColumnValues::Text(_) => panic!("{c} is words"),
+    };
+    let (strip, block, bench) = (words("Strip"), words("Block"), words("Horizon"));
+    let (start, finish, cycle) = (numbers("Start hour"), numbers("Finish hour"), numbers("Cycle time"));
+    assert_eq!(out.rows(), 24);
+    let mut ramped = 0;
+    for r in 0..out.rows() {
+        let middle = (start[r] + finish[r]) / 2.0;
+        let way = schedule_haul_route(s.setups(), s.project(), id, "EX1", middle).unwrap();
+        assert!((way.worked.unwrap() - cycle[r]).abs() < 1e-9, "{} {} {}: {:?} against {}", strip[r], block[r], bench[r], way.worked, cycle[r]);
+        ramped += usize::from(way.legs[0].on == "ramp");
+        let from = schedule_dump_choices(s.setups(), s.project(), id, "EX1", middle, 9).unwrap();
+        let used = from.choices.iter().find(|c| c.state == "used").unwrap();
+        assert!((used.minutes.unwrap() - cycle[r]).abs() < 1e-9 && from.choices.iter().all(|c| c.minutes.unwrap() > used.minutes.unwrap() - 1e-9), "{:?}", from.choices);
+        if [&strip[r], &block[r], &bench[r]] == ["S1", "B3", "H3"] {
+            assert!((cycle[r] - 9.7).abs() < 1e-9, "{}", cycle[r]);
+            assert_eq!(way.legs.iter().map(|l| (l.on, l.metres.round(), l.rise.round())).collect::<Vec<_>>(), [("ramp", 300.0, 30.0), ("ground", 100.0, 0.0), ("road", 1000.0, 0.0)]);
+        }
+    }
+    assert!(ramped >= 20, "{ramped} of 24 went up a ramp");
+    // Room for all in both, so each went to its nearest: nothing to better.
+    let best = schedule_hauls_best(s.setups(), s.project(), id).unwrap().whole.unwrap();
+    assert!((best.hours - best.least).abs() < 1e-6 && best.moves.is_empty(), "{} and {}", best.hours, best.least);
 }
 
 #[test]

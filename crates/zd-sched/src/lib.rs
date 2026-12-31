@@ -42,6 +42,9 @@ pub mod price_inputs;
 #[cfg(test)]
 mod blend_cases;
 pub mod calendar;
+pub mod climbs;
+#[cfg(test)]
+mod climbs_cases;
 pub mod campaign;
 #[cfg(test)]
 mod campaign_cases;

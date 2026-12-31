@@ -111,12 +111,20 @@ pub fn schedule_hauls_best(held: &SetupCache, project: &Project, id: ObjectId) -
     let (to, loose, cycle, hours) = (numbers(log, DUMP_ROW), numbers(log, LOOSE), numbers(log, "Cycle time"), numbers(log, HOURS));
     let t = &run.tasks;
     let (mut loads, mut load_of) = (Vec::new(), vec![None; log.rows()]);
-    for r in (0..log.rows()).filter(|&r| to[r] > 0.0 && cycle[r] > 0.0 && t.done[r] > 0.0 && hours[r] > 0.0) {
+    // In the order they were sent, so the pits with a rolling ramp are dug as they were.
+    let mut pits = haulage.pits_of_run(plan, &dug.finished(log, plan));
+    let mut sent: Vec<usize> = (0..log.rows()).filter(|&r| to[r] > 0.0 && cycle[r] > 0.0 && t.done[r] > 0.0 && hours[r] > 0.0).collect();
+    sent.sort_by(|&a, &b| t.start[a].total_cmp(&t.start[b]).then(a.cmp(&b)));
+    for r in sent {
         let task = task_of.get(&dug.of_row(r)).copied();
         let (task, unit) = task.zip(unit_of[t.unit[r] as usize]).ok_or_else(|| format!("what {} dug isn't among the schedule's tasks now: {again}", run.units[t.unit[r] as usize]))?;
-        let load = Hauled { unit, task, start: t.start[r], to: to[r] as usize - 1, bcm: t.done[r], loose: loose[r], minutes: cycle[r], hours: hours[r] };
+        if let Some(p) = &mut pits {
+            p.on_to(t.start[r]);
+        }
+        let up = haulage.up(unit, &plan.tasks[task], pits.as_ref());
+        let load = Hauled { unit, task, up, start: t.start[r], to: to[r] as usize - 1, bcm: t.done[r], loose: loose[r], minutes: cycle[r], hours: hours[r] };
         // A solid moved since the run isn't a change to the setup, though it's another haul.
-        if haulage.minutes_to(unit, &plan.tasks[task], load.start, load.to).is_none_or(|m| (m - load.minutes).abs() > SAME) {
+        if haulage.minutes_to(unit, &plan.tasks[task], load.start, load.to, load.up.as_ref()).is_none_or(|m| (m - load.minutes).abs() > SAME) {
             return Err(format!("a block or a dump has moved since the run: {again}"));
         }
         load_of[r] = Some(loads.len());

@@ -23,17 +23,24 @@ pub type Dug = Option<[f64; 2]>;
 
 /// A block's floor among the pit's places: the last one dug, and the last before the next one it has. -1 is the surface.
 #[derive(Clone, Copy)]
-struct Floor {
+pub(crate) struct Floor {
     top: i32,
     under: i32,
     /// Its height, where the solids say (m).
     at: f64,
 }
 
+impl Floor {
+    /// Whether nothing is dug there.
+    pub fn is_ground(&self) -> bool {
+        self.top < 0
+    }
+}
+
 /// A block a truck may go to: how many places apart the floors may be, and how far in height (m).
 #[derive(Clone, Copy)]
-struct Next {
-    block: u32,
+pub(crate) struct Next {
+    pub block: u32,
     step: i32,
     climb: f64,
 }
@@ -59,9 +66,9 @@ pub struct WaysOut {
     pub ends: Vec<(Option<Stop>, Stop, f64)>,
 }
 
-struct Pit<'a> {
+pub(crate) struct Pit<'a> {
     /// The blocks one after another, strip by strip, and where each strip starts.
-    blocks: Vec<&'a Stack>,
+    pub blocks: Vec<&'a Stack>,
     from: Vec<usize>,
     /// The blocks a truck may go to from each: along its strip with the step there, and across (a step of 0).
     next: Vec<Vec<Next>>,
@@ -73,7 +80,7 @@ struct Pit<'a> {
 }
 
 impl<'a> Pit<'a> {
-    fn new(strips: &'a [Vec<Stack>]) -> Pit<'a> {
+    pub fn new(strips: &'a [Vec<Stack>]) -> Pit<'a> {
         let mut from = vec![0];
         strips.iter().for_each(|s| from.push(from.last().expect("begun") + s.len()));
         let blocks: Vec<&Stack> = strips.iter().flatten().collect();
@@ -97,35 +104,87 @@ impl<'a> Pit<'a> {
                 }
             }
         }
-        let floor = blocks.iter().map(|b| Floor { top: -1, under: b.place.first().map_or(i32::MAX, |p| p - 1), at: b.floors[0] }).collect();
+        let floor = blocks.iter().map(|b| Self::undug(b)).collect();
         let dug = blocks.iter().map(|b| vec![false; b.leaves.len()]).collect();
         let n = blocks.len();
         Pit { blocks, from, next, floor, dug, seen: vec![0; n], turn: 0 }
     }
 
     /// A piece of a block dug: its floor is under all that's gone from the top down.
-    fn dig(&mut self, b: usize, piece: usize) {
+    pub fn dig(&mut self, b: usize, piece: usize) {
         self.dug[b][piece] = true;
-        let (gone, place) = (self.dug[b].iter().take_while(|d| **d).count(), &self.blocks[b].place);
+        let gone = self.gone(b);
         if gone > 0 {
-            self.floor[b] = Floor { top: place[gone - 1], under: place.get(gone).map_or(i32::MAX, |p| p - 1), at: self.blocks[b].floors[gone] };
+            self.floor[b] = self.floor_under(b, gone - 1);
         }
+    }
+
+    fn undug(b: &Stack) -> Floor {
+        Floor { top: -1, under: b.place.first().map_or(i32::MAX, |p| p - 1), at: b.floors[0] }
+    }
+
+    /// How many of a block's pieces are gone from the top down.
+    pub fn gone(&self, b: usize) -> usize {
+        self.dug[b].iter().take_while(|d| **d).count()
+    }
+
+    /// The floor a block is dug to; under one of its pieces, with that dug and all above it; and with nothing dug.
+    pub fn floor(&self, b: usize) -> Floor {
+        self.floor[b]
+    }
+
+    pub fn floor_under(&self, b: usize, piece: usize) -> Floor {
+        let s = self.blocks[b];
+        Floor { top: s.place[piece], under: s.place.get(piece + 1).map_or(i32::MAX, |p| p - 1), at: s.floors[piece + 1] }
+    }
+
+    pub fn ground(&self, b: usize) -> Floor {
+        Self::undug(self.blocks[b])
+    }
+
+    /// The blocks beside a block a truck may go to.
+    pub fn next(&self, b: usize) -> &[Next] {
+        &self.next[b]
     }
 
     /// Whether a truck gets from a block to the next: a step of 0 is on the level.
     fn goes(&self, a: usize, to: Next) -> bool {
-        let (a, b) = (self.floor[a], self.floor[to.block as usize]);
+        Self::goes_from(self.floor[a], self.floor[to.block as usize], to)
+    }
+
+    /// As [`Pit::goes`], from one floor to another.
+    pub fn goes_from(a: Floor, b: Floor, to: Next) -> bool {
         a.top.max(b.top) - a.under.min(b.under) <= to.step || (a.at - b.at).abs() <= to.climb
     }
 
     /// Whether a block is the way out itself: the surface, or the edge of the pit a step below it.
     fn out(&self, b: usize) -> bool {
-        let (block, floor) = (self.blocks[b], self.floor[b]);
+        self.out_at(b, self.floor[b])
+    }
+
+    /// As [`Pit::out`], with the block dug to a floor.
+    pub fn out_at(&self, b: usize, floor: Floor) -> bool {
+        let block = self.blocks[b];
         let below = block.floors[0] - floor.at;
         let a_step = floor.top == 0 || if below.is_nan() { Some(&floor.top) == block.place.first() } else { below <= block.climb + ON_THE_LEVEL };
-        // The pit's first and last strips have ground that's never dug along their outer sides.
-        let outer = b < self.from[1] || b >= self.from[self.from.len() - 2];
-        floor.top < 0 || a_step && (outer || self.from.iter().any(|&f| f == b || f == b + 1))
+        floor.top < 0 || a_step && self.edge(b)
+    }
+
+    /// Whether a block is at an end of its strip, or in the pit's first or last strip, whose outer sides have ground that's
+    /// never dug along them.
+    pub fn edge(&self, b: usize) -> bool {
+        b < self.from[1] || b >= self.from[self.from.len() - 2] || self.from.iter().any(|&f| f == b || f == b + 1)
+    }
+
+    /// The block a truck that leaves the pit at an edge comes to it from: the one before the end of the strip, or over the
+    /// side of the pit the one in the strip beside it. None in a strip of one block.
+    pub fn before(&self, b: usize) -> Option<usize> {
+        match (self.from.contains(&b), self.from.contains(&(b + 1))) {
+            (false, false) => self.next[b].iter().find(|n| n.step == 0).map(|n| n.block as usize),
+            (true, true) => None,
+            (_, true) => Some(b - 1),
+            _ => Some(b + 1),
+        }
     }
 
     fn way(&mut self, from: usize) -> bool {
@@ -150,7 +209,7 @@ impl<'a> Pit<'a> {
     }
 
     fn stop(&self, b: usize) -> Stop {
-        let gone = self.dug[b].iter().take_while(|d| **d).count();
+        let gone = self.gone(b);
         let leaves = &self.blocks[b].leaves;
         Stop { leaf: leaves[gone.min(leaves.len() - 1)], floor: self.floor[b].at }
     }
@@ -231,15 +290,7 @@ pub fn ways_out(ramps: &Ramps, dug: &[Dug], at: f64) -> WaysOut {
                     out.legs.push([pit.stop(b), pit.stop(next)]);
                     b = next;
                 } else if pit.floor[b].top >= 0 {
-                    let (first, last) = (pit.from.contains(&b), pit.from.contains(&(b + 1)));
-                    let before = match (first, last) {
-                        // Over the side of the pit, from the strip beside it.
-                        (false, false) => pit.next[b].iter().find(|n| n.step == 0).map(|n| n.block as usize),
-                        (true, true) => None,
-                        (_, true) => Some(b - 1),
-                        _ => Some(b + 1),
-                    };
-                    out.ends.push((before.map(|x| pit.stop(x)), pit.stop(b), pit.blocks[b].floors[0]));
+                    out.ends.push((pit.before(b).map(|x| pit.stop(x)), pit.stop(b), pit.blocks[b].floors[0]));
                 }
             }
         }

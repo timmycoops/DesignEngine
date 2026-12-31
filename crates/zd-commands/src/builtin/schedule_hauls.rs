@@ -154,7 +154,8 @@ pub struct HaulRouteView {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HaulLegView {
-    /// `bench`, `road` or `dump`, and the road's name.
+    /// `bench`, `road` or `dump`, and the road's name; or `ramp`, up a rolling ramp, `ground`, from its top to the road, and
+    /// `lifted`, straight up from a block with no way out.
     pub on: &'static str,
     pub road: Option<String>,
     pub metres: f64,
@@ -211,7 +212,12 @@ pub fn schedule_haul_route(held: &SetupCache, project: &Project, id: ObjectId, u
         out.why = Some(format!("{on} has no truck speeds, so its cycle times are the ones typed."));
         return Ok(out);
     };
-    let Some(way) = hauls.route(of, at.date(), block, dump) else {
+    let mut pits = haulage.pits_of_run(plan, &dug.finished(log, plan));
+    if let Some(p) = &mut pits {
+        p.on_to(start[r]);
+    }
+    let up = haulage.up(u, &plan.tasks[task], pits.as_ref());
+    let Some(way) = hauls.route(of, at.date(), block, dump, up.as_ref()) else {
         out.why = Some("No road open that day takes this load to its dump. Its cycle time was typed.".into());
         return Ok(out);
     };
@@ -227,6 +233,9 @@ pub fn schedule_haul_route(held: &SetupCache, project: &Project, id: ObjectId, u
                     On::Bench => ("bench", None),
                     On::Road(k) => ("road", Some(hauls.road_name(k).to_string())),
                     On::Lift => ("dump", None),
+                    On::Ramp => ("ramp", None),
+                    On::Ground => ("ground", None),
+                    On::Lifted => ("lifted", None),
                 };
                 HaulLegView { on, road, metres: l.metres, rise: l.rise(), loaded: l.loaded, empty: l.empty, points: l.points }
             })

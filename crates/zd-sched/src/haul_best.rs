@@ -18,10 +18,11 @@ use std::collections::{BTreeMap, HashSet};
 use crate::blend::{Lp, Solver};
 use crate::dumps::Dumps;
 use crate::tasks::Plan;
+use crate::climbs::Up;
 use crate::trucks::Haulage;
 
 /// A piece of a run hauled to a dump block: when it was sent, where, and what it took.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Hauled {
     pub unit: usize,
     pub task: usize,
@@ -34,6 +35,8 @@ pub struct Hauled {
     /// Minutes a cycle, and the truck hours all of it took.
     pub minutes: f64,
     pub hours: f64,
+    /// The ways up out of its pit as it was sent, from one with a rolling ramp.
+    pub up: Option<Up>,
 }
 
 /// Part of a load the best sends elsewhere: its BCM, and the truck hours that saves; under 0 where it goes further to
@@ -124,7 +127,7 @@ impl<'a> Offers<'a> {
     /// The dump blocks a load could have gone to other than its own: those a line on that day lets it use, open as it was sent, with
     /// a cycle time; each with the truck hours a BCM of it would save, and the first such line's swell.
     fn ways(&self, load: &Hauled, could: &[bool], seen: &mut HashSet<u32>, mut to: impl FnMut(usize, f64, f64)) {
-        let minutes = self.haulage.minutes_from(load.unit, &self.plan.tasks[load.task], load.start);
+        let minutes = self.haulage.minutes_from(load.unit, &self.plan.tasks[load.task], load.start, load.up.as_ref());
         let an_hour = load.hours / load.bcm / load.minutes;
         let lines = self.dumps.lines_on(load.task, load.start);
         let once = lines.len() < 2;
