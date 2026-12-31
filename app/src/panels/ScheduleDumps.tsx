@@ -10,13 +10,13 @@ import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { type DumpChoicesView, type DumpsPageView, type DumpsRunView, scheduleDumpChoices, scheduleDumpsPage, scheduleSetup, type ScheduleSetupView } from '@/bridge';
-import { Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
+import { amountsAxis, escaped, inkAt, namesAxis, room, tipAt, useChart } from '@/design-system/chart';
+import { Card, Choice, PageHead, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { type DumpsSheet, dumpsSheet, onDumpsSheet, showDumpsSheet } from '@/workspace/dumpsSheet';
 import { scheduleOwnerOf } from '@/workspace/scheduleSide';
-import { cssColour } from './AnalyseView';
-import { BlendCard, Box, escaped, partOf, Pill, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
+import { Box, partOf, Pill, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { useNameFills } from './ColourThis';
 import { numberCell } from './caseSums';
 import {
@@ -43,7 +43,6 @@ import {
 import { datesSaid, dayWords, fmt } from './format';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
-import { useChart } from './ScheduleResults';
 import { ranOf } from './scheduleRan';
 import { Banner, cellOf, Key, Line, Words } from './ScheduleTrucks';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
@@ -124,10 +123,7 @@ export function DumpsPage({ view, held, dumps, edit, run, ribbonSlot }: { view: 
           ribbonSlot,
         )}
       <div ref={root} className="flex flex-col gap-3" data-slot="dumps-page" data-sheet={sheet} data-read={page?.read ? 'yes' : 'no'} data-stale={stale ?? ''} data-lines={page?.lines.length ?? ''} data-unsent={page?.unsent.reduce((a, u) => a + u.bcm, 0) ?? ''}>
-        <div className="flex flex-wrap items-baseline gap-x-3">
-          <h2 className="text-base font-bold">{title}</h2>
-          <p className="text-muted-foreground">{line}</p>
-        </div>
+        <PageHead title={title} line={line} />
         {dumps.error && <p className="text-destructive">{dumps.error}</p>}
         {!set ? (
           <NoDumps view={view} held={held} />
@@ -185,7 +181,7 @@ function NoDumps({ view, held }: { view: ScheduleSetupView; held: BlendHeld }) {
       return `${view.name}'s waste goes to its dumps`;
     });
   return (
-    <BlendCard slot="dumps-none" title="No dumps yet">
+    <Card slot="dumps-none" title="No dumps yet">
       <div className="flex flex-wrap items-center gap-3">
         <span className="max-w-[70ch] min-w-60 flex-1">
           Cut the dump solids into strips and lifts, make a table of them as you do for the pit, and pick it here. Its waste then goes to the dumps by truck time, a lift once the one below is full, and a dump strip once what you say is dug.
@@ -202,7 +198,7 @@ function NoDumps({ view, held }: { view: ScheduleSetupView; held: BlendHeld }) {
           Set up dumps
         </PanelButton>
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -228,7 +224,7 @@ function Result({ view, page, ran, old }: { view: ScheduleSetupView; page: Dumps
       </div>
       <TipCard view={view} run={run} old={old} />
       {stood.length > 0 && (
-        <BlendCard slot="dumps-stood" title="Who stood" small="operating hours over the run" flush>
+        <Card slot="dumps-stood" title="Who stood" small="operating hours over the run" flush>
           <table className="text-xs">
             <thead>
               <tr className="border-b border-border">
@@ -247,7 +243,7 @@ function Result({ view, page, ran, old }: { view: ScheduleSetupView; page: Dumps
               ))}
             </tbody>
           </table>
-        </BlendCard>
+        </Card>
       )}
       <BlocksCard run={run} colours={colours} />
     </div>
@@ -268,7 +264,7 @@ function WasteCard({ run, rows, kind, colours }: { run: DumpsRunView; rows: Dump
   const [as, setAs] = useState<'chart' | 'table'>('chart');
   const several = run.groups.length > 1;
   return (
-    <BlendCard
+    <Card
       slot="dumps-by-period"
       title={`Waste to each dump, by ${kind}`}
       small={
@@ -320,19 +316,19 @@ function WasteCard({ run, rows, kind, colours }: { run: DumpsRunView; rows: Dump
           </table>
         </div>
       )}
-    </BlendCard>
+    </Card>
   );
 }
 
 /** What both charts have alike: a bar a period, light lines, one axis. */
 const frame = (el: HTMLElement, rows: DumpRow[], words: (x: DumpRow, k: number) => string[]) => {
-  const [muted, line] = [cssColour(el, '--muted-foreground', '#777'), cssColour(el, '--border', '#ddd')];
+  const ink = inkAt(el);
   return {
     animation: false,
-    grid: { left: 52, right: 8, top: 10, bottom: 24 },
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true, formatter: (at: { dataIndex: number }[]) => (rows[at[0]?.dataIndex] ? words(rows[at[0].dataIndex], at[0].dataIndex).join('<br/>') : '') },
-    xAxis: { type: 'category', data: rows.map((x) => x.label), axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
-    yAxis: { type: 'value', min: 0, splitNumber: 4, axisLabel: { color: muted, fontSize: 12, formatter: axisWords }, splitLine: { lineStyle: { color: line } } },
+    grid: room(52),
+    tooltip: tipAt((k) => (rows[k] ? words(rows[k], k).join('<br/>') : '')),
+    xAxis: namesAxis(ink, rows.map((x) => x.label)),
+    yAxis: amountsAxis(ink, { min: 0, label: { formatter: axisWords } }),
   };
 };
 
@@ -340,7 +336,7 @@ function WasteBars({ run, rows, colours }: { run: DumpsRunView; rows: DumpRow[];
   const { box, chart } = useChart();
   useEffect(() => {
     if (!chart.current || !box.current) return;
-    const card = cssColour(box.current, '--background', '#fff');
+    const card = inkAt(box.current).ground;
     chart.current.setOption(
       {
         ...frame(box.current, rows, (x) => [`<b>${escaped(x.label)}</b>`, ...run.groups.map((g, k) => ({ g, v: x.bcm[k] })).filter((t) => t.v > 0.5).map((t) => `${escaped(t.g)}: ${fmt(t.v)} BCM`), `${fmt(x.loose)} m³ in the dumps`]),
@@ -357,7 +353,7 @@ function RoomCard({ rows, kind }: { rows: DumpRow[]; kind: string }) {
   const { box, chart } = useChart();
   useEffect(() => {
     if (!chart.current || !box.current) return;
-    const ink = cssColour(box.current, '--foreground', '#111');
+    const ink = inkAt(box.current).words;
     const next = rows.map((_, k) => rows[k + 1]?.loose ?? null);
     chart.current.setOption(
       {
@@ -371,7 +367,7 @@ function RoomCard({ rows, kind }: { rows: DumpRow[]; kind: string }) {
     );
   }, [rows, kind]);
   return (
-    <BlendCard
+    <Card
       slot="dumps-room"
       title={`Dump room open at each ${kind}'s end`}
       small={
@@ -390,7 +386,7 @@ function RoomCard({ rows, kind }: { rows: DumpRow[]; kind: string }) {
     >
       <div ref={box} className="h-56 w-full" role="img" aria-label="Room open at each period's end against what the next one tips; the table beside has the same" data-slot="dumps-room-chart" data-periods={rows.length} />
       <p className="mt-1 text-muted-foreground">A bar under the line is room that had to open during the {kind} after.</p>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -436,7 +432,7 @@ function TipCard({ view, run, old }: { view: ScheduleSetupView; run: DumpsRunVie
   const minutes = got?.choices.some((c) => c.minutes !== null);
   const hidden = got ? got.open + got.shut - got.choices.length : 0;
   return (
-    <BlendCard slot="dumps-choices" title={`Where ${who} could tip on ${dayWords(date)}`} small="as the load it was on at noon was sent">
+    <Card slot="dumps-choices" title={`Where ${who} could tip on ${dayWords(date)}`} small="as the load it was on at noon was sent">
       <div className="mb-2 flex flex-wrap items-center gap-3">
         {units.length > 1 && (
           <Select className="h-7" aria-label="The digger" value={who} onChange={(e) => setUnit(e.target.value)} data-slot="dumps-unit">
@@ -492,7 +488,7 @@ function TipCard({ view, run, old }: { view: ScheduleSetupView; run: DumpsRunVie
           {hidden > 0 && <p className="mt-1 text-muted-foreground">The nearest are shown; {fmt(hidden)} more aren't.</p>}
         </div>
       )}
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -503,7 +499,7 @@ function BlocksCard({ run, colours }: { run: DumpsRunView; colours: readonly str
   const b = run.blocks;
   const day = (w: string) => (w ? dayWords(w) : '');
   return (
-    <BlendCard slot="dumps-blocks" title="Each dump block" small={<Choice value={which} options={['all', 'used', 'unused'] as const} labels={SHOWN} onChange={setWhich} label="Every dump block, those waste went into, or those it didn't" />} flush>
+    <Card slot="dumps-blocks" title="Each dump block" small={<Choice value={which} options={['all', 'used', 'unused'] as const} labels={SHOWN} onChange={setWhich} label="Every dump block, those waste went into, or those it didn't" />} flush>
       <div className="max-h-96 overflow-auto">
         <table className="w-full text-xs">
           <thead className="sticky top-0 bg-background">
@@ -541,7 +537,7 @@ function BlocksCard({ run, colours }: { run: DumpsRunView; colours: readonly str
       </div>
       {at.length === 0 && <p className="p-3 text-muted-foreground">{which === 'unused' ? 'Waste went into every one.' : 'None.'}</p>}
       {at.length > MOST_BLOCKS && <p className="border-t border-border px-3 py-2 text-muted-foreground">The first {fmt(MOST_BLOCKS)} of {fmt(at.length)}: all of them are in its dumps filled table.</p>}
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -578,7 +574,7 @@ function Lines({ view, page, edit }: { view: ScheduleSetupView; page: DumpsPageV
   const processes = processesOf(view);
   return (
     <>
-      <BlendCard slot="dumps-into" title="Dump to">
+      <Card slot="dumps-into" title="Dump to">
         <div className="flex flex-wrap items-center gap-3">
           <Select className="h-7 w-56" aria-label="The table of dumps" value={dumpsIn(view)?.id ?? ''} onChange={(e) => void edit.run('schedule.set', { schedule: view.id, parts: { dumps: e.target.value || null } })} data-slot="dumps-table">
             {tables.map((x) => (
@@ -591,8 +587,8 @@ function Lines({ view, page, edit }: { view: ScheduleSetupView; page: DumpsPageV
             {page?.read ? <Words said={roomWords(page)} /> : 'Its room is counted once it reads.'}
           </span>
         </div>
-      </BlendCard>
-      <BlendCard slot="dumps-lines" title="Where waste goes" flush>
+      </Card>
+      <Card slot="dumps-lines" title="Where waste goes" flush>
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-border">
@@ -659,7 +655,7 @@ function Lines({ view, page, edit }: { view: ScheduleSetupView; page: DumpsPageV
           </PanelButton>
           <span className="min-w-60 flex-1 text-muted-foreground">Quantities are BCM in the ground; a dump holds m³ as dumped, a BCM making 1.25 unless a line says. Where and dumps are filter words, like strip: S1-S4; lift: L1.</span>
         </div>
-      </BlendCard>
+      </Card>
     </>
   );
 }
@@ -671,17 +667,17 @@ function Releases({ view, page, edit, held }: { view: ScheduleSetupView; page: D
   const pairs = page?.pairs ?? null;
   if (!t)
     return (
-      <BlendCard slot="dumps-no-releases" title="Nothing holds the dumps">
+      <Card slot="dumps-no-releases" title="Nothing holds the dumps">
         <div className="flex flex-wrap items-center gap-3">
           <span className="min-w-60 flex-1">Every dump is open from the start, a lift once the one below it is full.</span>
           <PanelButton onClick={() => void held.asOne(async (run) => (await run('schedule.make_part', { schedule: view.id, part: 'releases' }), `${view.name} has releases to fill in`))}>Make releases</PanelButton>
         </div>
-      </BlendCard>
+      </Card>
     );
   if (!t.own_rows) return <p className="text-muted-foreground">{t.name}'s rows come from its run: edit them in its own tab.</p>;
   const processes = processesOf(view);
   return (
-    <BlendCard slot="dumps-releases" title="What opens each dump" small="every row that fits a dump must be met" flush>
+    <Card slot="dumps-releases" title="What opens each dump" small="every row that fits a dump must be met" flush>
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-border">
@@ -726,6 +722,6 @@ function Releases({ view, page, edit, held }: { view: ScheduleSetupView; page: D
           {page?.read && page.unheld > 0 ? `${fmt(page.unheld)} of ${fmt(page.blocks)} dump blocks wait for no release. ` : ''}strip: same is the pit strip of the dump's own name, strip: +2 the second after it. Then is a lag, like 5 days. A lift always waits for the one below it to be full.
         </span>
       </div>
-    </BlendCard>
+    </Card>
   );
 }

@@ -10,16 +10,15 @@ import * as echarts from 'echarts/core';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { type CasesCompared, type ScheduleCasesView, type ScheduleSetupView, scheduleCompareCases, scheduleLeafValues } from '@/bridge';
-import { Select, TextButton } from '@/design-system/kit';
+import { amountsAxis, escaped, inkAt, namesAxis, room, useChart } from '@/design-system/chart';
+import { Card, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { casesLook, type MeasureKey, onCasesLook, setCasesLook } from '@/workspace/casesSheet';
 import { useWorkspace } from '@/workspace/context';
-import { cssColour } from './AnalyseView';
-import { alike, BlendCard, escaped, Seconds, Swatch, TDN, TH, THN } from './blendKit';
+import { alike, Seconds, Swatch, TDN, TH, THN } from './blendKit';
 import { apartWords, bridgeRows, type BridgeRow, compareLead, DUG_COLOURS, dugWords, type Measure, measureOf, monthsOf, ofBlend, pitApart, seriesNames, toneOf, valueWords, type Worth, wordsOf, worthOf } from './caseSums';
 import { fmt } from './format';
 import { RampsCard } from './RampCases';
-import { useChart } from './ScheduleResults';
 
 echarts.use([LineChart]);
 
@@ -127,9 +126,9 @@ function Compared({ c, names, measure, colours }: { c: CasesCompared; names: [st
       </p>
       {c.differences.length > 0 && (
         <>
-          <BlendCard slot="compare-bridge" title={`What moved it: ${m.words.charAt(0).toLowerCase()}${m.words.slice(1)}`} small="each change added in turn, in the case's order">
+          <Card slot="compare-bridge" title={`What moved it: ${m.words.charAt(0).toLowerCase()}${m.words.slice(1)}`} small="each change added in turn, in the case's order">
             <Bridge rows={bridgeRows(c, m, names)} m={m} colours={colours} first={c.runs[0]} />
-          </BlendCard>
+          </Card>
           <WorthCard rows={worthOf(c, m)} m={m} names={names} c={c} />
           <MonthsCard c={c} names={names} colours={colours} />
           <RampsCard runs={[c.runs[0], c.runs[1]]} names={names} coal={c.coal} />
@@ -176,7 +175,7 @@ function WorthCard({ rows, m, names, c }: { rows: Worth[]; m: Measure; names: [s
       <span className={TONE[toneOf(m, d)]}>{apartWords(m, d, against, run)}</span>
     );
   return (
-    <BlendCard slot="compare-worth" title="What each is worth, whatever the order" flush>
+    <Card slot="compare-worth" title="What each is worth, whatever the order" flush>
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-border">
@@ -203,7 +202,7 @@ function WorthCard({ rows, m, names, c }: { rows: Worth[]; m: Measure; names: [s
         </tbody>
       </table>
       <p className="px-2 py-1.5 text-muted-foreground">Where the two are far apart, that change needs the others, or gets in their way.</p>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -216,7 +215,7 @@ function MonthsCard({ c, names, colours }: { c: CasesCompared; names: [string, s
   const { box, chart } = useChart();
   useEffect(() => {
     if (!box.current || !chart.current) return;
-    const [muted, line] = [cssColour(box.current, '--muted-foreground', '#777'), cssColour(box.current, '--border', '#ddd')];
+    const ink = inkAt(box.current);
     const most = Math.max(0, ...data.of.flat().map((v) => v ?? 0));
     // Waste in place is BCM, and a thousand of any other m3 is never written km3, which is cubic kilometres.
     const cubic = /^(m3|m³|bcm)$/i.test(data.unit.trim());
@@ -227,7 +226,7 @@ function MonthsCard({ c, names, colours }: { c: CasesCompared; names: [string, s
     chart.current.setOption(
       {
         animation: false,
-        grid: { left: 52, right: 12, top: 22, bottom: 24 },
+        grid: room(52, { top: 22 }),
         tooltip: {
           trigger: 'axis',
           confine: true,
@@ -238,15 +237,15 @@ function MonthsCard({ c, names, colours }: { c: CasesCompared; names: [string, s
             return [`<b>${data.months[k]}</b>`, `${escaped(names[0])}: ${said(data.of[0][k])}`, `${escaped(names[1])}: ${said(data.of[1][k])}`].join('<br/>');
           },
         },
-        xAxis: { type: 'category', data: data.months, axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
-        yAxis: { type: 'value', name: unit, nameTextStyle: { color: muted, fontSize: 12 }, splitNumber: 4, axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => fmt(v / over, most / over < 5 ? 1 : 0) }, splitLine: { lineStyle: { color: line } } },
+        xAxis: namesAxis(ink, data.months),
+        yAxis: amountsAxis(ink, { name: unit, label: { formatter: (v: number) => fmt(v / over, most / over < 5 ? 1 : 0) } }),
         series: [series(0, colours.from), series(1, colours.to)],
       },
       { notMerge: true },
     );
   }, [data, colours, names[0], names[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <BlendCard
+    <Card
       slot="compare-months"
       title="Month by month"
       small={
@@ -279,7 +278,7 @@ function MonthsCard({ c, names, colours }: { c: CasesCompared; names: [string, s
         ))}
       </Select>
       <div ref={box} className="h-52 w-full" role="img" aria-label={`${name} by month in ${names[0]} and ${names[1]}`} data-slot="compare-chart" data-months={data.months.length} />
-    </BlendCard>
+    </Card>
   );
 }
 

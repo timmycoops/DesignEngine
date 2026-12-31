@@ -2,7 +2,7 @@
 
 Date: 2026-12-31 · Status: accepted (Tim, 2026-12-31: "start on the next workstream in the UI lift plan")
 
-From the UI lift plan, workstream 4, first of two parts. The second is the shared cards, charts and key figures.
+From the UI lift plan, workstream 4, first of two parts. The second is the shared cards, charts and key figures (0146).
 
 ## Why
 

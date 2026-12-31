@@ -7,13 +7,13 @@
 import { SquareArrowOutUpRight, X } from 'lucide-react';
 import { type ReactNode, useMemo } from 'react';
 import { type BlendView, scheduleSetup, type ScheduleSetupView } from '@/bridge';
-import { PanelButton, TextButton } from '@/design-system/kit';
+import { amountsAxis, escaped, inkAt, namesAxis, tipAt } from '@/design-system/chart';
+import { Card, Figure, PanelButton, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { openItem } from '@/workspace/tablesSide';
-import { cssColour } from './AnalyseView';
 import { numberCell, saidCell } from './caseSums';
-import { alike, BlendCard, Box, escaped, FEED_COLUMNS, partOf, PeriodChart, PRODUCT_COLUMNS, STOCKPILE_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
+import { alike, Box, FEED_COLUMNS, partOf, PeriodChart, PRODUCT_COLUMNS, STOCKPILE_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { balanceOf, type BalanceRow, groupsOf, HELD_WORDS, leadWords, overRoom, overWords, pileGiven, type PileKind, pilesOf, type PileSum, removeRow, setPile, setTrains, shutWords, strayPiles, trainsOf } from './runSums';
 import { answerIn, type BlendColours, COLOURS_DARK, oneOf, productColour, productsOf, type Rows, sumOf } from './blendSums';
 import { fmt, kt, periodWords } from './format';
@@ -57,7 +57,7 @@ export function OverRoom({ blend, open }: { blend: BlendView; open?: boolean }) 
 }
 
 /** The room the panels' names take at the left. */
-const NAMES = 118;
+const NAMES = 134;
 const HIGH = 74;
 const GAP = 18;
 type Api = { value: (i: number) => number; coord: (v: number[]) => number[]; size: (v: number[]) => number[] };
@@ -83,10 +83,7 @@ export function RunPanels({ blend, at, onPick, colours }: { blend: BlendView; at
   const by = oneOf(blend.state.by);
   const option = useMemo(
     () => (el: HTMLElement) => {
-      const ink = cssColour(el, '--foreground', '#222');
-      const muted = cssColour(el, '--muted-foreground', '#777');
-      const line = cssColour(el, '--border', '#ddd');
-      const surface = cssColour(el, '--background', '#fff');
+      const ink = inkAt(el);
       const fontFamily = getComputedStyle(el).fontFamily;
       const c = runColours(colours);
       const runs = blend.periods.map((p) => p.run);
@@ -103,15 +100,15 @@ export function RunPanels({ blend, at, onPick, colours }: { blend: BlendView; at
         ['ROM piles', `kt at ${by} end`, dashed === null ? '' : 'dashed: room'],
         ['Product piles', `kt at ${by} end`, ''],
       ];
-      const text = (words: string, y: number, bold = false) => ({ type: 'text', left: 0, top: y, silent: true, style: { text: words, fill: bold ? ink : muted, fontSize: 12, fontWeight: bold ? 600 : 'normal', fontFamily } });
+      const text = (words: string, y: number, bold = false) => ({ type: 'text', left: 0, top: y, silent: true, style: { text: words, fill: bold ? ink.words : ink.muted, fontSize: 12, fontWeight: bold ? 600 : 'normal', fontFamily } });
       const labels = blend.periods.map((p) => periodWords(p.label));
-      const bar = (grid: number, name: string, colour: string, data: number[]) => ({ type: 'bar', name, stack: `s${grid}`, xAxisIndex: grid, yAxisIndex: grid, barMaxWidth: 34, barCategoryGap: '38%', data, itemStyle: { color: colour, borderColor: surface, borderWidth: 0.5 } });
+      const bar = (grid: number, name: string, colour: string, data: number[]) => ({ type: 'bar', name, stack: `s${grid}`, xAxisIndex: grid, yAxisIndex: grid, barMaxWidth: 34, barCategoryGap: '38%', data, itemStyle: { color: colour, borderColor: ink.ground, borderWidth: 0.5 } });
       return {
         graphic: [...names.flatMap(([a, b, d], n) => [text(a, top(n), true), text(b, top(n) + 17), ...(d ? [text(d, top(n) + 32)] : [])]), text('Held back by', pills + 2, true)],
-        tooltip: { trigger: 'axis', axisPointer: { type: 'none' }, formatter: (p: { dataIndex: number }[]) => (p[0] ? runHtml(blend, p[0].dataIndex) : '') },
+        tooltip: tipAt((k) => runHtml(blend, k), 'none'),
         grid: [...[0, 1, 2].map((n) => ({ left: NAMES, right: 10, top: top(n), height: HIGH })), { left: NAMES, right: 10, top: pills, height: 18 }],
-        xAxis: [0, 1, 2, 3].map((n) => ({ type: 'category', gridIndex: n, data: labels, axisTick: { show: false }, axisLine: { show: n < 3, lineStyle: { color: line } }, axisLabel: { show: n === 3, color: muted, fontSize: 12, hideOverlap: true } })),
-        yAxis: [0, 1, 2, 3].map((n) => (n === 3 ? { type: 'value', gridIndex: n, min: 0, max: 1, show: false } : { type: 'value', gridIndex: n, splitNumber: 2, max: (v: { max: number }) => (n === 1 && dashed !== null ? Math.max(v.max, dashed) * 1.04 : v.max > 0 ? undefined : 1000), axisLabel: { color: muted, fontSize: 12, showMaxLabel: n !== 1 || dashed === null, formatter: (v: number) => fmt(v / 1000, v !== 0 && Math.abs(v) < 5000 ? 1 : 0) }, splitLine: { lineStyle: { color: line } } })),
+        xAxis: [0, 1, 2, 3].map((n) => namesAxis(ink, labels, { gridIndex: n, axisLine: { show: n < 3, lineStyle: { color: ink.line } }, label: { show: n === 3 } })),
+        yAxis: [0, 1, 2, 3].map((n) => (n === 3 ? { type: 'value', gridIndex: n, min: 0, max: 1, show: false } : amountsAxis(ink, { gridIndex: n, splitNumber: 2, max: (v: { max: number }) => (n === 1 && dashed !== null ? Math.max(v.max, dashed) * 1.04 : v.max > 0 ? undefined : 1000), label: { showMaxLabel: n !== 1 || dashed === null, formatter: (v: number) => fmt(v / 1000, v !== 0 && Math.abs(v) < 5000 ? 1 : 0) } }))),
         series: [
           bar(0, 'Washed', c.washed, runs.map((r) => r?.washed ?? 0)),
           {
@@ -126,7 +123,7 @@ export function RunPanels({ blend, at, onPick, colours }: { blend: BlendView; at
               if (!runs[params.dataIndex]) return null;
               const [x, y] = api.coord([api.value(0), api.value(1)]);
               const w = Math.min(40, api.size([1, 0])[0] * 0.8);
-              return { type: 'rect', shape: { x: x - w / 2, y: y - 1, width: w, height: 2 }, style: { fill: ink } };
+              return { type: 'rect', shape: { x: x - w / 2, y: y - 1, width: w, height: 2 }, style: { fill: ink.words } };
             },
           },
           { ...bar(1, 'ROM piles', c.waiting, roms), markLine: dashed === null ? undefined : { silent: true, symbol: 'none', label: { show: false }, lineStyle: { color: c.room, type: 'dashed', width: 1 }, data: [{ yAxis: dashed }] } },
@@ -154,9 +151,9 @@ export function RunPanels({ blend, at, onPick, colours }: { blend: BlendView; at
     [blend, colours, by],
   );
   return (
-    <BlendCard slot="blend-run" title="The plant and its piles" small={`pick a ${by} to see it closer`}>
+    <Card slot="blend-run" title="The plant and its piles" small={`pick a ${by} to see it closer`}>
       <PeriodChart blend={blend} at={at} onPick={onPick} height={6 + 3 * (HIGH + GAP) + 42} option={option} slot="blend-run-chart" left={NAMES} label={`Coal washed, stockpiles and what held the plant back, by ${by}; Table, below, has them as rows`} />
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -215,7 +212,7 @@ export function MassBalance({ blend, at, where, colours }: { blend: BlendView; a
     </tr>
   );
   return (
-    <BlendCard slot="blend-balance" title="Mass balance" small={`${where}, tonnes`} flush>
+    <Card slot="blend-balance" title="Mass balance" small={`${where}, tonnes`} flush>
       <table className="w-full text-xs" data-ok={b.ok ? 'yes' : 'no'}>
         <thead>
           <tr className="border-b border-border">
@@ -243,7 +240,7 @@ export function MassBalance({ blend, at, where, colours }: { blend: BlendView; a
         <span className={b.ok ? 'text-ok' : 'font-bold text-warning'}>{b.ok ? '✓' : '!'}</span> <b>{!b.ok ? "It doesn't add up." : b.wet ? 'Solids add up.' : 'Tonnes add up.'}</b>{' '}
         <span className="text-muted-foreground">{!b.ok ? `In and out are ${fmt(b.apart)} t apart.` : b.wet ? 'In equals out.' : "In equals out. No moistures are given on Plant, so every tonne is at the coal's own."}</span>
       </p>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -252,22 +249,21 @@ export function Makes({ blend, colours }: { blend: BlendView; colours: BlendColo
   const sum = useMemo(() => sumOf(blend, null), [blend]);
   const words = answerIn(blend);
   return (
-    <BlendCard slot="blend-plant-makes" title="What the run makes with it">
+    <Card slot="blend-plant-makes" title="What the run makes with it">
       <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(11rem, 1fr))' }}>
         {blend.products.map((p, k) => (
           <div key={p.name} data-slot="blend-plant-made" data-product={p.name} data-plan={sum.made[k].plan?.tonnes}>
             <Swatch colour={productColour(colours, k)} />
             {p.name}
-            <div className="text-lg font-semibold tabular-nums">{kt(sum.made[k].plan?.tonnes ?? 0)}</div>
-            <span className="text-muted-foreground">
+            <Figure value={kt(sum.made[k].plan?.tonnes ?? 0)} under>
               {words.ideal} makes {kt(sum.made[k].tonnes)}
               {sum.made[k].plant && `, ${words.plant} ${kt(sum.made[k].plant.tonnes)}`}
-            </span>
+            </Figure>
           </div>
         ))}
       </div>
       {blend.rated && <p className="mt-3 border-t border-border pt-2.5">{leadWords(blend)}</p>}
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -420,7 +416,7 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
           ))}
         </div>
       )}
-      <BlendCard slot="blend-rom-piles" title="ROM piles" small="one a feed group, its coal mixed as it comes in" flush>
+      <Card slot="blend-rom-piles" title="ROM piles" small="one a feed group, its coal mixed as it comes in" flush>
         <Line label="When one is full" small="" slot="full">
           Its coal is washed first <span className="text-muted-foreground">before better coal elsewhere. The pit isn't held back.</span>
         </Line>
@@ -434,8 +430,8 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
         )}
         {charts(roms, () => ({ colour: c.waiting }))}
         <p className="border-t border-border px-3 py-2 text-muted-foreground">What's on a pile at the start is taken to be as the first of its coal dug is. From the last coal dug, what's left of a pile is washed however little there is.</p>
-      </BlendCard>
-      <BlendCard slot="blend-product-piles" title="Product piles and trains" flush>
+      </Card>
+      <Card slot="blend-product-piles" title="Product piles and trains" flush>
         <Line label="Trains" small="the most railed a month, all products" slot="trains">
           <span className="w-28" {...saidCell('stockpiles', t ?? null, 'trains')}>
             <Box value={trainsOf(rows)} label="The most railed a month, tonnes" placeholder="no limit" onCommit={(w) => write((r) => setTrains(r, w))} />
@@ -453,7 +449,7 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
           const colour = productColour(colours, ran?.products.findIndex((x) => x.name === p.name) ?? 0);
           return { colour, swatch: colour };
         })}
-      </BlendCard>
+      </Card>
       {ran && <Makes blend={ran} colours={colours} />}
       {t && (
         <p>

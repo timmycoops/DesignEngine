@@ -5,10 +5,10 @@ import { CanvasRenderer } from 'echarts/renderers';
 import { BarChart3, ClipboardCopy, FileText, ImageDown, Plus, Table2, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type AnalyseLists, type ChartView, type MarkRows, openReport, type ReportFile, reservesFilterRows, tableAnalyse, tableChart, tableChartRows, type TableChart, tableReports, writeTableReport } from '@/bridge';
+import { cssColour, inkAt, useChart } from '@/design-system/chart';
 import { CellInput, Check, Choice, Field, FilterInput, IconButton, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { CHART_LOOK } from './chartLook';
 import { useColourThis, useNameFills } from './ColourThis';
 import { setLook } from './tableLook';
 import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, toldApart, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
@@ -39,24 +39,8 @@ export function useTableAnalyse(table: string | null): AnalyseLists | null {
 /** What each table's Analyse shows, kept while another tab or table is in front: the chart picked and the form as typed. */
 const kept = new Map<string, { picked: string | null; draft: Draft | null }>();
 
-/** A colour of the app's look as `rgb(...)`, for ECharts, which reads no `oklch`. */
-export function cssColour(at: Element, name: string, fallback: string): string {
-  const value = getComputedStyle(at).getPropertyValue(name).trim();
-  if (!value) return fallback;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 1;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return fallback;
-  ctx.fillStyle = fallback;
-  ctx.fillStyle = value;
-  ctx.fillRect(0, 0, 1, 1);
-  const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-  return `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
-}
-
 function lookAt(el: HTMLElement): ChartLook {
-  const dark = !!el.closest('.dark');
-  return { text: cssColour(el, '--foreground', '#333'), muted: cssColour(el, '--muted-foreground', '#777'), border: cssColour(el, '--border', '#ddd'), series: dark ? SERIES_DARK : SERIES_LIGHT };
+  return { ...inkAt(el), series: el.closest('.dark') ? SERIES_DARK : SERIES_LIGHT };
 }
 
 /**
@@ -425,8 +409,6 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
 
 /** The drawing, in the app's own look; a click on a mark tells which. */
 function ChartCanvas({ view, table, by, drawn, onMark }: { view: ChartView; table: string; by: string; drawn: { current: echarts.ECharts | null }; onMark: (series: number, mark: number) => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const chart = useRef<echarts.ECharts | null>(null);
   const rowsOf = useRef<number[][] | null>(null);
   const viewNow = useRef(view);
   // Told apart by a field's words, each its own colour on the solids (decision 0140); several fields, the look's in turn.
@@ -435,24 +417,19 @@ function ChartCanvas({ view, table, by, drawn, onMark }: { view: ChartView; tabl
   const colourThis = useColourThis();
   const onMarkNow = useRef(onMark);
   onMarkNow.current = onMark;
-  useEffect(() => {
-    if (!box.current) return;
-    const c = echarts.init(box.current, CHART_LOOK, { renderer: 'canvas' });
-    chart.current = c;
+  const { box, chart } = useChart((c) => {
     drawn.current = c;
     c.on('click', (e) => {
       const at = markAt(viewNow.current, rowsOf.current, e.seriesIndex ?? -1, e.dataIndex ?? -1);
       if (at) onMarkNow.current(at.series, at.mark);
     });
-    const resize = new ResizeObserver(() => c.resize());
-    resize.observe(box.current);
-    return () => {
-      resize.disconnect();
-      c.dispose();
-      chart.current = null;
+  });
+  useEffect(
+    () => () => {
       drawn.current = null;
-    };
-  }, []);
+    },
+    [],
+  );
   useEffect(() => {
     viewNow.current = view;
     if (!chart.current || !box.current) return;

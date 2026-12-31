@@ -9,18 +9,17 @@ import { Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { type CostsPageView, type CostsRunView, scheduleCostsPage, type ScheduleSetupView } from '@/bridge';
-import { Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
+import { amountsAxis, escaped, inkAt, namesAxis, room, tipAt, useChart } from '@/design-system/chart';
+import { Card, Choice, PageHead, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type CostsSheet, costsSheet, onCostsSheet, showCostsSheet } from '@/workspace/costsSheet';
-import { cssColour } from './AnalyseView';
-import { alike, BlendCard, Box, escaped, partOf, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
+import { alike, Box, partOf, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { type BlendColours, productColour } from './blendSums';
 import { numberCell } from './caseSums';
 import { addCost, addRate, ALL_COAL, ALL_WASTE, COST_COLUMNS, costBars, costPeriods, type CostRow, costRows, costsLead, costTotal, each, money, PART_SAID, PARTS, PERS, rowWords, shares } from './costSums';
 import { fmt } from './format';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
-import { useChart } from './ScheduleResults';
 import { Banner, cellOf, Words } from './ScheduleTrucks';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
 import { fleetsOf, type Rows, setRow } from './truckSums';
@@ -88,10 +87,7 @@ export function CostsPage({ view, held, costs, edit, run, ribbonSlot }: { view: 
           ribbonSlot,
         )}
       <div ref={root} className="flex flex-col gap-3" data-slot="costs-page" data-sheet={sheet} data-total={page?.run?.total ?? ''} data-stale={stale ?? ''}>
-        <div className="flex flex-wrap items-baseline gap-x-3">
-          <h2 className="text-base font-bold">{title}</h2>
-          <p className="text-muted-foreground">{line}</p>
-        </div>
+        <PageHead title={title} line={line} />
         {costs.error && <p className="text-destructive">{costs.error}</p>}
         {!set && <NoCosts view={view} held={held} />}
         {set && page?.refused && <Banner slot="costs-refused">{page.refused}</Banner>}
@@ -123,14 +119,14 @@ function NoCosts({ view, held }: { view: ScheduleSetupView; held: BlendHeld }) {
       return `${view.name} has costs, its rates to type`;
     });
   return (
-    <BlendCard slot="costs-none" title="No costs yet">
+    <Card slot="costs-none" title="No costs yet">
       <div className="flex flex-wrap items-center gap-3">
         <span className="max-w-[70ch] min-w-60 flex-1">Type what a truck hour, a digger hour and a BCM blasted cost, and every run says where its money goes. It starts with a line for each thing this scenario has, its rate left for you. Costs change nothing in the schedule.</span>
         <PanelButton variant="default" onClick={start} data-slot="costs-start">
           Set up costs
         </PanelButton>
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -148,8 +144,13 @@ function Result({ page, colours }: { page: CostsPageView; colours: BlendColours 
     );
   return (
     <>
-      <Money page={page} run={run} colours={colours} />
-      {run.dumps.length > 0 && <ByDump run={run} />}
+      {/* Side by side where the page has room for both. */}
+      <div className="@container">
+        <div className={cn('grid items-start gap-3', run.dumps.length > 0 && '@4xl:grid-cols-2')}>
+          <Money page={page} run={run} colours={colours} />
+          {run.dumps.length > 0 && <ByDump run={run} />}
+        </div>
+      </div>
       <ByPeriod run={run} colours={colours} />
     </>
   );
@@ -163,8 +164,8 @@ function Money({ page, run, colours }: { page: CostsPageView; run: CostsRunView;
   const moving = productColour(colours, 0);
   const pc = (x: number) => `${fmt(100 * x)} %`;
   return (
-    <BlendCard slot="costs-money" title="Where the money goes" small={<Words said={costsLead(run)} />}>
-      <table className="w-full max-w-[56rem] text-xs">
+    <Card slot="costs-money" title="Where the money goes" small={<Words said={costsLead(run)} />}>
+      <table className="w-full text-xs">
         <tbody>
           {bars.map((b) => (
             <tr key={b.name} data-slot="costs-line" data-cost={b.name} data-total={b.total}>
@@ -198,15 +199,15 @@ function Money({ page, run, colours }: { page: CostsPageView; run: CostsRunView;
           ))}
         </ul>
       )}
-    </BlendCard>
+    </Card>
   );
 }
 
 function ByDump({ run }: { run: CostsRunView }) {
   return (
-    <BlendCard slot="costs-dumps" title="By where it's tipped" small="the waste trucked to each dump, and what hauling it cost">
+    <Card slot="costs-dumps" title="By where it's tipped" small="the waste trucked to each dump, and what hauling it cost">
       <div className="max-h-72 overflow-auto">
-        <table className="w-full max-w-[44rem] text-xs">
+        <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-border">
               <th className={TH}>Dump</th>
@@ -230,7 +231,7 @@ function ByDump({ run }: { run: CostsRunView }) {
           </tbody>
         </table>
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -250,13 +251,13 @@ function ByPeriod({ run, colours }: { run: CostsRunView; colours: BlendColours }
   if (!p) return null;
   const cells = (r: CostRow) => [r.total > 0 ? money(r.total) : '–', each(r.bcm), each(r.tonne), each(r.haul)];
   return (
-    <BlendCard slot="costs-by-period" title={`By ${p.what}`} small={shown === 'table' ? undefined : UNITS[shown]}>
+    <Card slot="costs-by-period" title={`By ${p.what}`} small={shown === 'table' ? undefined : UNITS[shown]}>
       <div className="mb-2">
         <Choice value={shown} options={options} labels={SHOWN} onChange={setShown} label="What hauling a BCM cost, the whole cost over the waste, the whole cost, or all of them as rows" />
       </div>
       {shown === 'table' ? (
         <div className="max-h-80 overflow-auto">
-          <table className="w-full max-w-[44rem] text-xs">
+          <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-border">
                 <th className={cn(TH, 'capitalize')}>{p.what}</th>
@@ -284,7 +285,7 @@ function ByPeriod({ run, colours }: { run: CostsRunView; colours: BlendColours }
       ) : (
         <Bars rows={rows} what={shown} colour={productColour(colours, 0)} />
       )}
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -292,15 +293,15 @@ function Bars({ rows, what, colour }: { rows: CostRow[]; what: Exclude<Shown, 't
   const { box, chart } = useChart();
   useEffect(() => {
     if (!chart.current || !box.current) return;
-    const [muted, line] = [cssColour(box.current, '--muted-foreground', '#777'), cssColour(box.current, '--border', '#ddd')];
+    const ink = inkAt(box.current);
     const said = (r: CostRow) => [`<b>${escaped(r.label)}</b>`, money(r.total), ...(r.bcm === null ? [] : [`${each(r.bcm)} a BCM of waste`]), ...(r.haul === null ? [] : [`${each(r.haul)} to haul a BCM`])].join('<br/>');
     chart.current.setOption(
       {
         animation: false,
-        grid: { left: 60, right: 8, top: 10, bottom: 24 },
-        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true, formatter: (at: { dataIndex: number }[]) => (rows[at[0]?.dataIndex] ? said(rows[at[0].dataIndex]) : '') },
-        xAxis: { type: 'category', data: rows.map((r) => r.label), axisTick: { show: false }, axisLine: { onZero: true, lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
-        yAxis: { type: 'value', splitNumber: 4, axisLabel: { color: muted, fontSize: 12, formatter: (x: number) => (what === 'total' ? money(x) : `$${fmt(x, 2)}`) }, splitLine: { lineStyle: { color: line } } },
+        grid: room(60),
+        tooltip: tipAt((k) => (rows[k] ? said(rows[k]) : '')),
+        xAxis: namesAxis(ink, rows.map((r) => r.label)),
+        yAxis: amountsAxis(ink, { label: { formatter: (x: number) => (what === 'total' ? money(x) : `$${fmt(x, 2)}`) } }),
         series: [{ type: 'bar', name: what, data: rows.map((r) => r[what]), barMaxWidth: 46, barCategoryGap: '38%', itemStyle: { color: colour, borderRadius: [3, 3, 0, 0] } }],
       },
       { notMerge: true },
@@ -342,7 +343,7 @@ function Rates({ view, page, edit }: { view: ScheduleSetupView; page: CostsPageV
     );
   };
   return (
-    <BlendCard slot="costs-rates" title="Rates" small="a cost may have several rows; the first that fits is its rate" flush>
+    <Card slot="costs-rates" title="Rates" small="a cost may have several rows; the first that fits is its rate" flush>
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-border">
@@ -405,6 +406,6 @@ function Rates({ view, page, edit }: { view: ScheduleSetupView; page: CostsPageV
         </datalist>
       ))}
       <p className="border-t border-border px-3 py-2 text-muted-foreground">A unit hour is an hour worked: standing or waiting for trucks isn't charged. Whose is a class, a unit or a truck fleet. Where is levels, as in the cycle times. Washing is costed on the Blend page and isn't in these.</p>
-    </BlendCard>
+    </Card>
   );
 }

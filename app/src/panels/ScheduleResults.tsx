@@ -4,13 +4,12 @@ import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type ColourBy as Solids, type DateStep, type PeriodsView, type ScheduleResultsView, scheduleResults, scheduleTask, type TaskWordsView } from '@/bridge';
-import { Check, Choice, type Menu, PanelButton, RightClickMenu, Select } from '@/design-system/kit';
+import { amountsAxis, inkAt, namesAxis, room, useChart } from '@/design-system/chart';
+import { Card, Check, Choice, type Menu, PanelButton, RightClickMenu, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { dateHour, goToHour, onDate, periodKind, setPeriodKind } from '@/workspace/scheduleDate';
 import { SERIES_DARK, SERIES_LIGHT } from './analyse';
-import { cssColour } from './AnalyseView';
-import { CHART_LOOK } from './chartLook';
 import { useColourThis, useNameFills } from './ColourThis';
 import { legendFor, placesBy } from './colourSums';
 import { datesSaid, fmt, numbered, periodWords, timeWords, unitName } from './format';
@@ -175,14 +174,16 @@ function GanttCard({ view, look, span, hour }: { view: ScheduleResultsView; look
   const field = by === 'process' ? 'Process' : view.levels[by];
   const fills = useNameFills(field, colours.keys);
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto rounded-md border border-border p-2">
-      <div className="flex items-baseline gap-2">
-        <span className="font-semibold">Units</span>
-        <span className="truncate text-muted-foreground">every task a bar, coloured by {by === 'process' ? 'process' : view.levels[by]}; the period at the date shaded, the date a line; hover for why it started then, click to go to its start</span>
-      </div>
+    <Card
+      title="Units"
+      small={<>every task a bar, coloured by {by === 'process' ? 'process' : view.levels[by]}; the period at the date shaded, the date a line; hover for why it started then, click to go to its start</>}
+      slot="gantt-card"
+      className="flex min-h-0 flex-1 flex-col"
+      bodyClassName="flex min-h-0 flex-1 flex-col gap-1 overflow-auto"
+    >
       <Gantt view={view} colours={colours.of} fills={fills} span={span} hour={hour} />
       <Legend keys={colours.keys} fills={fills} of={by === 'process' ? 'process' : field} walks={view.deadheads.length > 0} />
-    </div>
+    </Card>
   );
 }
 
@@ -209,35 +210,6 @@ function Legend({ keys, fills, of, walks }: { keys: string[]; fills: readonly st
       )}
     </div>
   );
-}
-
-/** A chart that lives as long as its box, resized with it. */
-export function useChart(onReady?: (c: echarts.ECharts) => void) {
-  const box = useRef<HTMLDivElement>(null);
-  const chart = useRef<echarts.ECharts | null>(null);
-  useEffect(() => {
-    if (!box.current) return;
-    const c = echarts.init(box.current, CHART_LOOK, { renderer: 'canvas' });
-    chart.current = c;
-    onReady?.(c);
-    // Drawn again only at a new size: folded away it has none, and back at the size it had there's nothing to draw. A Gantt
-    // of the large mine's 140,000 tasks takes over a second.
-    let drawnAt = `${box.current.clientWidth}x${box.current.clientHeight}`;
-    const resize = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      const size = `${Math.round(width)}x${Math.round(height)}`;
-      if (width < 1 || height < 1 || size === drawnAt) return;
-      drawnAt = size;
-      c.resize();
-    });
-    resize.observe(box.current);
-    return () => {
-      resize.disconnect();
-      c.dispose();
-      chart.current = null;
-    };
-  }, []);
-  return { box, chart };
 }
 
 /** Room at the left of a period's bars for a figure such as 1,200,000. */
@@ -276,9 +248,7 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
   useEffect(() => {
     const c = chart.current;
     if (!c || !box.current) return;
-    const ink = cssColour(box.current, '--foreground', '#333');
-    const muted = cssColour(box.current, '--muted-foreground', '#777');
-    const line = cssColour(box.current, '--border', '#ddd');
+    const ink = inkAt(box.current);
     const colours = palette(box.current);
     const grids = charts.map((_, p) => ({ left: BARS_LEFT, right: 6, top: 26 + p * each, height: each - 52 }));
     c.setOption(
@@ -286,18 +256,18 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
         animation: false,
         tooltip: { trigger: 'item', valueFormatter: (v: unknown) => fmt(Number(v), Math.abs(Number(v)) < 100 ? 2 : 0) },
         grid: grids,
-        xAxis: charts.map((_, p) => ({ type: 'category', gridIndex: p, data: periods.labels.map(periodWords), axisLabel: { color: muted, fontSize: 12 }, axisLine: { lineStyle: { color: line } } })),
-        yAxis: charts.map((ch, p) => ({
-          type: 'value',
-          gridIndex: p,
-          name: ch.name,
-          nameGap: 8,
-          nameTextStyle: { color: ink, fontSize: 12, align: 'left', padding: [0, 0, 0, 6 - BARS_LEFT] },
-          splitNumber: each < 130 ? 2 : 4,
-          axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => fmt(v, p >= view.processes.length && Math.abs(v) < 1_000 ? (Math.abs(v) < 10 ? 2 : 1) : 0) },
-          splitLine: { lineStyle: { color: line } },
-          scale: p >= view.processes.length,
-        })),
+        xAxis: charts.map((_, p) => namesAxis(ink, periods.labels.map(periodWords), { gridIndex: p })),
+        yAxis: charts.map((ch, p) =>
+          amountsAxis(ink, {
+            gridIndex: p,
+            name: ch.name,
+            nameGap: 8,
+            nameTextStyle: { color: ink.words, fontSize: 12, align: 'left', padding: [0, 0, 0, 6 - BARS_LEFT] },
+            splitNumber: each < 130 ? 2 : 4,
+            label: { formatter: (v: number) => fmt(v, p >= view.processes.length && Math.abs(v) < 1_000 ? (Math.abs(v) < 10 ? 2 : 1) : 0) },
+            scale: p >= view.processes.length,
+          }),
+        ),
         series: charts.map((ch, p) => ({ type: 'bar', name: ch.name, xAxisIndex: p, yAxisIndex: p, data: ch.data.map((x) => (x == null ? '-' : x)), itemStyle: { color: processFills[p] ?? colours[p % colours.length], opacity: 0.8 } })),
       },
       { notMerge: true },
@@ -366,14 +336,12 @@ function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView
   useEffect(() => {
     const c = chart.current;
     if (!c || !box.current) return;
-    const muted = cssColour(box.current, '--muted-foreground', '#777');
-    const ink = cssColour(box.current, '--foreground', '#333');
-    const rule = cssColour(box.current, '--border', '#ddd');
+    const ink = inkAt(box.current);
     const id = view.id;
     c.setOption(
       {
         animation: false,
-        grid: { left: 64, right: 12, top: 8, bottom: 44 },
+        grid: room(64, { bottom: 44 }),
         tooltip: {
           trigger: 'item',
           enterable: false,
@@ -391,8 +359,8 @@ function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView
           },
         },
         dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'weakFilter' }, { type: 'slider', xAxisIndex: 0, height: 14, bottom: 6, filterMode: 'weakFilter', labelFormatter: (v: number) => hourWhen(view.start, v, false) }],
-        xAxis: { type: 'value', min: 0, max: view.end_hour, axisLabel: { color: muted, fontSize: 12, formatter: (v: number) => hourWhen(view.start, v, false), hideOverlap: true }, splitLine: { lineStyle: { color: rule } } },
-        yAxis: { type: 'category', data: view.units, inverse: true, axisLabel: { color: ink }, axisLine: { lineStyle: { color: rule } } },
+        xAxis: amountsAxis(ink, { splitNumber: 5, min: 0, max: view.end_hour, label: { formatter: (v: number) => hourWhen(view.start, v, false), hideOverlap: true } }),
+        yAxis: namesAxis(ink, view.units, { inverse: true, label: { color: ink.words, hideOverlap: false } }),
         series: [
           {
             type: 'custom',
@@ -421,8 +389,8 @@ function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView
               const cs = (params as { coordSys: { x: number; y: number; width: number; height: number } }).coordSys;
               const shape = echarts.graphic.clipRectByRect({ x: a[0] + 0.5, y: a[1] - h / 2 + 0.5, width: Math.max(1, b[0] - a[0] - 1), height: h - 1 }, cs);
               if (!shape) return shape;
-              const words = shape.width > 58 ? { type: 'text', style: { text: 'deadhead', x: shape.x + shape.width / 2, y: shape.y + shape.height / 2, align: 'center', verticalAlign: 'middle', fill: muted, fontSize: 12 }, silent: true } : null;
-              return { type: 'group', children: [{ type: 'rect', shape, style: { fill: 'rgba(127,127,127,0.08)', stroke: muted, lineDash: [3, 2], lineWidth: 1 } }, ...(words ? [words] : [])] };
+              const words = shape.width > 58 ? { type: 'text', style: { text: 'deadhead', x: shape.x + shape.width / 2, y: shape.y + shape.height / 2, align: 'center', verticalAlign: 'middle', fill: ink.muted, fontSize: 12 }, silent: true } : null;
+              return { type: 'group', children: [{ type: 'rect', shape, style: { fill: 'rgba(127,127,127,0.08)', stroke: ink.muted, lineDash: [3, 2], lineWidth: 1 } }, ...(words ? [words] : [])] };
             },
           },
         ],

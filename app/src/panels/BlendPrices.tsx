@@ -7,12 +7,12 @@
 import { Plus, SquareArrowOutUpRight, X } from 'lucide-react';
 import { type ReactNode, useMemo, useState } from 'react';
 import { type BlendView, type ScheduleSetupView, scheduleSetup } from '@/bridge';
-import { PanelButton, refused, Select, TextButton } from '@/design-system/kit';
+import { Card, PanelButton, refused, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { openItem } from '@/workspace/tablesSide';
 import { saidCell } from './caseSums';
-import { BlendCard, Box, partOf, PLANT_COLUMNS, PRICE_COLUMNS, PRODUCT_COLUMNS, rowsFor, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
+import { Box, partOf, PLANT_COLUMNS, PRICE_COLUMNS, PRODUCT_COLUMNS, rowsFor, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { alike, answersOf, type BlendColours, leadView, plantOf, productColour, productsOf, qualityWords, type Rows, setPlant, sumOf, washQualities } from './blendSums';
 import { changedRows, dateTyped, fromWords, millions, movesOf, plainNumber, priceCell, priceDates, type PriceSheet, pricesFor, pricesOf, removeDate, renamePrices, setMove, setPrice, soldAt, unpriced, unpricedWords, worthLead, worthSum } from './priceSums';
 import type { BlendHeld } from './ScheduleBlend';
@@ -91,7 +91,7 @@ function WorthCard({ blend }: { blend: BlendView }) {
     ['tonne', s.per, s.tonne === null ? '–' : `${s.tonne < 0 ? '−' : ''}$${Math.abs(s.tonne).toFixed(2)}`],
   ];
   return (
-    <BlendCard slot="blend-worth-card" title="What it's worth" small="the whole run, products less washing">
+    <Card slot="blend-worth-card" title="What it's worth" small="the whole run, products less washing">
       <div className="grid grid-cols-[6.25rem_minmax(0,1fr)_5rem] items-center gap-x-2 gap-y-0.5 pb-3" data-slot="blend-worth-steps">
         {s.steps.map((x, n) => (
           <div key={x.key} className="contents" data-slot="blend-worth-step" data-step={x.key} data-worth={x.worth}>
@@ -110,7 +110,7 @@ function WorthCard({ blend }: { blend: BlendView }) {
           </div>
         ))}
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -119,7 +119,7 @@ function ChangedCard({ blend, colours }: { blend: BlendView; colours: BlendColou
   const rows = useMemo(() => changedRows(blend), [blend]);
   if (!rows.length) return null;
   return (
-    <BlendCard slot="blend-price-changed" title="What price changed" small={blend.plan_by_price ? 'the whole run' : 'nothing: the plan by rank was worth more and is kept'} flush>
+    <Card slot="blend-price-changed" title="What price changed" small={blend.plan_by_price ? 'the whole run' : 'nothing: the plan by rank was worth more and is kept'} flush>
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-border">
@@ -144,7 +144,7 @@ function ChangedCard({ blend, colours }: { blend: BlendView; colours: BlendColou
           ))}
         </tbody>
       </table>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -235,7 +235,7 @@ export function PricesSheet({ view, blend, held, edit, csv }: { view: ScheduleSe
           ))}
         </div>
       )}
-      <BlendCard slot="blend-prices" title="Prices" small={`${view.name}'s own, copied with it. Net $ a product tonne, after rail, port and royalties`} flush>
+      <Card slot="blend-prices" title="Prices" small={`${view.name}'s own, copied with it. Net $ a product tonne, after rail, port and royalties`} flush>
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-border">
@@ -323,11 +323,11 @@ export function PricesSheet({ view, blend, held, edit, csv }: { view: ScheduleSe
             })}
           </tbody>
         </table>
-      </BlendCard>
+      </Card>
       <p className="max-w-[75ch] text-muted-foreground">
         A blank date carries the price before it on. The price as a {blend?.state.by === 'year' || blend?.state.by === 'quarter' ? blend.state.by : 'month'} starts holds for all of it, for what is made in it. A quality moves a price both ways: under its base, a tonne sells for more.
       </p>
-      <BlendCard slot="blend-washing" title="Washing">
+      <Card slot="blend-washing" title="Washing">
         {plantTable?.own_rows ? (
           <div className="flex flex-wrap items-center gap-3">
             <span className="font-medium">Cost a ROM tonne</span>
@@ -337,7 +337,7 @@ export function PricesSheet({ view, blend, held, edit, csv }: { view: ScheduleSe
         ) : (
           <p className="text-muted-foreground">{plantTable ? `${plantTable.name}'s rows come from its run: its wash cost is edited in its own tab.` : `${view.name} has no plant, so washing is taken to cost nothing. Its cost goes on Plant.`}</p>
         )}
-      </BlendCard>
+      </Card>
       {!none && <TryPrice view={view} blend={blend} products={products} sheets={sheets} colours={colours} />}
       <div className="flex flex-wrap items-center gap-3">
         {lead && (

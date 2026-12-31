@@ -10,12 +10,12 @@ import { CopyPlus, FilePlus2, Play, TrendingDown, Plus, RefreshCw, SlidersHorizo
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { type CaseChange, type CaseView, type ScheduleCasesView, type ScheduleSetupView, scheduleCases, scheduleSetup } from '@/bridge';
-import { Choice, PanelButton, refused, Select, TextButton } from '@/design-system/kit';
+import { Card, Choice, PageHead, PanelButton, refused, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type CasesSheet, casesLook, type MeasureKey, onCasesLook, setCasesLook } from '@/workspace/casesSheet';
 import { useWorkspace } from '@/workspace/context';
 import { focusPart, publishCases } from '@/workspace/scheduleSide';
-import { alike, BlendCard, Box, partOf, rowsFor, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
+import { alike, Box, partOf, rowsFor, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
 import { apart, apartShort, apartWords, CASE_COLUMNS, changeWords, copied, type End, freeName, LEVER_COLUMNS, type LeverRow, leavesMore, leverLead, leverRows, type Measure, MEASURE_WORDS, measureOf, measuresFor, moveWords, nextCase, nothing, placeWords, removeChange, renamed, type Rows, rowsNamed, setRow, toneOf, valueWords, without, wordsOf } from './caseSums';
 import type { NumberAsk } from './CaseNumber';
 import { comparePicks, CompareSheet } from './CompareCases';
@@ -68,12 +68,6 @@ const LIGHT = { low: '#d9822b', high: '#1f5fa8' };
 const DARK = { low: '#d9822b', high: '#5b9bdc' };
 type Colours = typeof LIGHT;
 const TONE = { better: 'text-ok', worse: 'text-destructive', '': 'text-muted-foreground' };
-const Head = ({ title, line }: { title: string; line: string }) => (
-  <div className="flex flex-wrap items-baseline gap-x-3">
-    <h2 className="text-base font-bold">{title}</h2>
-    <p className="text-muted-foreground">{line}</p>
-  </div>
-);
 
 /** Which answer of the blend a case's product is. */
 const ANSWER = { plan: 'the campaign plan the plant can run', plant: "the best of the table's own plant", ideal: 'perfect cuts' };
@@ -184,7 +178,7 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet
         }} className="flex gap-3" data-slot="cases-page" data-sheet={look.sheet} data-measure={measure} data-runs={page?.runs ?? 0} data-to-run={toRun} data-changed={page?.changed ?? ''} data-pick={picked?.name ?? ''}>
         {page && m && look.sheet !== 'compare' && <CaseList view={view} page={page} m={m} pick={picked?.name ?? ''} />}
         <div className="flex min-w-0 flex-1 flex-col gap-3">
-          {look.sheet === 'levers' ? <Head title="Which levers move the plan" line={`Each one low, then high, with everything else as it is in ${view.name}`} /> : look.sheet === 'compare' ? <Head title="Compare" line="What each change is worth, and when each block is dug" /> : <Head title="Cases" line={`Each is ${view.name} with only these changes`} />}
+          {look.sheet === 'levers' ? <PageHead title="Which levers move the plan" line={`Each one low, then high, with everything else as it is in ${view.name}`} /> : look.sheet === 'compare' ? <PageHead title="Compare" line="What each change is worth, and when each block is dug" /> : <PageHead title="Cases" line={`Each is ${view.name} with only these changes`} />}
           {cases.error && <p className="text-destructive">{cases.error}</p>}
           {none && <NoCases view={view} held={held} ask={ask} />}
           {page && m && (
@@ -218,7 +212,7 @@ function NoCases({ view, held, ask }: { view: ScheduleSetupView; held: BlendHeld
       return `${view.name} has levers to run: change them, or add your own`;
     });
   return (
-    <BlendCard slot="cases-none" title="No levers or cases yet">
+    <Card slot="cases-none" title="No levers or cases yet">
       <div className="flex flex-wrap items-center gap-3">
         <span className="max-w-[70ch] min-w-60 flex-1">Start with the usual levers: dig rates and cycle times 10 % either way, utilisation and availability 5 points, trucks 15 %, and where its coal is blended the limits on its products 5 %, their prices and the plant's feed rate 10 %. Each is tried on its own, so you see what the plan turns on.</span>
         <PanelButton variant="default" onClick={start} data-slot="cases-start">
@@ -226,7 +220,7 @@ function NoCases({ view, held, ask }: { view: ScheduleSetupView; held: BlendHeld
         </PanelButton>
         <PanelButton onClick={() => ask({ for: 'case', name: null })}>Start with a case</PanelButton>
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -294,7 +288,7 @@ function Levers({ view, page, m, edit, ask, colours }: { view: ScheduleSetupView
       <p className={cn('max-w-[82ch] text-base', page.changed && 'opacity-60')} data-slot="levers-lead" data-lead={wordsOf(lead)}>
         {lead.map((s, k) => (s.strong ? <b key={k}>{s.words}</b> : <span key={k}>{s.words}</span>))}
       </p>
-      <BlendCard
+      <Card
         slot="levers-card"
         title={page.base?.figures ? `${m.words}, against ${valueWords(m, page.base)}` : m.words}
         small={
@@ -317,7 +311,7 @@ function Levers({ view, page, m, edit, ask, colours }: { view: ScheduleSetupView
           </PanelButton>
         </div>
         {rows.length === 0 ? null : as === 'chart' ? <LeverBars rows={rows} m={m} colours={colours} /> : <LeverTable view={view} rows={rows} m={m} edit={edit} />}
-      </BlendCard>
+      </Card>
       <p className="max-w-[82ch] text-muted-foreground">One lever at a time can mislead: more trucks do nothing where it's the diggers that hold the plan back, and more diggers nothing without the trucks. A case puts levers together.</p>
     </>
   );
@@ -471,7 +465,7 @@ function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; pag
     );
   return (
     <>
-      <BlendCard slot="cases-card" title="Every case" small={`against ${view.name}`} flush>
+      <Card slot="cases-card" title="Every case" small={`against ${view.name}`} flush>
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-border">
@@ -507,15 +501,15 @@ function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; pag
             These don't all dig the same coal: a case that leaves more under its last ramps has less to dig, so can finish sooner for that alone. Judge its finish beside the coal it leaves.
           </p>
         )}
-      </BlendCard>
+      </Card>
       <div className="grid items-start gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 24rem), 1fr))' }}>
         {picked ? <CaseCard key={picked.name} view={view} page={page} c={picked} edit={edit} ask={ask} /> : (
-          <BlendCard slot="cases-base" title={`${view.name} as it is`}>
+          <Card slot="cases-base" title={`${view.name} as it is`}>
             <p className="max-w-[60ch] text-muted-foreground">This is the scenario itself. Change it on its own pages, and every case is out of date until you run them again. Pick a case to see what it changes, or make one with New case.</p>
-          </BlendCard>
+          </Card>
         )}
         {(picked ? picked.run : page.base)?.figures?.ramps && <RampsCard runs={[(picked ? picked.run : page.base)!]} names={[picked?.name ?? view.name]} coal={page.coal} />}
-        <BlendCard slot="cases-how" title="What happens to it">
+        <Card slot="cases-how" title="What happens to it">
           <p className="mb-2 max-w-[60ch]">A case keeps its list of changes and its figures by month. Change {view.name} and the case changes with it.</p>
           {page.base?.figures?.product && (
             <p className="mb-2 max-w-[60ch]" data-slot="cases-answer" data-answer={page.base.figures.product.answer}>
@@ -523,7 +517,7 @@ function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; pag
             </p>
           )}
           <p className="max-w-[60ch] text-muted-foreground">You can also right-click a number on Rates, Equipment, Trucks, Blend or a calendar's page to put it in a case, or make it a lever.</p>
-        </BlendCard>
+        </Card>
       </div>
     </>
   );
@@ -557,7 +551,7 @@ function CaseCard({ view, page, c, edit, ask }: { view: ScheduleSetupView; page:
     );
   };
   return (
-    <BlendCard
+    <Card
       slot="case-card"
       flush
       title={
@@ -606,6 +600,6 @@ function CaseCard({ view, page, c, edit, ask }: { view: ScheduleSetupView; page:
           <Plus className="size-3.5" /> Change
         </PanelButton>
       </div>
-    </BlendCard>
+    </Card>
   );
 }

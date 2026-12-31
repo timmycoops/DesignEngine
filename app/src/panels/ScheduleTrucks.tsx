@@ -11,18 +11,17 @@ import { Plus, Truck, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { type NoLimitView, type ScheduleResultsView, type ScheduleSetupView, scheduleNoLimit, scheduleSetup, scheduleSteadyTrucks, scheduleTrucksPage, type SetupTableView, type SteadyTrucks, type TrucksPageView } from '@/bridge';
-import { Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
+import { amountsAxis, datesAxis, escaped, inkAt, measureAxis, namesAxis, room, useChart } from '@/design-system/chart';
+import { Card, Choice, Figure, PageHead, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { focusPart, publishTrucks } from '@/workspace/scheduleSide';
 import { onTrucksSheet, showTrucksSheet, type TrucksSheet, trucksSheet } from '@/workspace/trucksSheet';
-import { cssColour } from './AnalyseView';
-import { alike, BlendCard, Box, escaped, partOf, Seconds, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
+import { alike, Box, partOf, Seconds, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
 import { dayWords, fmt, numbered } from './format';
 import { Kept, type Worked } from './kept';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
-import { useChart } from './ScheduleResults';
 import { ranOf } from './scheduleRan';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
 import { TryFleet } from './TrucksTry';
@@ -246,10 +245,7 @@ export function TrucksPage({ view, units, held, trucks, edit, run, ribbonSlot }:
           ribbonSlot,
         )}
       <div ref={root} className="flex flex-col gap-3" data-slot="trucks-page" data-sheet={sheet} data-limit={view.truck_limit ? 'on' : 'off'} data-read={page?.read ? 'yes' : 'no'} data-missing={missing.reduce((a, m) => a + m.blocks, 0)} data-changed={changed.join('; ')}>
-        <div className="flex flex-wrap items-baseline gap-x-3">
-          <h2 className="text-base font-bold">{title}</h2>
-          <p className="text-muted-foreground">{line}</p>
-        </div>
+        <PageHead title={title} line={line} />
         {trucks.error && <p className="text-destructive">{trucks.error}</p>}
         {!set ? (
           <NoTrucks view={view} held={held} />
@@ -300,14 +296,14 @@ function NoTrucks({ view, held }: { view: ScheduleSetupView; held: BlendHeld }) 
       return `${view.name} has trucks to fill in`;
     });
   return (
-    <BlendCard slot="trucks-none" title="No trucks yet">
+    <Card slot="trucks-none" title="No trucks yet">
       <div className="flex flex-wrap items-center gap-3">
         <span className="max-w-[70ch] min-w-60 flex-1">Say how many trucks there are and how long a cycle takes, and the schedule counts what it wants. Turn the limit on, and diggers short of trucks wait.</span>
         <PanelButton variant="default" onClick={start} data-slot="trucks-start">
           <Truck className="size-3.5" /> Set up trucks
         </PanelButton>
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -360,7 +356,7 @@ function Result({ view, page, r, run, old, colours }: { view: ScheduleSetupView;
 function TrucksCard({ rows, limited, title, kind, colours, pick }: { rows: TruckRow[]; limited: boolean; title: string; kind: string; colours: Colours; pick: ReactNode }) {
   const [as, setAs] = useState<'chart' | 'table'>('chart');
   return (
-    <BlendCard
+    <Card
       slot="trucks-by-period"
       title={title}
       small={
@@ -416,7 +412,7 @@ function TrucksCard({ rows, limited, title, kind, colours, pick }: { rows: Truck
           </table>
         </div>
       )}
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -426,11 +422,11 @@ function TruckBars({ rows, colours }: { rows: TruckRow[]; colours: Colours }) {
   useEffect(() => {
     if (!chart.current || !box.current) return;
     const el = box.current;
-    const [muted, line, ink, card] = [cssColour(el, '--muted-foreground', '#777'), cssColour(el, '--border', '#ddd'), cssColour(el, '--foreground', '#111'), cssColour(el, '--background', '#fff')];
+    const ink = inkAt(el);
     chart.current.setOption(
       {
         animation: false,
-        grid: { left: 40, right: 8, top: 10, bottom: 24 },
+        grid: room(40),
         tooltip: {
           trigger: 'axis',
           axisPointer: { type: 'shadow' },
@@ -441,14 +437,14 @@ function TruckBars({ rows, colours }: { rows: TruckRow[]; colours: Colours }) {
           },
         },
         xAxis: [
-          { type: 'category', data: rows.map((x) => x.label), axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
+          namesAxis(ink, rows.map((x) => x.label)),
           { type: 'value', min: 0, max: Math.max(1, rows.length), show: false, axisPointer: { show: false } },
         ],
-        yAxis: { type: 'value', min: 0, splitNumber: 4, axisLabel: { color: muted, fontSize: 12 }, splitLine: { lineStyle: { color: line } } },
+        yAxis: amountsAxis(ink, { min: 0 }),
         series: [
           { type: 'bar', stack: 'wanted', name: 'used', data: rows.map((x) => x.used), barMaxWidth: 46, barCategoryGap: '38%', itemStyle: { color: colours.used } },
-          { type: 'bar', stack: 'wanted', name: 'short', data: rows.map((x) => (x.short > 0.05 ? x.short : 0)), barMaxWidth: 46, itemStyle: { color: colours.short, borderRadius: [3, 3, 0, 0], borderColor: card, borderWidth: 1 } },
-          { type: 'line', name: 'there', xAxisIndex: 1, silent: true, symbol: 'none', tooltip: { show: false }, data: rows.flatMap((x, k) => [[k, x.there], [k + 1, x.there]]), lineStyle: { color: ink, width: 2.5 } },
+          { type: 'bar', stack: 'wanted', name: 'short', data: rows.map((x) => (x.short > 0.05 ? x.short : 0)), barMaxWidth: 46, itemStyle: { color: colours.short, borderRadius: [3, 3, 0, 0], borderColor: ink.ground, borderWidth: 1 } },
+          { type: 'line', name: 'there', xAxisIndex: 1, silent: true, symbol: 'none', tooltip: { show: false }, data: rows.flatMap((x, k) => [[k, x.there], [k + 1, x.there]]), lineStyle: { color: ink.words, width: 2.5 } },
         ],
       },
       { notMerge: true },
@@ -459,7 +455,7 @@ function TruckBars({ rows, colours }: { rows: TruckRow[]; colours: Colours }) {
 
 function HoursCard({ rows, colours }: { rows: ReturnType<typeof hoursRows>; colours: Colours }) {
   return (
-    <BlendCard
+    <Card
       slot="trucks-hours"
       title="What each digger's hours went on"
       small={
@@ -504,7 +500,7 @@ function HoursCard({ rows, colours }: { rows: ReturnType<typeof hoursRows>; colo
           ];
         })}
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -513,7 +509,7 @@ function CoalCard({ run, free, six, months, start, colours }: { run: SoFar; free
   useEffect(() => {
     if (!chart.current || !box.current) return;
     const el = box.current;
-    const [muted, line] = [cssColour(el, '--muted-foreground', '#777'), cssColour(el, '--border', '#ddd')];
+    const ink = inkAt(el);
     const from = Date.parse(`${start.slice(0, 10)}T00:00:00Z`);
     const at = (v: SoFar) => v.map(([h, t]) => [from + h * 3_600_000, t / 1e6]);
     // What was dug by a date, along the straight between two months' ends.
@@ -528,7 +524,7 @@ function CoalCard({ run, free, six, months, start, colours }: { run: SoFar; free
       {
         animation: false,
         useUTC: true,
-        grid: { left: 40, right: 12, top: 10, bottom: 24 },
+        grid: room(40, { right: 12 }),
         tooltip: {
           trigger: 'axis',
           confine: true,
@@ -539,10 +535,10 @@ function CoalCard({ run, free, six, months, start, colours }: { run: SoFar; free
             return [`<b>By ${dayWords(t)}</b>`, `These trucks ${fmt(by(run, h) / 1e6, 2)} Mt`, `No limit ${fmt(by(free, h) / 1e6, 2)} Mt`].join('<br/>');
           },
         },
-        xAxis: { type: 'time', axisTick: { show: false }, axisLine: { lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
-        yAxis: { type: 'value', min: 0, splitNumber: 4, axisLabel: { color: muted, fontSize: 12 }, splitLine: { lineStyle: { color: line } } },
+        xAxis: datesAxis(ink),
+        yAxis: amountsAxis(ink, { min: 0 }),
         series: [
-          { type: 'line', name: 'No limit', data: at(free), symbol: 'none', lineStyle: { color: muted, width: 2, type: 'dashed' }, itemStyle: { color: muted } },
+          { type: 'line', name: 'No limit', data: at(free), symbol: 'none', lineStyle: { color: ink.muted, width: 2, type: 'dashed' }, itemStyle: { color: ink.muted } },
           { type: 'line', name: 'These trucks', data: at(run), symbol: 'none', lineStyle: { color: colours.used, width: 2.5 }, itemStyle: { color: colours.used } },
         ],
       },
@@ -550,7 +546,7 @@ function CoalCard({ run, free, six, months, start, colours }: { run: SoFar; free
     );
   }, [run, free, start, colours]);
   return (
-    <BlendCard
+    <Card
       slot="trucks-coal"
       title="Coal so far, Mt"
       small={
@@ -570,7 +566,7 @@ function CoalCard({ run, free, six, months, start, colours }: { run: SoFar; free
       <p className="mt-2 text-muted-foreground" data-slot="trucks-six" data-six={six.join('|')}>
         In the first {months} month{months === 1 ? '' : 's'}: <Words said={sixWords(six)} />.
       </p>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -641,7 +637,7 @@ function SteadyCard({ view, fleet, edit, colours, onUse, pick }: { view: Schedul
   const set = setNumber(fleet);
   const its = got?.tried.find((t) => t.trucks === n);
   return (
-    <BlendCard slot="trucks-steady" title="Find the steady number" small="one fleet, held the whole way">
+    <Card slot="trucks-steady" title="Find the steady number" small="one fleet, held the whole way">
       <div className="grid items-center gap-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 22rem), 1fr))' }} data-slot="trucks-steady-body" data-busy={s.busy ? 'yes' : 'no'} data-old={old ? 'yes' : 'no'} data-fewest={n ?? ''} data-within={within} data-share={share} data-tried={(got?.tried ?? []).map((t) => t.trucks).join()}>
         <div className="flex flex-col items-start gap-2">
           {pick}
@@ -681,7 +677,7 @@ function SteadyCard({ view, fleet, edit, colours, onUse, pick }: { view: Schedul
                   'No number of trucks does it.'
                 ) : (
                   <>
-                    <b className="text-lg">{n} truck{n === 1 ? '' : 's'}</b> is the fewest that does it{its ? `, finishing ${triedWords(its)}${its.later * 24 < 0.5 ? ' as no limit' : ''}` : ''}.
+                    <Figure value={`${n} truck${n === 1 ? '' : 's'}`} /> is the fewest that does it{its ? `, finishing ${triedWords(its)}${its.later * 24 < 0.5 ? ' as no limit' : ''}` : ''}.
                   </>
                 )}
               </p>
@@ -708,7 +704,7 @@ function SteadyCard({ view, fleet, edit, colours, onUse, pick }: { view: Schedul
         </div>
         <SteadyChart soonest={s.held.soonest?.got ?? null} evenly={s.held.evenly?.got ?? null} set={set} share={share} colours={colours} />
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -718,16 +714,16 @@ function SteadyChart({ soonest, evenly, set, share, colours }: { soonest: Steady
   useEffect(() => {
     if (!chart.current || !box.current) return;
     const el = box.current;
-    const [muted, line, card] = [cssColour(el, '--muted-foreground', '#777'), cssColour(el, '--border', '#ddd'), cssColour(el, '--background', '#fff')];
+    const ink = inkAt(el);
     const lines = { soonest: steadyLine(soonest), evenly: steadyLine(evenly) };
     const every = [...lines.soonest, ...lines.evenly].map((p) => p[0]);
     const tried = { soonest: soonest?.tried ?? [], evenly: evenly?.tried ?? [] };
     const dot = lines[share].find((p) => p[0] === set);
-    const colour = { soonest: colours.used, evenly: muted };
+    const colour = { soonest: colours.used, evenly: ink.muted };
     chart.current.setOption(
       {
         animation: false,
-        grid: { left: 44, right: 16, top: 10, bottom: 38 },
+        grid: room(44, { right: 16, bottom: 38 }),
         tooltip: {
           trigger: 'axis',
           confine: true,
@@ -742,12 +738,12 @@ function SteadyChart({ soonest, evenly, set, share, colours }: { soonest: Steady
             return [`<b>${numbered(n, 'truck')}</b>`, ...rows].join('<br/>');
           },
         },
-        xAxis: { type: 'value', name: 'trucks, held steady', nameLocation: 'middle', nameGap: 22, nameTextStyle: { color: muted, fontSize: 12 }, min: every.length ? Math.min(...every) : 0, max: every.length ? Math.max(...every) : 1, minInterval: 1, axisLabel: { color: muted, fontSize: 12, hideOverlap: true }, axisLine: { lineStyle: { color: line } }, splitLine: { show: false } },
-        yAxis: { type: 'value', min: 0, splitNumber: 3, minInterval: 1, axisLabel: { color: muted, fontSize: 12 }, splitLine: { lineStyle: { color: line } } },
+        xAxis: measureAxis(ink, 'trucks, held steady', { min: every.length ? Math.min(...every) : 0, max: every.length ? Math.max(...every) : 1, minInterval: 1 }),
+        yAxis: amountsAxis(ink, { min: 0, splitNumber: 3, minInterval: 1 }),
         series: [
           { type: 'line', name: 'evenly', data: lines.evenly, symbolSize: 5, lineStyle: { color: colour.evenly, width: 2, type: 'dashed' }, itemStyle: { color: colour.evenly } },
           { type: 'line', name: 'soonest', data: lines.soonest, symbolSize: 5, lineStyle: { color: colour.soonest, width: 2.5 }, itemStyle: { color: colour.soonest } },
-          { type: 'line', name: 'set', data: dot ? [dot] : [], symbol: 'circle', symbolSize: 12, itemStyle: { color: colour[share], borderColor: card, borderWidth: 2 }, tooltip: { show: false } },
+          { type: 'line', name: 'set', data: dot ? [dot] : [], symbol: 'circle', symbolSize: 12, itemStyle: { color: colour[share], borderColor: ink.ground, borderWidth: 2 }, tooltip: { show: false } },
         ],
       },
       { notMerge: true },
@@ -803,7 +799,7 @@ function FleetCard({ view, fleet, held, write, only }: { view: ScheduleSetupView
     </div>
   );
   return (
-    <BlendCard
+    <Card
       slot="trucks-fleet"
       title={
         <span className="flex w-full items-center gap-2" data-slot="trucks-fleet-name" data-name={fleet.name} data-set={fleet.dates.map((d) => `${d.from}:${d.trucks}`).join()}>
@@ -878,7 +874,7 @@ function FleetCard({ view, fleet, held, write, only }: { view: ScheduleSetupView
           )}
         </div>
       ))}
-    </BlendCard>
+    </Card>
   );
 }
 /** The day the schedule starts: its first calendar's first date. */
@@ -895,7 +891,7 @@ function Loaders({ view, page, fleets, edit }: { view: ScheduleSetupView; page: 
   const soonest = view.truck_share === 'soonest';
   const rows = eq.rows.map((_, row) => ({ row, unit: cellOf(eq, row, 'unit') })).filter((x) => x.unit);
   return (
-    <BlendCard slot="trucks-loaders" title="Who loads them" small="the order they get trucks in when there aren't enough" flush>
+    <Card slot="trucks-loaders" title="Who loads them" small="the order they get trucks in when there aren't enough" flush>
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-border">
@@ -961,7 +957,7 @@ function Loaders({ view, page, fleets, edit }: { view: ScheduleSetupView; page: 
       <p className="border-t border-border px-3 py-2 text-muted-foreground">
         Coal goes first. {soonest ? 'Then the waste digger on the block a dragline or coal will reach soonest, then the next. Given less than its fewest, a digger stands.' : "What's left is shared evenly between the waste diggers, and the fewest trucks aren't used."} Trucks to keep it busy is loads an hour × the average cycle ÷ 60. If one looks wrong, its rate, load or cycle time is.
       </p>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -990,7 +986,7 @@ function Cycles({ view, units, page, edit }: { view: ScheduleSetupView; units: T
   const box = (row: number, column: string, value: string, placeholder: string, list?: string) => <Box value={value} label={`${column} of cycle time ${row + 1}`} numeric={false} placeholder={placeholder} list={list} onCommit={(w) => write((now) => setRow(now, row, { [column]: w }))} />;
   return (
     <>
-      <BlendCard slot="trucks-cycles" title="Cycle times" small="read top down: the first row that fits a block gives its time" flush>
+      <Card slot="trucks-cycles" title="Cycle times" small="read top down: the first row that fits a block gives its time" flush>
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-border">
@@ -1058,9 +1054,9 @@ function Cycles({ view, units, page, edit }: { view: ScheduleSetupView; units: T
             {missing.length > 0 && !view.truck_limit ? ' With the limit off it still runs, but no trucks are counted until every block has a time.' : ''}
           </span>
         </div>
-      </BlendCard>
+      </Card>
       {procs && (
-        <BlendCard slot="trucks-loads" title="What each process loads" flush>
+        <Card slot="trucks-loads" title="What each process loads" flush>
           <table className="text-xs">
             <thead>
               <tr className="border-b border-border">
@@ -1088,7 +1084,7 @@ function Cycles({ view, units, page, edit }: { view: ScheduleSetupView; units: T
               })}
             </tbody>
           </table>
-        </BlendCard>
+        </Card>
       )}
     </>
   );

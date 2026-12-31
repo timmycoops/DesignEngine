@@ -1,7 +1,9 @@
 // The Analyse tab's words and sums (decision 0117, workstream 3b): what a chart form asks for, the chart it makes or
 // what it waits for, what a click on a mark picks, and the drawing ECharts is given. The engine works out every mark by
 // its field's own rule; nothing here adds a value up.
+import { amountsAxis, type Ink, measureAxis, namesAxis, room } from '../design-system/chartParts.ts';
 import type { AnalyseLists, ChartKind, ChartView, MarkRows, TableChart } from '../bridge.ts';
+import { timeWords } from './format.ts';
 
 /** The categorical colours in fixed order, light and dark (validated: adjacent pairs clear colour-blind and normal sight). */
 export const SERIES_LIGHT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
@@ -149,10 +151,7 @@ export function rowsWords(rows: Pick<MarkRows, 'count' | 'rows' | 'solids'>, pla
 }
 
 /** The look a drawing takes, its colours read from the app's own (light or dark). */
-export interface ChartLook {
-  text: string;
-  muted: string;
-  border: string;
+export interface ChartLook extends Ink {
   series: string[];
 }
 
@@ -171,17 +170,14 @@ export const toldApart = (view: ChartView): string[] => (view.by === undefined ?
 
 /** ECharts' option for a chart worked out, and for a scatter each drawn series' rows (a click finds its row there). */
 export function drawing(view: ChartView, look: ChartLook): { option: Record<string, unknown>; rowsOf: number[][] | null } {
-  const axisLine = { lineStyle: { color: look.border } };
-  const axisLabel = { color: look.muted, fontSize: 12 };
-  const splitLine = { lineStyle: { color: look.border, opacity: 0.6 } };
   const common = {
     animation: false,
     color: look.series,
-    textStyle: { color: look.text, fontSize: 12 },
+    textStyle: { color: look.words, fontSize: 12 },
     // Room under the axis for its name.
-    grid: { left: 8, right: 16, top: 28, bottom: 28, containLabel: true },
+    grid: room(8, { right: 16, top: 28, bottom: 28, containLabel: true }),
   };
-  const legend = (names: string[]) => (names.length > 1 ? { legend: { top: 0, textStyle: { color: look.text }, data: names } } : {});
+  const legend = (names: string[]) => (names.length > 1 ? { legend: { top: 0, textStyle: { color: look.words }, data: names } } : {});
   if (view.kind === 'scatter') {
     const [x, y] = view.series;
     const groups = view.colours && view.colours.length > 0 ? view.colours : [''];
@@ -199,8 +195,8 @@ export function drawing(view: ChartView, look: ChartLook): { option: Record<stri
         ...common,
         ...legend(groups.filter(Boolean)),
         tooltip: { trigger: 'item', valueFormatter: valueWords },
-        xAxis: { type: 'value', name: axisName(x?.name ?? '', x?.unit ?? ''), nameLocation: 'middle', nameGap: 24, scale: true, axisLine, axisLabel, splitLine },
-        yAxis: { type: 'value', name: axisName(y?.name ?? '', y?.unit ?? ''), scale: true, axisLine, axisLabel, splitLine },
+        xAxis: measureAxis(look, axisName(x?.name ?? '', x?.unit ?? ''), { nameGap: 24, scale: true, splitLine: { lineStyle: { color: look.line } } }),
+        yAxis: amountsAxis(look, { splitNumber: 5, name: axisName(y?.name ?? '', y?.unit ?? ''), scale: true }),
         series: groups.map((g, i) => ({ type: 'scatter', name: g || (y?.name ?? ''), data: data[i], symbolSize: many ? 4 : 8, large: many, itemStyle: { opacity: 0.8 } })),
       },
     };
@@ -214,8 +210,8 @@ export function drawing(view: ChartView, look: ChartLook): { option: Record<stri
       ...common,
       ...legend(view.series.map((s) => s.name)),
       tooltip: { trigger: 'axis', axisPointer: { type: bar ? 'shadow' : 'line' }, valueFormatter: valueWords },
-      xAxis: { type: 'category', name: view.across, nameLocation: 'middle', nameGap: 24, data: view.categories, axisLine, axisLabel, axisTick: { show: false } },
-      yAxis: { type: 'value', name: view.series.length === 1 ? axisName(view.series[0].name, unit) : unit, axisLine, axisLabel, splitLine },
+      xAxis: namesAxis(look, view.categories, { name: view.across, nameLocation: 'middle', nameGap: 24, nameTextStyle: { color: look.muted, fontSize: 12 } }),
+      yAxis: amountsAxis(look, { splitNumber: 5, name: view.series.length === 1 ? axisName(view.series[0].name, unit) : unit }),
       series: view.series.map((s) => ({
         type: bar ? 'bar' : 'line',
         name: s.name,
@@ -267,10 +263,10 @@ export function numbersText(view: ChartView, by?: string): string {
   return lines.map((l) => l.join('\t')).join('\r\n');
 }
 
-/** A table report's file name as Analyse lists it: its date and time (`2026-12-04 13:10`, ` 2` for a second that minute). */
+/** A table report's file name as Analyse lists it: its date and time (`4 Dec 2026 13:10`, ` 2` for a second that minute). */
 export function reportWhen(name: string): string {
   const at = name.lastIndexOf(' table report ');
   const rest = at >= 0 ? name.slice(at + ' table report '.length) : name;
   const m = /^(\d{4}-\d{2}-\d{2}) (\d{2})(\d{2})(.*)$/.exec(rest);
-  return m ? `${m[1]} ${m[2]}:${m[3]}${m[4]}` : rest;
+  return m ? `${timeWords(`${m[1]} ${m[2]}:${m[3]}`)}${m[4]}` : rest;
 }

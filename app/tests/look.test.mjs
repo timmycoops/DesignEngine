@@ -87,11 +87,8 @@ test("the panels' words read as small text in both looks, on the page and on a t
 });
 
 test("every chart starts from the app's own look, its tips with it", () => {
-  const folder = new URL('../src/panels/', import.meta.url);
-  for (const name of readdirSync(folder)) {
-    if (!/\.tsx?$/.test(name)) continue;
-    for (const call of readFileSync(new URL(name, folder), 'utf8').match(/echarts\.init\([^)]*\)/g) ?? []) assert.match(call, /CHART_LOOK/, name);
-  }
+  const chart = readFileSync(new URL('../src/design-system/chart.ts', import.meta.url), 'utf8');
+  for (const call of chart.match(/echarts\.init\([^)]*\)/g)) assert.match(call, /CHART_LOOK/);
 });
 
 test('a count goes with its word', () => {
@@ -159,4 +156,22 @@ test('tonnes, volumes and money are written one way', () => {
   assert.equal(dollars(3_400_000), '$3.4 M');
   const found = sources.filter(({ text }) => /\.toLocaleString\((\)|undefined)/.test(text)).map(({ name }) => name);
   assert.deepEqual(found, [], "a number is written the site's way, whatever Windows is set to");
+});
+
+// ---- Shared parts (decision 0146) ----------------------------------------------------------------------------------
+
+const outside = (own) => sources.filter(({ name }) => !own.some((o) => name.startsWith(o)));
+
+test("a page's charts are made of the shared parts, none its own", () => {
+  const own = /echarts\.init\(|\b(axisLabel|splitLine|nameTextStyle): \{ (color: ink\.muted, )?(fontSize|color: (muted|'))|getPropertyValue\('--/;
+  const found = outside(['design-system/', 'viewport/']).filter(({ text }) => own.test(text)).map(({ name }) => name);
+  assert.deepEqual(found, [], 'draw it with useChart, and take its axes from design-system/chart');
+});
+
+test("a page's cards, heads and key figures come from the kit, none its own", () => {
+  const card = /<section[^>]*\bborder border-border\b/;
+  const head = /<h2[^>]*text-base font-bold/;
+  const figure = /text-lg font-semibold/;
+  const found = outside(['design-system/']).flatMap(({ name, text }) => [card, head, figure].filter((r) => r.test(text)).map((r) => `${name}: ${text.match(r)[0].slice(0, 90)}`));
+  assert.deepEqual(found, [], "use the kit's Card, PageHead and Figure");
 });

@@ -11,15 +11,15 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { createPortal } from 'react-dom';
 import * as THREE from 'three/webgpu';
 import { type HaulLegView, type HaulRouteView, type HaulsPageView, type HaulsRunView, scheduleHaulRoute, scheduleHaulsPage, scheduleSetup, type ScheduleSetupView, type Vec3 } from '@/bridge';
-import { CellInput, Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
+import { amountsAxis, escaped, inkAt, namesAxis, room, tipAt, useChart } from '@/design-system/chart';
+import { Card, CellInput, Choice, PageHead, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { haulOnPit, type HaulsSheet, haulsSheet, onHaulsSheet, showHaulOnPit, showHaulsSheet } from '@/workspace/haulsSheet';
 import { dateHour, goToHour } from '@/workspace/scheduleDate';
 import { focusPart } from '@/workspace/scheduleSide';
 import { showTrucksSheet } from '@/workspace/trucksSheet';
-import { cssColour } from './AnalyseView';
-import { BlendCard, Box, escaped, partOf, TD, TDN, TH, THN, useColours, wide } from './blendKit';
+import { Box, partOf, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { type BlendColours, productColour } from './blendSums';
 import { numberCell, rowThatSays } from './caseSums';
 import { dayOf } from './dumpSums';
@@ -51,7 +51,6 @@ import {
 import type { BlendHeld } from './ScheduleBlend';
 import { AgainstTheBest } from './ScheduleHaulsBest';
 import type { PathEdit } from './SchedulePath';
-import { useChart } from './ScheduleResults';
 import { ranOf } from './scheduleRan';
 import { Banner, cellOf, Words } from './ScheduleTrucks';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
@@ -129,10 +128,7 @@ export function HaulsPage({ view, held, hauls, edit, run, ribbonSlot, onPit }: {
           ribbonSlot,
         )}
       <div ref={root} className="flex flex-col gap-3" data-slot="hauls-page" data-sheet={sheet} data-read={page?.read ? 'yes' : 'no'} data-stale={stale ?? ''} data-roads={page?.roads.length ?? ''}>
-        <div className="flex flex-wrap items-baseline gap-x-3">
-          <h2 className="text-base font-bold">{title}</h2>
-          <p className="text-muted-foreground">{line}</p>
-        </div>
+        <PageHead title={title} line={line} />
         {hauls.error && <p className="text-destructive">{hauls.error}</p>}
         {!set && <NoHauls view={view} held={held} />}
         {shown && (
@@ -205,7 +201,7 @@ function NoHauls({ view, held }: { view: ScheduleSetupView; held: BlendHeld }) {
       return `${view.name}'s hauls go by its roads`;
     });
   return (
-    <BlendCard slot="hauls-none" title="No roads yet">
+    <Card slot="hauls-none" title="No roads yet">
       <div className="flex flex-wrap items-center gap-3">
         <span className="max-w-[70ch] min-w-60 flex-1">
           Draw each haul road as a string and name it here. Every load's cycle time is then worked out: along the bench, by the quickest way through the roads, along the dump and back. It starts with made-up truck speeds and loading times, to change to your own.
@@ -226,7 +222,7 @@ function NoHauls({ view, held }: { view: ScheduleSetupView; held: BlendHeld }) {
           </>
         )}
       </div>
-    </BlendCard>
+    </Card>
   );
 }
 const StringNames = ({ names }: { names: readonly string[] }) => (
@@ -331,7 +327,7 @@ function RouteCard({ view, run, old, colours, onPit }: { view: ScheduleSetupView
   };
   const typed = got && typedWords(got);
   return (
-    <BlendCard
+    <Card
       slot="hauls-route"
       title={`${who} on ${dayWords(date)}`}
       small={got && got.legs.length > 0 ? wayWords(got) : 'the load it was on'}
@@ -376,7 +372,7 @@ function RouteCard({ view, run, old, colours, onPit }: { view: ScheduleSetupView
           )}
         </div>
       )}
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -428,7 +424,7 @@ function Legs({ route }: { route: HaulRouteView }) {
   );
   return (
     <div className="overflow-x-auto">
-      <table className="w-full max-w-[44rem] text-xs">
+      <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-border">
             {['Leg', 'Metres', 'Climb, m', 'Loaded, min', 'Empty, min'].map((w, k) => (
@@ -485,7 +481,7 @@ function ByPeriod({ run, colours }: { run: HaulsRunView; colours: BlendColours }
   const all = haulTotal(p, one);
   const cells = (r: HaulRow) => [r.loads > 0.05 ? fmt(r.loads) : '–', r.minutes === null ? '–' : fmt(r.minutes, 1), r.climb === null ? '–' : fmt(r.climb, 1), r.hours > 0.05 ? fmt(r.hours) : '–'];
   return (
-    <BlendCard slot="hauls-by-period" title={`By ${p.what}`} small={shown === 'table' ? undefined : UNITS[shown]}>
+    <Card slot="hauls-by-period" title={`By ${p.what}`} small={shown === 'table' ? undefined : UNITS[shown]}>
       <div className="mb-2 flex flex-wrap items-center gap-3">
         <Choice value={shown} options={['minutes', 'climb', 'hours', 'table'] as const} labels={SHOWN} onChange={setShown} label="The average cycle, how far a load was lifted, the truck hours, or all of them as rows" />
         {run.units.length > 1 && (
@@ -499,7 +495,7 @@ function ByPeriod({ run, colours }: { run: HaulsRunView; colours: BlendColours }
       </div>
       {shown === 'table' ? (
         <div className="max-h-80 overflow-auto">
-          <table className="w-full max-w-[44rem] text-xs">
+          <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-border">
                 <th className={cn(TH, 'capitalize')}>{p.what}</th>
@@ -529,7 +525,7 @@ function ByPeriod({ run, colours }: { run: HaulsRunView; colours: BlendColours }
       ) : (
         <Bars rows={rows} what={shown} colour={productColour(colours, 0)} />
       )}
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -537,15 +533,15 @@ function Bars({ rows, what, colour }: { rows: HaulRow[]; what: Exclude<Shown, 't
   const { box, chart } = useChart();
   useEffect(() => {
     if (!chart.current || !box.current) return;
-    const [muted, line] = [cssColour(box.current, '--muted-foreground', '#777'), cssColour(box.current, '--border', '#ddd')];
+    const ink = inkAt(box.current);
     const said = (r: HaulRow) => [`<b>${escaped(r.label)}</b>`, r.minutes === null ? 'No loads' : `${fmt(r.minutes, 1)} minutes a cycle`, ...(r.climb === null ? [] : [`lifted ${fmt(r.climb, 1)} m`]), `${fmt(r.loads)} loads, ${fmt(r.hours)} truck hours`].join('<br/>');
     chart.current.setOption(
       {
         animation: false,
-        grid: { left: 52, right: 8, top: 10, bottom: 24 },
-        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true, formatter: (at: { dataIndex: number }[]) => (rows[at[0]?.dataIndex] ? said(rows[at[0].dataIndex]) : '') },
-        xAxis: { type: 'category', data: rows.map((r) => r.label), axisTick: { show: false }, axisLine: { onZero: true, lineStyle: { color: line } }, axisLabel: { color: muted, fontSize: 12, hideOverlap: true } },
-        yAxis: { type: 'value', splitNumber: 4, axisLabel: { color: muted, fontSize: 12, formatter: (x: number) => fmt(x) }, splitLine: { lineStyle: { color: line } } },
+        grid: room(52),
+        tooltip: tipAt((k) => (rows[k] ? said(rows[k]) : '')),
+        xAxis: namesAxis(ink, rows.map((r) => r.label)),
+        yAxis: amountsAxis(ink, { label: { formatter: (x: number) => fmt(x) } }),
         series: [{ type: 'bar', name: what, data: rows.map((r) => r[what]), barMaxWidth: 46, barCategoryGap: '38%', itemStyle: { color: colour, borderRadius: [3, 3, 0, 0] } }],
       },
       { notMerge: true },
@@ -568,7 +564,7 @@ function Roads({ view, page, edit }: { view: ScheduleSetupView; page: HaulsPageV
   const more = picked.filter((n) => !used.includes(n.toLowerCase()));
   const box = (row: number, column: string, placeholder: string, list?: string) => <Box value={cellOf(t, row, column)} label={`${column} of road ${row + 1}`} numeric={column === 'limit' || column === 'resistance'} placeholder={placeholder} list={list} onCommit={(w) => write((now) => setRow(now, row, { [column]: w }))} />;
   return (
-    <BlendCard slot="hauls-roads" title="Roads" small="a truck takes the quickest way through those open that day" flush>
+    <Card slot="hauls-roads" title="Roads" small="a truck takes the quickest way through those open that day" flush>
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-border">
@@ -620,7 +616,7 @@ function Roads({ view, page, edit }: { view: ScheduleSetupView; page: HaulsPageV
       <p className="border-t border-border px-3 py-2 text-muted-foreground">
         Roads join where they cross, or where one ends within 20 m of another and 3 m of its level. A bench or a lift meets a road within 5 m of its own level. A road open twice has a row for each time. Rolling resistance slows a truck as that much more grade would.
       </p>
-    </BlendCard>
+    </Card>
   );
 }
 
@@ -636,7 +632,7 @@ function Speeds({ view, edit }: { view: ScheduleSetupView; edit: PathEdit }) {
   const box = (row: number, column: string) => <Box value={cellOf(t, row, column)} label={`${column} of speed ${row + 1}`} onCommit={(w) => write((now) => setRow(now, row, { [column]: w }))} />;
   return (
     <>
-      <BlendCard slot="hauls-speeds" title="Speed by grade" small="km/h; uphill above zero, downhill below" flush>
+      <Card slot="hauls-speeds" title="Speed by grade" small="km/h; uphill above zero, downhill below" flush>
         <table className="text-xs">
           <thead>
             <tr className="border-b border-border">
@@ -680,9 +676,9 @@ function Speeds({ view, edit }: { view: ScheduleSetupView; edit: PathEdit }) {
           </PanelButton>
           <span className="min-w-60 flex-1 text-muted-foreground">Between two grades a truck's speed is between theirs; past the steepest, the steepest's.</span>
         </div>
-      </BlendCard>
+      </Card>
       {trucks && fleets.length > 0 && (
-        <BlendCard slot="hauls-set" title="Set to the site" small="a cycle is (travel + fixed minutes) ÷ the site factor" flush>
+        <Card slot="hauls-set" title="Set to the site" small="a cycle is (travel + fixed minutes) ÷ the site factor" flush>
           <table className="text-xs">
             <thead>
               <tr className="border-b border-border">
@@ -723,7 +719,7 @@ function Speeds({ view, edit }: { view: ScheduleSetupView; edit: PathEdit }) {
               Show the typed times
             </PanelButton>
           </div>
-        </BlendCard>
+        </Card>
       )}
     </>
   );
