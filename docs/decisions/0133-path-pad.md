@@ -187,6 +187,8 @@ PP3 the pad; PP4 sorts, groups and the task list. A PR each.
 
   Driven in the app by `--path-pad`, which types, picks and undoes as a planner would, and timed by `--path-pad time:`. The
   round trip is tested on 4,000 made-up paths (`tests/pathText.test.mjs`).
+  Since 31 December `--path-pad` makes its own schedule on the demo mine (`testdata/synthetic/workflow_demo.py`), not on a
+  copy of a project kept by hand, and any other project is said to be the wrong one.
 
   Set beside the prototype: the same lines, chips, rail and words after each. The pad is under the pit, as the Equipment page
   has it (0132), not beside it; and the dates a line is dug came with PP4's tasks in order.
