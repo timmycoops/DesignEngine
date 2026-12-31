@@ -23,7 +23,7 @@ const PICKED: [(&str, &[&str], &[&str]); 17] = [
     ("trucks", &["trucks", "waste", "coal", "fixed minutes", "site factor"], &["fleet", "from"]),
     ("cycles", &["minutes"], &["process", "unit", "where", "from", "to"]),
     ("tips", &["from", "to", "pick", "swell"], &["process", "where", "dumps"]),
-    ("releases", &["lag", "from"], &["dump", "after", "process", "after dump"]),
+    ("releases", &["lag", "from", "up"], &["ramp", "dump", "after", "process", "after dump"]),
     ("roads", &["limit", "resistance", "from", "to"], &["road", "from"]),
     ("speeds", &["loaded", "empty"], &["fleet", "grade"]),
     ("costs", &["rate"], &["cost", "who", "process", "where"]),

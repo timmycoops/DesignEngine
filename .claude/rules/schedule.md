@@ -94,7 +94,8 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   nowhere to tip stands (`stood`) until there is, and what's left with no room says so and stops nothing else. A line falls
   through to the next that fits, so the order of the lines is the fill order; places are paired by name (`strip: same`), never by distance.
   A cycle time may name a `dump`, an optional column, and `shortest` goes by it. Only the dumps' columns the tables name, and `room`, are
-  worked out before a run. Its second table, `dumps filled` (`DUMPS_TABLE`), is made, revised and taken away with the run.
+  worked out before a run. A releases row with a `ramp` keeps a ramp in the dumps (`dumps/ramps.rs`, 0142): the pit's code on the dumps turned
+  over, so change `ramps.rs` for both. Room over the last ramp is never filled: count room by `holds_ever`, never by `room`. Its second table, `dumps filled` (`DUMPS_TABLE`), is made, revised and taken away with the run.
 - **Cases and levers** (`schedule_cases.rs`, `schedule_case_rows.rs`, 0137; the scenario's own, `CASE_PARTS`, made when asked for, and
   neither marks a run as old). A change is made in a copy of the setup's tables, then checked and run as any setup is
   (`SetupCache::check_changed`), so a case equals the scenario with it typed in, to the last digit: a new part, column or setting must

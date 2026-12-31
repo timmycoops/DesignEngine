@@ -409,7 +409,7 @@ fn dug() -> (Session, ObjectId) {
     s.run("schedule.set", json!({ "schedule": id, "parts": { "dumps": d } })).unwrap();
     let (tips, releases) = (named(&s, "Base where waste goes"), named(&s, "Base dump releases"));
     rows(&mut s, tips, &["process", "where", "dumps", "from", "to", "pick", "swell", "note"], &[&["Waste dig"]]);
-    rows(&mut s, releases, &["dump", "after", "process", "after dump", "lag", "from", "note"], &[&["strip: S2", "strip: same"]]);
+    rows(&mut s, releases, &["dump", "after", "process", "after dump", "lag", "from", "ramp", "up", "note"], &[&["strip: S2", "strip: same"]]);
     solids(&mut s, &[
         ("P1", "Pit", 10.0, "strip=S1, block=B1"),
         ("P2", "Pit", 10.0, "strip=S2, block=B1"),

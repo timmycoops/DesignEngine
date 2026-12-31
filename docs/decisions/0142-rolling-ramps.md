@@ -113,6 +113,18 @@ It's shown twice: on the check, dug as early as it's released, and on the run, b
   - **The Hauls page** has the ramp as a leg of its own (`Rolling ramp, up 10.0 %`, then `Over the ground`), drawn on the pit with the rest. Where a digger could tip, and the run
     against the best, work the pit out again from the run's own dates and come to the cycle the run used.
   - Nothing in the file changes, and no road has to be drawn for the ramp. A schedule with a ramp and roads changes when it's next run.
+- **RR5, a ramp up the dumps** (31 December 2026, branch `schedule/ramp-dumps`; `dumps/ramps.rs`): the pit's ramp turned over, worked out by the same code with the
+  lifts counted from the bottom and the heights turned over.
+  - **A row of Dump releases** with two new columns: `ramp`, its name, and `up`, its way up, in the words `down` takes (`blocks 1 to 7`; `blocks 5 to 2, then back 3 to 5`;
+    `from block 1 east, at 10 %`). `dump` keeps it to dumps and strips. A ramp's row waits for nothing else: a release goes on a row of its own.
+  - **What it leaves open.** Each strip is filled a lift higher at each block along the ramp. The room over it opens once the next strip, in the dumps table's order, is
+    filled to the same lift, so the ramp is buried as the dump moves on. The last strip's stays: its room is taken off what the dumps hold, and said.
+  - **Other releases leave the ramp's room out**, or a strip that waits for the one before it to be full would wait for ever.
+  - **It needs a strip, a block and a lift level**, in that order, the last three of the dumps table's.
+  - **A way up is looked for, never enforced**: the run says how many dump blocks were tipped in with none, and that a release with `strip: same; lift: -1` fills each strip a lift at
+    a time, which is what keeps blocks side by side from getting too far apart.
+  - The Dumps page has **Ramps up the dumps** under its releases, with what each leaves open and its grade, and **+ Ramp** starts one that fits. A case may change its way up.
+  - The file version moves from 26 to 27, as an older build would refuse the columns.
 
 Tests, by hand, pieces and links exact: two strips of three blocks and benches (3 pieces standing, release steps 3, 5, 3, 2, 2); the mine the plan was
 drawn on (126 pieces and 3,066 links, 252 with two ramps); 10 % the same as a bench a block at 10 m over 100 m, and 5 % a bench every two; more than 40 straight
@@ -147,9 +159,18 @@ Timed on 139,315 pieces, 50 strips of 40 blocks and 70 benches of 2 m with a 10 
 (the ramp's own links, as below), and a run takes 16.6 s against 8.4 s for the same mine with no ramp and a road at every block, half of it asking after every dump. The first go took 38 s: a way up now adds up kept
 minutes between blocks, and a piece dug works out again only those beside it. The large mine with roads and no ramp is as it was (2.7 and 5.3 s).
 
+RR5, by hand, hours to a billionth: two strips of three blocks and three lifts, all fifteen fills in order with their hours, the ramp's room opening at 110 and 130 h and 30,000 m³ of the last one's
+never; the same with each strip waiting for the one before; lifts of unequal height at a grade; one dump of two; a switchback; two diggers on four strips of eight blocks, four ramps, every load with a way up. For
+nine ways to write a ramp on two sets of heights, what's left open is what the pit's ramp leaves standing turned over, piece for piece. Through the commands on solids, a pit and a dump that just fit each other
+fill to the last cube, a solid deleted is read again, and a case that moves the ramp is the scenario written so, to the last digit. The screen check builds a dump of 160 blocks beside its pit and finds by the
+fill dates that nothing is tipped over a ramp before the next strip is as high.
+Timed on 10,000 dump blocks in 100 strips and 280,000 tasks, ten diggers: checked in 2.0 s and run in 0.93 s with a ramp in every strip, 2.0 and 0.96 s without.
+
 Known limits: a switchback that starts part way along a strip leaves everything behind its start standing until the next strip is dug, as its
 way back runs under there. On that made-up mine a turned ramp in the middle warns of 9,914 pieces,
 as its overburden is one piece up to 120 m thick and is a wall beside a block not dug yet.
+Up the dumps, strips are buried in the order of the dumps table, with no word to turn it round. A dump block no waste line names is never filled, so the ramp's room in the strip before it may never open.
+Where a ramp moves from one strip to the next the wedge between them isn't counted. A load's cycle time to a dump goes by the roads to it as before, not up the dump's ramp, which isn't drawn on the pit in a colour of its own.
 A haul up a ramp has no speed limit or rolling resistance of its own: the truck speeds for its grade are all there is. It goes by the middles of the blocks, so a ramp's bends and
 the width of a road aren't in it. A load keeps the way that stood as its digging started. Coal's cycle times are still typed.
 A ramp with no line along the strip beside it makes many more links there (3.2 million, a check of 7.6 s), as each piece waits for every block it's behind.

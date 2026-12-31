@@ -67,6 +67,8 @@ pub struct SetupTables<'a> {
     pub ground: Option<&'a Arc<Ground>>,
     /// Where the leaves' solids are along their strips, for a rolling ramp (0142), if it has one.
     pub strips: Option<&'a Arc<StripGround>>,
+    /// The same for the dump blocks', for a ramp up the dumps.
+    pub dump_strips: Option<&'a Arc<StripGround>>,
 }
 
 /// The part of the setup a check line is about.
@@ -550,7 +552,7 @@ impl CheckBase {
         let tips = s.tips.filter(|t| t.rows() > 0);
         let dumps = match (s.dumps, tips, &processes, &plan, &fleet, &calendars) {
             (Some(dumps), Some(tips), Ok((_, off, _)), Ok(plan), Ok(fleet), Ok(cals)) => {
-                let tables = DumpTables { dumps, tips, releases: s.releases, processes: s.processes };
+                let tables = DumpTables { dumps, tips, releases: s.releases, processes: s.processes, strips: s.dump_strips.map(|g| g.as_ref()) };
                 Some(Dumps::read(tables, table, plan, off, first_day(fleet, cals)).map(Arc::new))
             }
             _ => None,
@@ -793,7 +795,7 @@ mod tests {
     fn the_check_says_what_stops_a_run_and_what_it_only_notes() {
         let t = strip_table(2, 3);
         let (p, r, e, c, d) = (processes("Scheduled\\Coal\\tonnes"), rates("strip: 1"), equipment(), calendars(), downtime("Fleet"));
-        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: None };
+        let s = SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: None, dump_strips: None };
         let check = check(s);
         let said = |title: &str| check.lines.iter().find(|l| l.title == title).unwrap().clone();
         assert!(said("Every process is linked to a field").said.ends_with("(Charge switched off)"));
@@ -816,16 +818,16 @@ mod tests {
     fn a_process_not_linked_or_a_stray_name_is_said_and_the_rest_wait() {
         let t = strip_table(1, 2);
         let (p, r, e, c, d) = (processes(""), rates(""), equipment(), calendars(), downtime("Fleet"));
-        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: None });
+        let check = check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: None, dump_strips: None });
         assert_eq!(check.lines[0].said, "Coal dig isn't linked to a field.");
         assert!(check.lines.iter().skip(2).all(|l| l.said == "waits for the lines above"));
         assert!(check.prepared.is_none());
 
         let (p, d) = (processes("Scheduled\\Coal\\tonnes"), downtime("Fleeet"));
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: Some(&d), dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: None, dump_strips: None });
         assert_eq!((check.lines[1].part, check.lines[1].said.as_str()), (Part::Downtime, "downtime names Fleeet, no calendar, class or unit."));
         let p = processes("Seam");
-        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: None });
+        let check = super::check(SetupTables { table: &t, processes: &p, rates: &r, paths: None, sorts: None, equipment: Some(&e), calendars: &c, downtime: None, dependencies: None, sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: None, dump_strips: None });
         assert_eq!(check.lines[0].said, "Coal dig: Seam holds words, not quantities.");
     }
 }

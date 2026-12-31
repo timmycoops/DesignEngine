@@ -1,7 +1,7 @@
 // The sums behind the Dumps page (decision 0139, DH2), each worked by hand. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addRelease, addTip, blocksShown, blockWords, choicesWords, dayOf, dumpPeriods, dumpRows, dumpsLead, lineWords, moveRow, releaseWords, roomWords, stoodRows, tightest } from '../src/panels/dumpSums.ts';
+import { addRamp, addRelease, addTip, blocksShown, blockWords, choicesWords, dayOf, dumpPeriods, dumpRows, dumpsLead, lineWords, moveRow, rampUpWords, releaseWords, roomWords, stoodRows, tightest } from '../src/panels/dumpSums.ts';
 import { wordsOf } from '../src/panels/truckSums.ts';
 
 /** Two dumps over three months: 100, 200 and 100 BCM at 1.25, with 500, 100 and 300 m³ open at each month's end. */
@@ -88,6 +88,7 @@ test('what a line sends, a release opens, and the room against the need', () => 
   const page = { room: 1000, blocks: 3, room_field: 'Room', needs: 500 };
   assert.match(wordsOf(roomWords(page)), /makes 500 m³\.$/);
   assert.match(wordsOf(roomWords({ ...page, needs: 1200 })), /200 more than they hold/);
+  assert.match(wordsOf(roomWords({ ...page, over_ramps: 300 })), /\(Room\), beside 300 m³ left open over the last ramps\. What's sent/);
 });
 
 test('the rows an edit writes', () => {
@@ -99,4 +100,15 @@ test('the rows an edit writes', () => {
   const releases = { columns: ['dump', 'after', 'lag'].map((name) => ({ name })), rows: [] };
   assert.deepEqual(addRelease(releases, { level: 'strip', dumps: 'strip: S1-S3' }), [['strip: S1-S3', 'strip: same', '']]);
   assert.deepEqual(addRelease(releases, null), [['', '', '']]);
+  // A ramp takes the first number no other has.
+  const ramps = { columns: ['dump', 'ramp', 'up'].map((name) => ({ name })), rows: [['', 'Ramp 1', 'blocks 1 to 3']] };
+  assert.deepEqual(addRamp(ramps, 'blocks 1 to 7')[1], ['', 'Ramp 2', 'blocks 1 to 7']);
+  assert.deepEqual(addRamp({ ...ramps, rows: [] }, 'blocks 1 to 7'), [['', 'Ramp 1', 'blocks 1 to 7']]);
+});
+
+test('what a ramp up the dumps leaves open', () => {
+  const r = { strips: 3, pieces: 9, stays: 3, grade: 10, on: 'S1', step: 10, filled: 0, doubled: null };
+  assert.equal(rampUpWords(r), '9 dump blocks left open in 3 strips, 10 % at its steepest. 3 over the last stay open');
+  assert.equal(rampUpWords({ ...r, strips: 1, pieces: 1, stays: 1, grade: null, filled: 1 }), '1 dump block left open in 1 strip. 1 over the last stays open. 1 strip without a block it names');
+  assert.equal(rampUpWords(null), '');
 });

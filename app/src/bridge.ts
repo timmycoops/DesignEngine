@@ -1446,9 +1446,13 @@ export interface DumpsPageView {
   /** Waste no line sends anywhere, and where in filter words. */
   unsent: { process: string; tasks: number; bcm: number; place: string | null }[];
   /** What each releases row opens and waits for, the first few places in words. */
-  releases: { row: number; blocks: number; tasks: number; dumps: number; places: number; said: [string, string][] }[];
+  releases: { row: number; blocks: number; tasks: number; dumps: number; places: number; said: [string, string][]; ramp: RampFigures | null }[];
   /** Dump blocks no release holds. */
   unheld: number;
+  /** The m³ of room over the last ramps, never filled, and a way up for a new ramp that fits these dumps (0142); none where they have
+   * no strips of blocks of lifts. */
+  over_ramps: number;
+  ramp_up: string | null;
   /** The dumps with a place of their own name in the pit, for a release to pair: which, empty for every one. */
   pairs: { level: string; dumps: string } | null;
   run: DumpsRunView | null;

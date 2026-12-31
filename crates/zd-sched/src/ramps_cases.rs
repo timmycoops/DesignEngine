@@ -535,7 +535,7 @@ fn with_setup<T>(t: &Table, wh: &str, down: &str, ground: Option<StripGround>, t
     let deps = table(vec![text("rule", &["down the stack", "rolling ramp"]), text("where", &["", wh]), text("ramp", &["", "West"]), text("down", &["", down])]);
     let none = Table::default();
     let ground = ground.map(Arc::new);
-    then(SetupTables { table: t, processes: &processes, rates: &none, paths: None, sorts: None, equipment: None, calendars: &none, downtime: None, dependencies: Some(&deps), sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: ground.as_ref() })
+    then(SetupTables { table: t, processes: &processes, rates: &none, paths: None, sorts: None, equipment: None, calendars: &none, downtime: None, dependencies: Some(&deps), sets: None, names: None, groups: None, places: None, params: None, trucks: None, cycles: None, truck_limit: false, truck_share: Default::default(), dumps: None, tips: None, releases: None, roads: None, speeds: None, ground: None, strips: ground.as_ref(), dump_strips: None })
 }
 
 fn fits(starts: &[RampStart], other_way: bool) -> Vec<(String, String, usize)> {

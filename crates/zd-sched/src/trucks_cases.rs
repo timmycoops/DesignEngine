@@ -58,6 +58,11 @@ pub(crate) struct Case {
     /// The dependencies as a whole table, in place of `rules`, and where the leaves are along their strips.
     pub lines: Option<Table>,
     pub strips: Option<std::sync::Arc<crate::StripGround>>,
+    /// Ramps up the dumps (0142): `dump, ramp, up`, a releases row each after those above, or on the first of them; and
+    /// where the dump blocks are along their strips.
+    pub ramps: Vec<[&'static str; 3]>,
+    pub same_row: bool,
+    pub dump_strips: Option<std::sync::Arc<crate::StripGround>>,
 }
 
 pub(crate) fn words<const N: usize>(names: [&str; N], numbers: &[&str], rows: &[[&'static str; N]]) -> Table {
@@ -113,6 +118,9 @@ pub(crate) fn case(of: &[(f64, f64)], trucks: &'static str) -> Case {
         fixed: Vec::new(),
         lines: None,
         strips: None,
+        ramps: Vec::new(),
+        same_row: false,
+        dump_strips: None,
     }
 }
 
@@ -156,7 +164,14 @@ impl Case {
         let rows: Vec<[&str; 6]> = self.paths.iter().map(|&[a, b, c, d, e]| [a, b, c, d, e, ""]).chain(self.deadheads.iter().map(|&[a, b, d]| [a, b, "", "", "", d])).collect();
         let paths = words(["unit", "line", "process", "place", "advance", "deadhead"], &["line"], &rows);
         let tips = words(["process", "where", "dumps", "from", "to", "pick", "swell"], &["swell"], &self.tips);
-        let releases = words(["dump", "after", "process", "after dump", "lag", "from"], &[], &self.releases);
+        let mut rows: Vec<[&str; 8]> = self.releases.iter().map(|&[a, b, c, d, e, f]| [a, b, c, d, e, f, "", ""]).collect();
+        for &[dump, ramp, up] in &self.ramps {
+            match rows.first_mut().filter(|_| self.same_row) {
+                Some(r) => [r[0], r[6], r[7]] = [dump, ramp, up],
+                None => rows.push([dump, "", "", "", "", "", ramp, up]),
+            }
+        }
+        let releases = words(["dump", "after", "process", "after dump", "lag", "from", "ramp", "up"], &[], &rows);
         let calendars = words(["calendar", "from", "hours", "availability"], &["hours"], &self.calendars);
         // Only every unit's own calendar where there are several: the site's.
         let equipment = if self.calendars.iter().any(|c| c[0] != "Site") {
@@ -168,7 +183,7 @@ impl Case {
         };
         let downtime = words(["who", "from", "to"], &[], &self.downtime);
         let rules = words(["rule", "lag", "where"], &[], &self.rules);
-        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: Some(&paths).filter(|_| !self.paths.is_empty()), sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: self.lines.as_ref().or(Some(&rules).filter(|_| !self.rules.is_empty())), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles).filter(|_| self.roads.is_empty() || !self.cycles.is_empty()), truck_limit: self.limit, truck_share: self.share, dumps: self.dumps.as_ref(), tips: Some(&tips), releases: Some(&releases), roads: Some(&roads).filter(|_| !self.roads.is_empty()), speeds: Some(&speeds).filter(|_| !self.speeds.is_empty()), ground: self.ground.as_ref(), strips: self.strips.as_ref() })
+        check(SetupTables { table: &self.scheduled, processes: &processes, rates: &rates, paths: Some(&paths).filter(|_| !self.paths.is_empty()), sorts: None, equipment: Some(&equipment), calendars: &calendars, downtime: Some(&downtime), dependencies: self.lines.as_ref().or(Some(&rules).filter(|_| !self.rules.is_empty())), sets: None, names: None, groups: None, places: None, params: None, trucks: Some(&trucks), cycles: Some(&cycles).filter(|_| self.roads.is_empty() || !self.cycles.is_empty()), truck_limit: self.limit, truck_share: self.share, dumps: self.dumps.as_ref(), tips: Some(&tips), releases: Some(&releases), roads: Some(&roads).filter(|_| !self.roads.is_empty()), speeds: Some(&speeds).filter(|_| !self.speeds.is_empty()), ground: self.ground.as_ref(), strips: self.strips.as_ref(), dump_strips: self.dump_strips.as_ref() })
     }
 
     pub fn run(&self) -> Ran {

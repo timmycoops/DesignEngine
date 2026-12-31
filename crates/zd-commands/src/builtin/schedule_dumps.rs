@@ -17,7 +17,7 @@ use super::schedule::{DUMPS_TABLE, NOWHERE_ATTRIBUTE};
 use super::schedule_held::SetupCache;
 use super::schedule_path_tasks::{Dug, changed_since};
 use super::schedule_results::{RunRead, numbers, output_of, result_tables, run_read, words};
-use super::schedule_setup::{checked_as_is, checked_setup, table_solids};
+use super::schedule_setup::{RampLineView, checked_as_is, checked_setup, table_solids};
 
 /// Dumps drawn apart, the rest together: as many as can be told apart by colour.
 const GROUPS: usize = 5;
@@ -42,6 +42,10 @@ pub struct DumpsPageView {
     pub releases: Vec<DumpReleaseView>,
     /// Dump blocks no release holds.
     pub unheld: usize,
+    /// The cubes of room over the last ramps, never filled; and a way up for a new ramp that fits these dumps, none where they have
+    /// no strips of blocks of lifts or too few blocks for a lift each.
+    pub over_ramps: f64,
+    pub ramp_up: Option<String>,
     /// The dumps with a place of their own name in the pit, for a release to pair; none where there are none.
     pub pairs: Option<DumpPairs>,
     pub run: Option<DumpsRunView>,
@@ -125,6 +129,8 @@ pub struct DumpReleaseView {
     pub places: usize,
     /// The first few places it opens, and what each waits for.
     pub said: Vec<(String, String)>,
+    /// What it leaves open where it's a ramp up the dumps (0142).
+    pub ramp: Option<RampLineView>,
 }
 
 /// What the last run did with its dumps.
@@ -338,8 +344,10 @@ pub fn schedule_dumps_page(held: &SetupCache, project: &Project, id: ObjectId) -
         needs,
         lines: d.line_fits(plan).into_iter().map(|l| TipLineView { row: l.row, tasks: l.tasks, first: l.first, bcm: l.bcm, loose: l.loose, blocks: l.blocks, room: l.room }).collect(),
         unsent: unsent.collect(),
-        releases: d.release_opens(plan, PLACES).into_iter().map(|r| DumpReleaseView { row: r.row, blocks: r.blocks, tasks: r.tasks, dumps: r.dumps, places: r.places, said: r.said }).collect(),
+        releases: d.release_opens(plan, PLACES).into_iter().map(|r| DumpReleaseView { row: r.row, blocks: r.blocks, tasks: r.tasks, dumps: r.dumps, places: r.places, ramp: d.ramps().lines.iter().find(|l| l.rule == r.row).map(RampLineView::from), said: r.said }).collect(),
         unheld: d.unheld(),
+        over_ramps: d.over_ramps(),
+        ramp_up: dumps_table(project, o).and_then(zd_sched::dumps::ramp_that_fits),
         pairs: dumps_table(project, o).and_then(|dumps| pairs(&t, dumps)),
         run,
         stale,

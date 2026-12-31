@@ -504,6 +504,7 @@ pub(crate) struct Given<'a> {
     pub ground: Option<&'a Arc<zd_sched::roads::Ground>>,
     /// Where the leaves' solids are along their strips, for a rolling ramp (0142).
     pub strips: Option<&'a Arc<zd_sched::StripGround>>,
+    pub dump_strips: Option<&'a Arc<zd_sched::StripGround>>,
     pub truck_limit: bool,
     pub truck_share: TruckShare,
 }
@@ -582,7 +583,7 @@ pub(crate) struct Worked {
     cycles: Option<Table>,
     dumps: Option<Table>,
     tips: Option<Table>,
-    releases: Option<Table>,
+    pub(super) releases: Option<Table>,
     pub roads: Option<Table>,
     speeds: Option<Table>,
     pub said: Vec<String>,
@@ -614,6 +615,7 @@ impl Worked {
             speeds: self.speeds.as_ref().or(g.speeds),
             ground: g.ground,
             strips: g.strips,
+            dump_strips: g.dump_strips,
             truck_limit: g.truck_limit,
             truck_share: g.truck_share,
         }
@@ -780,7 +782,7 @@ impl Command for RunSchedule {
                 Field::object("cycles", ObjectKind::Table, "Cycle times, if any (0136): unit (or class), process, where, from, to, minutes (or a field of the table): a truck's whole cycle, the first row that fits; processes say what they load in `truck load` (waste, coal or no), equipment the fleet a unit loads in `truck fleet` and its place in line in `truck priority`; `dump` where a time is for waste to one dump (0139)"),
                 Field::object("dumps", ObjectKind::Table, "Dumps, if any (0139): a table of dump blocks, its levels their names, each block's room in `room` or its volume, filled in the table's order from the bottom lift up"),
                 Field::object("tips", ObjectKind::Table, "What goes to the dumps (0139): process, where, dumps, from, to, pick (shortest, order or low to low), swell, note; a line a row, the first that takes the waste and has room going first; waste no line names isn't followed"),
-                Field::object("releases", ObjectKind::Table, "What opens a dump (0139): dump, after (a place in the scheduled table, `strip: same` or `strip: +1` counted from the dump's own), process, after dump, lag, from, note; every row that fits a dump must be met"),
+                Field::object("releases", ObjectKind::Table, "What opens a dump (0139): dump, after (a place in the scheduled table, `strip: same` or `strip: +1` counted from the dump's own), process, after dump, lag, from, ramp, up, note; every row that fits a dump must be met. A row with a ramp keeps one in the dumps instead (0142): its name in `ramp`, its way up in `up` (`blocks 1 to 7`, `blocks 5 to 2, then back 3 to 5`, `from block 1 east, at 10 %`), for the dumps and strips in `dump`"),
                 Field::object("roads", ObjectKind::Table, "Roads, if any (0139): road (a string's name), from, to (the days it's open), limit (km/h), resistance (rolling, %): with the speeds, a waste load's cycle time to a dump is worked out by the quickest way there loaded and back empty; a typed cycle time still wins"),
                 Field::object("speeds", ObjectKind::Table, "Truck speeds, if any (0139): fleet (empty, every one), grade (%, down below zero), loaded, empty (km/h), a row a grade; the trucks table gives each fleet its fixed minutes and site factor"),
             ],
@@ -1003,7 +1005,7 @@ fn dumps_said(d: &zd_sched::Dumps, done: &zd_sched::Sequenced, ready: &zd_sched:
     if done.fills.is_empty() {
         return Vec::new();
     }
-    let (room, loose): (f64, f64) = (d.room.iter().sum(), done.fills.iter().map(|f| f.loose).sum());
+    let (room, loose): (f64, f64) = (d.needs(&ready.plan).1, done.fills.iter().map(|f| f.loose).sum());
     let used = done.fills.iter().filter(|f| f.first.is_some()).count();
     let mut lines = vec![format!("Dumps: {} m³ tipped in {} of {} dump blocks, {:.0} % of their {} m³", amount(loose), amount(used as f64), amount(d.room.len() as f64), if room > 0.0 { loose / room * 100.0 } else { 0.0 }, amount(room))];
     for (u, unit) in ready.fleet.units.iter().enumerate() {
@@ -1011,6 +1013,11 @@ fn dumps_said(d: &zd_sched::Dumps, done: &zd_sched::Sequenced, ready: &zd_sched:
         if stood > 0.0 {
             lines.push(format!("{}: stood {} operating hours with nowhere to tip", unit.name, amount(stood)));
         }
+    }
+    if d.ramps().any() {
+        let stuck = d.no_way_up(&done.fills);
+        let first = stuck.first().and_then(|&b| done.fills[b].first).map_or_else(String::new, |h| format!(" The first was on {}.", when(ready.line.at(h))));
+        lines.push(format!("A way up the dumps for trucks: {}{first}", d.no_way_up_said(&stuck)));
     }
     if let Some(&first) = done.nowhere.first() {
         let what = ready.plan.task_words(first);

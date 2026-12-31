@@ -105,6 +105,8 @@ table with no room, and a swell or a lag that isn't a number. It also says how m
     Where nothing says coal, coal held in m³ still goes with the waste, and the check lists it by name.
   - A run that stops with nowhere to tip says that, where it said no unit could finish the tasks in its hours.
 
+  A ramp up the dumps, a row of the releases, came later: `0142-rolling-ramps.md`, RR5.
+
   Known limits: the part of its room filled is shown as the same part of its height, so a dump that narrows as it rises looks lower than
   it is; a click on a part-filled dump finds its whole solid, as one on a part-dug block does; a layer holding both pit blocks and
   dumps plays as pit, its dumps standing whole, so keep dumps on a layer of their own.
