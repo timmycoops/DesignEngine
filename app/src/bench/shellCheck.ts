@@ -271,7 +271,7 @@ export async function checkShell(
     const runOnTop = !!document.querySelector('[data-slot="ribbon"] [data-slot="case-run"]');
     const toolRowAway = !shownEl(document.querySelector('[data-slot="tool-row"]'));
     expect(
-      'the Tables side: its front screen of tables with + New table and Library, each opening in the middle, no Run on the top row (each table runs from its ribbon), no row of tools',
+      'the Tables side: its front screen of tables with + New table and Library, each opening in the middle, no Run until a table is open, none of the tools of Design',
       frontScreen.new_table && frontScreen.library && frontScreen.no_list && tablesWhole && !runOnTop && toolRowAway && Object.entries(itemsOpened).every(([s, o]) => (s === 'case' && frontScreen.rows === 0 ? o.startsWith('home:') && frontScreen.none_said : o.startsWith(`${s}:`) && !o.endsWith(':'))),
       { front: frontScreen, opened: itemsOpened, filling_the_window: tablesWhole, run_on_top: runOnTop, tool_row_away: toolRowAway },
     );
@@ -289,7 +289,7 @@ export async function checkShell(
     // back; and Tables asked for while it's out brings it back filling the window.
     const tablesWhere = () => api.getPanel('tables')?.group.api.location.type ?? '';
     const tablesPage = () => api.getPanel('tables')?.group.element.ownerDocument ?? null;
-    const popButton = () => [...(tablesPage()?.querySelectorAll<HTMLElement>('[data-slot="tables-pop"]') ?? [])].find((e) => e.getClientRects().length > 0) ?? null;
+    const popButton = () => [...(tablesPage()?.querySelectorAll<HTMLElement>('[data-slot="tables-pop"], [data-slot="ribbon-pop"]') ?? [])].find((e) => e.getClientRects().length > 0) ?? null;
     await goSide('tables');
     popButton()?.click();
     for (let k = 0; k < 100 && tablesWhere() !== 'popout'; k++) await wait(100);
@@ -426,7 +426,7 @@ export async function checkShell(
     const stageTabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"][data-stage]')];
     const stageNow = () => document.querySelector<HTMLElement>('[role="tab"][data-stage][aria-selected="true"]')?.dataset.stage ?? '';
     const ribbonHeight = Math.round(ribbon?.getBoundingClientRect().height ?? 0);
-    expect('the ribbon is a tab a stage over a row of tools, 68 px high', stageTabs.map((t) => t.textContent?.trim()).join(' · ') === STAGES.map((st) => st.title).join(' · ') && ribbonHeight === 68, {
+    expect('the frame is a tab a stage over a row of tools, two bars of 40 px and its rule', stageTabs.map((t) => t.textContent?.trim()).join(' · ') === STAGES.map((st) => st.title).join(' · ') && ribbonHeight === 81, {
       tabs: stageTabs.map((t) => t.textContent?.trim()),
       height: ribbonHeight,
     });

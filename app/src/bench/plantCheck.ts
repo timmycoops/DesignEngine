@@ -30,8 +30,8 @@ const q = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySe
 const words = (sel: string) => q(sel)?.textContent?.trim() ?? '';
 const sheet = () => q('[data-slot="plant-sheet"]');
 // Whether its numbers are up to date, as said on its tab, and in Design's own panel of it, which waits out of sight (0133).
-const dateOnTab = () => words('[data-slot="tables-item-view"] [data-slot="table-date"]');
-const dateOnDesign = () => [...document.querySelectorAll('[data-slot="table-date"]')].find((e) => !e.closest('[data-slot="tables-item-view"]'))?.textContent?.trim() ?? '';
+const dateOnTab = () => words('[data-slot="table-bar"] [data-slot="table-date"]');
+const dateOnDesign = () => [...document.querySelectorAll('[data-slot="table-date"]')].find((e) => !e.closest('[data-slot="table-bar"]'))?.textContent?.trim() ?? '';
 const press = async (sel: string) => (await until(() => q<HTMLButtonElement>(`${sel}:not(:disabled)`)))?.click();
 const rows = () => [...document.querySelectorAll<HTMLElement>('[data-slot="plant-density"]')].map((r) => r.dataset.density);
 

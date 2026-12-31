@@ -1,10 +1,12 @@
 import { type DockviewApi, DockviewDefaultTab, type DockviewReadyEvent, DockviewReact, type IDockviewPanelHeaderProps, type IDockviewPanelProps, type SerializedDockview, themeDark, themeLight } from 'dockview-react';
 import { BookOpen, PictureInPicture2, Plus, SquareArrowOutUpRight } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ObjectMenu, PanelButton, refused, SAID_CLASS, type Said, SaidLine } from '@/design-system/kit';
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ObjectMenu, refused, SAID_CLASS, type Said, SaidLine } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type CaseHeadline, type ObjectSummary, setTableTabs, type TableListed, tablesList, tableTabs } from '@/bridge';
 import { useWorkspace } from '@/workspace/context';
+import { FrameTools, FrameTop } from '@/workspace/Frame';
+import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { useLook } from '@/workspace/useLook';
 import { OnTables } from '@/workspace/WhileShown';
 import { closeTab, forgetPick, homeNow, isLibraryItem, itemNow, lastRunWords, LIBRARY_PREFIX, libraryRows, type ListRow, madeFromWords, nameOnOpen, onItem, openHome, openHomeTab, openItem, popBack, popOut, poppedNow, setTabs, tabsNow, tableViewOf } from '@/workspace/tablesSide';
@@ -14,11 +16,12 @@ import { useGoneNames } from './goneNames';
 import { Parameters } from './ParametersPanel';
 import { ReservesCasePanel } from './ReservesCasePanel';
 import { ReservesTable } from './ReservesTablePanel';
+import { RibbonButton, RibbonGroup } from './TableRibbon';
 import { LibraryFileLine, LibraryItemView, TableForms, TableName, useLibraryItems } from './TableItem';
 import { listedChecksWords } from './checks';
 import { listedScheduleWords } from './scheduleReady';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
-import { looksFrom, looksToKeep, onLook } from './tableLook';
+import { looksFrom, looksReading, looksToKeep, onLook } from './tableLook';
 import { revisionsOf } from './objectsOnce';
 
 /** A new script being written, as Parameters names it. */
@@ -95,8 +98,9 @@ function TablesDock() {
   const [api, setApi] = useState<DockviewApi | null>(null);
   const tabs = useSyncExternalStore(onItem, tabsNow);
   const open = useSyncExternalStore(onItem, itemNow);
-  // While the dock is made to match what's open, or laid out from the project, what it says is its own doing.
-  const syncing = useRef(false);
+  // While the dock is made to match what's open, or laid out from the project, what it says is its own doing; so is all of
+  // it until its first layout is read, the Tables tab saying it's in front as it's made.
+  const syncing = useRef(true);
   const [restored, setRestored] = useState<number | null>(null);
   const session = summary?.log.session ?? null;
   const tables = useMemo(() => new Map((summary?.objects ?? []).filter((o) => o.kind === 'table').map((o) => [o.id, o.name])), [summary]);
@@ -124,13 +128,17 @@ function TablesDock() {
   useEffect(() => {
     if (!api || session === null) return;
     let live = true;
+    // A table asked for before its layout is read (the side never shown yet, or a click just after the project opened) stays in front.
+    const first = restored === null;
+    const was = itemNow();
+    if (!first) looksReading();
     void tableTabs()
       .catch(() => null)
       .then((layout) => {
         if (!live) return;
         forgetPick();
         // Each table's look as kept (decision 0121, decision 12), before its tab opens on it.
-        looksFrom(layout && typeof layout === 'object' ? (layout as { looks?: unknown }).looks : null);
+        looksFrom(layout && typeof layout === 'object' ? (layout as { looks?: unknown }).looks : null, (t) => tables.has(t));
         syncing.current = true;
         try {
           if (layout) {
@@ -142,7 +150,10 @@ function TablesDock() {
           } else for (const p of [...api.panels]) if (p.id !== HOME_TAB) p.api.close();
           if (!api.getPanel(HOME_TAB)) addHome(api);
           const ids = api.panels.flatMap((p) => tableOfTab(p.id) ?? []);
-          setTabs(ids, tableOfTab(api.activePanel?.id ?? ''));
+          const now = itemNow();
+          const asked = (first || now !== was) && now.section === 'case' && now.id && tables.has(now.id) ? now.id : null;
+          if (asked) setTabs(ids.includes(asked) ? ids : [...ids, asked], asked);
+          else setTabs(ids, tableOfTab(api.activePanel?.id ?? ''));
         } finally {
           syncing.current = false;
         }
@@ -179,6 +190,20 @@ function TablesDock() {
       syncing.current = false;
     }
   }, [api, tabs, open, namesKey, restored]);
+
+  // One table open, or none: no strip of tabs over it, its name being in the frame and All tables the way back (decision
+  // 0144). A second table open, or tabs side by side, brings the strip.
+  const oneUp = tabs.length < 2;
+  useEffect(() => {
+    if (!api || restored !== session) return;
+    const strips = () => {
+      const hidden = oneUp && api.groups.length === 1;
+      for (const g of api.groups) if (g.header.hidden !== hidden) g.header.hidden = hidden;
+    };
+    strips();
+    const moved = api.onDidLayoutChange(strips);
+    return () => moved.dispose();
+  }, [api, restored, session, oneUp]);
 
   // Kept with the project a moment after the layout changes (display state: saved with it, never a revision).
   useEffect(() => {
@@ -223,7 +248,16 @@ function HomeTab() {
   return (
     <div className="flex h-full min-h-0 flex-col text-xs" data-slot="tables-home-tab" data-section={shows} data-item={id ?? ''}>
       {shows === 'home' && <TablesHome />}
-      {shows === 'dataflows' && <BackLine title="Library" />}
+      {shows === 'dataflows' && (
+        <HomeFrame
+          start={
+            <>
+              <AllTables />
+              <span className="font-semibold">Library</span>
+            </>
+          }
+        />
+      )}
       <div className={cn('flex min-h-0 flex-1', shows === 'home' && 'hidden')}>
         {shows === 'dataflows' && (
           <nav className="flex w-56 shrink-0 flex-col overflow-auto border-r border-border bg-card py-1" aria-label="The library" data-slot="library-list">
@@ -307,16 +341,26 @@ function AllTables() {
   );
 }
 
-/** A page's top line over the front screen: back, its title, and the window button. */
-function BackLine({ title }: { title: string }) {
+/** The Tables tab's own parts in the frame (decision 0144) while it's in front: what the page is, what it makes, and the way to the rest. */
+function HomeFrame({ start, end, children }: { start: ReactNode; end?: ReactNode; children?: ReactNode }) {
+  const side = useSyncExternalStore(onSideChange, sideNow);
+  const popped = useSyncExternalStore(onItem, poppedNow);
+  const open = useSyncExternalStore(onItem, itemNow);
+  if (!popped && (side !== 'tables' || open.section === 'case')) return null;
   return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1.5" data-slot="tables-back-line">
-      <AllTables />
-      <span className="font-semibold">{title}</span>
-      <span className="ml-auto">
-        <WindowButton />
-      </span>
-    </div>
+    <FrameTop inline={popped} slot="tables-home-bar">
+      <FrameTools
+        start={start}
+        end={
+          <>
+            {end}
+            {popped && <WindowButton />}
+          </>
+        }
+      >
+        {children}
+      </FrameTools>
+    </FrameTop>
   );
 }
 
@@ -365,18 +409,20 @@ function TablesHome() {
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-slot="tables-home-page">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-2 py-1.5">
-        <span className="font-semibold">Tables</span>
-        <PanelButton row variant="default" disabled={busy} onClick={() => void newTable()} title="An empty table, opened: add its fields, inputs and steps on it, in any order" data-slot="new-table">
-          <Plus className="size-3" /> New table
-        </PanelButton>
-        <span className="ml-auto flex items-center gap-1">
-          <PanelButton row onClick={() => openItem('dataflows')} title="Standard parameter tables, dataflows and recipes to add to a table; the project's own not yet a table's; and the scripts formulas load" data-slot="library-open">
-            <BookOpen className="size-3" /> Library
-          </PanelButton>
-          <WindowButton />
-        </span>
-      </div>
+      <HomeFrame
+        start={<span className="px-1 font-semibold">Tables</span>}
+        end={
+          <RibbonButton icon={<BookOpen />} onClick={() => openItem('dataflows')} title="Standard parameter tables, dataflows and recipes to add to a table; the project's own not yet a table's; and the scripts formulas load" slot="library-open">
+            Library
+          </RibbonButton>
+        }
+      >
+        <RibbonGroup name="Make">
+          <RibbonButton icon={<Plus />} primary disabled={busy} onClick={() => void newTable()} title="An empty table, opened: add its fields, inputs and steps on it, in any order" slot="new-table">
+            New table
+          </RibbonButton>
+        </RibbonGroup>
+      </HomeFrame>
       <SaidLine said={said} oneLine className="px-2 pt-1" slot="tables-home-said" />
       {error && <div className="px-3 py-2 text-destructive">{error}</div>}
       {tables && tables.length === 0 && (

@@ -11,6 +11,8 @@ import type { Viewport } from '../viewport/Viewport';
 import { openHome, openItem, setTableView } from '../workspace/tablesSide';
 import { closeSheet, openSheet } from '../panels/tableLook';
 import { showPanel } from '../workspace/Workspace';
+import { tablePart } from './tablePart';
+import { lookNow, setLook as setAppLook } from '../viewport/look';
 import { windowPicture } from './windowPicture';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -165,7 +167,7 @@ export async function checkReady(path: string, log: (line: string) => void, show
 
 /**
  * The demo table looks as the prototype does (Tim, 8 December): the tree opens on Pit with no All above it, the
- * breakdown's corner names Pit, the ribbon's buttons each an icon over its words, the Inputs sheet narrow on the right.
+ * breakdown's corner names Pit, its tools one row in the frame, the Inputs sheet narrow on the right.
  */
 async function checkLook(table: string, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
   const panel = `[data-tool-panel="reserves-table"][data-table="${table}"]`;
@@ -176,13 +178,54 @@ async function checkLook(table: string, expect: (what: string, ok: boolean, deta
   const coal = first?.querySelector('[data-slot="reserves-node-coal"]')?.textContent ?? '';
   expect('each node shows its ROM coal beside it, in kilotonnes', /^[\d,]+ kt$/.test(coal) && /ROM coal, kt/.test(q(`${panel} [data-slot="tree-head"]`)?.textContent ?? ''), coal);
   expect('the tree opens on Pit, no All above it, and the breakdown on Pit', firstLabel === 'Pit' && first?.getAttribute('aria-selected') === 'true' && corner === 'Pit', { first: firstLabel, corner });
-  const big = document.querySelectorAll(`${panel} [data-slot="table-ribbon"] [data-ribbon-button]`).length;
-  expect("Home's buttons are the ribbon's big ones: Run, the views, the set-up and the picked node", big >= 12, big);
-  const has = (await until(() => q(`${panel} [data-slot="has-levels"]`)?.textContent, 15_000)) ?? '';
-  expect('the header names its levels top down', /^\d+ levels: pit › strip/.test(has), has);
-  // Home fits a 1600 px window, nothing scrolled off its right (Tim, 8 December, beside the prototype).
-  const row = q(`${panel} [data-slot="table-ribbon-row"]`);
-  expect("Home's ribbon fits the window", !!row && row.scrollWidth <= row.clientWidth + 1, { needs: row?.scrollWidth, has: row?.clientWidth });
+  // The one frame (0144): two bars of 40 px, Run in the first, and the row's groups on it or in More, nothing cut off.
+  const frame = await until(() => q('[data-slot="ribbon"]'), 5_000);
+  const tall = Math.round(frame?.getBoundingClientRect().height ?? 0);
+  expect('the frame is two bars, 81 px with its rule, with Run in it', tall === 81 && !!frame?.querySelector('[data-slot="table-run"]'), tall);
+  tablePart(table, '[data-ribbon-tab="setup"]')?.click();
+  const has = (await until(() => tablePart(table, '[data-slot="has-levels"]')?.textContent, 15_000)) ?? '';
+  expect('Set up names its levels top down', /^\d+ levels: pit › strip/.test(has), has);
+  // Each group's row at this window and a laptop's 1,280 px: nothing cut off, what doesn't fit in More, More opening on it.
+  for (const wide of [0, 1280]) {
+    if (frame) frame.style.width = wide ? `${wide}px` : '';
+    for (const tab of ['home', 'setup', 'analyse', 'share']) {
+      tablePart(table, `[data-ribbon-tab="${tab}"]`)?.click();
+      await wait(300);
+      const row = tablePart(table, '[data-slot="folding-row"]');
+      const edge = row?.getBoundingClientRect().right ?? 0;
+      const groups = [...(row?.querySelectorAll<HTMLElement>('[data-group]') ?? [])];
+      const cut = groups.filter((g) => g.dataset.over === undefined && g.getBoundingClientRect().right > edge + 1).length;
+      const folded = groups.filter((g) => g.dataset.over !== undefined).length;
+      const more = tablePart(table, '[data-slot="frame-more"]');
+      let shown = 0;
+      let covered = 0;
+      if (more) {
+        more.click();
+        await wait(150);
+        const inMore = groups.filter((g) => g.dataset.over !== undefined && g.getClientRects().length > 0);
+        shown = inMore.length;
+        // Every control in More in its own group's room, none under the next group.
+        covered = inMore.filter((g, k) => {
+          const end = inMore[k + 1]?.getBoundingClientRect().top ?? g.getBoundingClientRect().bottom;
+          return [...g.querySelectorAll<HTMLElement>('button, input, select, label')].some((e) => e.getClientRects().length > 0 && e.getBoundingClientRect().bottom > end + 1);
+        }).length;
+        if (tab === 'home') await picture?.(`look-more-${wide || innerWidth}`);
+        more.click();
+        await wait(100);
+      }
+      expect(`${tab}'s row at ${wide || innerWidth} px: nothing cut off, what doesn't fit in More`, groups.length > 0 && cut === 0 && shown === folded && covered === 0 && !!more === folded > 0, { groups: groups.length, folded, covered });
+    }
+    if (frame) frame.style.width = '';
+  }
+  tablePart(table, '[data-ribbon-tab="home"]')?.click();
+  await wait(200);
+  await picture?.('look-home');
+  if (picture) {
+    const look = lookNow();
+    setAppLook(look === 'dark' ? 'light' : 'dark');
+    await picture('look-home-other');
+    setAppLook(look);
+  }
   // Each set-up sheet laid out for its own width, as the prototype has them: a list read down, nothing scrolled sideways.
   for (const sheet of ['levels', 'fields', 'parameters', 'dataflow'] as const) {
     openSheet(table, sheet);
@@ -193,14 +236,14 @@ async function checkLook(table: string, expect: (what: string, ok: boolean, deta
     await picture?.(`look-${sheet}`);
   }
   closeSheet(table);
-  // Base's ribbon left on Analyse, to see the next table open on Home.
-  q(`${panel} [data-ribbon-tab="analyse"]`)?.click();
+  // Base left on Analyse, to see the next table open on Home.
+  tablePart(table, '[data-ribbon-tab="analyse"]')?.click();
   await wait(200);
 }
 
 /**
  * A table just made, nothing in it yet (Tim, 7 December 2026): it says it's empty with + From solids, + By hand and Use a
- * template… in place of a breakdown of nothing; the top row says Run is on its Home tab; Fields opens right beside it,
+ * template… in place of a breakdown of nothing; Run is in the frame; Fields opens right beside it,
  * not at the window's far edge, and says there are no fields yet.
  */
 async function checkEmpty(table: string, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
@@ -210,14 +253,13 @@ async function checkEmpty(table: string, expect: (what: string, ok: boolean, det
   const empty = await until(() => q(`${panel} [data-slot="table-empty"]`), 15_000);
   const buttons = ['empty-add-solids', 'empty-add-hand', 'empty-template'].filter((s) => q(`${panel} [data-slot="${s}"]`));
   expect('an empty table says so, with From solids, By hand and Use a template…', !!empty && buttons.length === 3 && !q(`${panel} [data-slot="reserves-breakdown"]`), { buttons });
-  const top = q('[data-slot="case-run"]')?.textContent ?? '';
-  expect('the top row has no Run of its own: the table runs from its ribbon', !q('[data-slot="ribbon"] [data-slot="case-run"]'), top);
-  expect('a table opens on its Home tab, whatever tab the last one was on', q(`${panel} [data-slot="table-ribbon"]`)?.dataset.tab === 'home', q(`${panel} [data-slot="table-ribbon"]`)?.dataset.tab);
+  expect('Run is in the frame, once, and is the table in front’s', document.querySelectorAll('[data-slot="ribbon"] [data-slot="table-run"]').length === 1 && !!tablePart(table, '[data-slot="table-run"]'));
+  expect('a table opens on its Home tab, whatever tab the last one was on', tablePart(table, '[data-slot="table-ribbon"]')?.dataset.tab === 'home', tablePart(table, '[data-slot="table-ribbon"]')?.dataset.tab);
   expect('a new table opens with no sheet beside it', !q(`[data-slot="table-sheet"][data-table="${table}"]`));
-  q(`${panel} [data-slot="table-bar"] [data-ribbon-tab="setup"]`)?.click();
-  // The ribbon is drawn afresh a moment after its tab opens: the button is taken once it has settled.
+  tablePart(table, '[data-ribbon-tab="setup"]')?.click();
+  // The row is drawn afresh a moment after its group opens: the button is taken once it has settled.
   await wait(400);
-  (await until(() => q(`${panel} [data-slot="open-fields"]`), 5_000))?.click();
+  (await until(() => tablePart(table, '[data-slot="open-fields"]'), 5_000))?.click();
   const none = await until(() => q('[data-slot="table-sheet"][data-sheet="fields"] [data-slot="fields-none"]'), 15_000);
   expect('Fields on it says there are no fields yet', /^No fields yet/.test(none?.textContent ?? ''), none?.textContent);
   // As the prototype has it (Tim, 8 December): the sheet against the right edge, the table filling the rest up to it.

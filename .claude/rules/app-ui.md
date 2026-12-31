@@ -13,18 +13,21 @@ where things live. Workstreams 2 to 4 of 0108 brought it in; 0076's docks below 
 Design. A plan names where its feature goes on this map; a feature that needs a new place
 changes the map here first, in its own decision.
 
-- **The top row, on both sides:** the project menu (New, Open, Save as, Import, Export, Licence, View controls), the
-  Design · Tables · Schedule switch, Undo and Redo, Find a command. On Tables, also the case and **Run**, the one place to run a
-  case.
-- **Design:** the ribbon of five groups (Strings, Walls, Surfaces, Solids, Geology), each tool in one group, with
+- **The frame, on every side** (0144, `workspace/Frame.tsx`): two bars of 40 px. The first: the project menu (New, Open, Save
+  as, Import, Export, Licence, View controls), Save, Undo and Redo, the Design · Tables · Schedule switch, the side's groups
+  (`FrameGroups`), how things stand and **Run** (`FrameRight`, `FrameRun`: the one place to run), Find a command. The second:
+  one row of the group's tools (`FrameTools`). What's in front on a side puts its parts in with `FrameTop`; `inline` draws
+  the same two bars where it stands, in a window of its own or a dock. What a run said goes in the foot (`FrameSaid`), cut to a
+  line, the whole of it on a click. Nothing adds a third bar. Schedule's tabs and Run aren't in it yet.
+- **Design:** five groups (Strings, Walls, Surfaces, Solids, Geology), each tool in one group, with
   Move, Rotate, Mirror and Delete at the end of every row. On the left, the layers, face designs, seam models and
   workflows. In the middle, the view, its view bar, what tools work on at its foot, and documents opened over it (Face
   design, a workflow). On the right, the one tool slot, chosen by the ribbon with no tool list of its own, and
   Properties under it. Under the view, the Objects table and the Run log.
-- **Tables:** no row of tools; one panel filling the window (`TablesSidePanel`, `tables` in `PANELS`), itself a dock
+- **Tables:** one panel filling the window (`TablesSidePanel`, `tables` in `PANELS`), itself a dock
   of tabs (0117, decision 4: a nested `DockviewReact`, ids in `panels/tableTabs.ts`). The Tables tab (fixed, no close)
   holds the front screen, the library and the schedule; a table opened is a tab of its own (`table:<id>`), opened again
-  its tab, each with its own view, parameters, filter and step (per table in `tablesSide.ts`: `tableViewOf`, `paramOf`;
+  its tab (no strip of tabs with only one open), each with its own view, parameters, filter and step (per table in `tablesSide.ts`: `tableViewOf`, `paramOf`;
   pass the table to `setTableView`, `showParam` and `openSettings` from inside a tab). Tabs drag side by side; the
   layout is display state kept with the project (`table_tabs`/`set_table_tabs`, written a moment after it changes,
   read again when another project opens), and goes with the pop-out. Follow the pick across tables: `pickNode` and
@@ -34,8 +37,8 @@ changes the map here first, in its own decision.
   opened with its name ready to type over) at the top, Library at the right. The library
   is a page of its own (`libraryRows`: the dataflows and parameter tables no table owns, the scripts, the library
   file's items, + New script); the Objects table is on Design, not here.
-  A table open is the whole screen (0121, `ReservesTablePanel.tsx`): its header line (‹ All tables, its name renamed in place, what it has, each opening its sheet, Up to date or Out of date, Ready for a schedule), its
-  ribbon (`TableRibbon.tsx`: Home, Set up, Analyse, Share), then the table. How it looks is display state per table in
+  A table open is the whole screen (0121, `ReservesTablePanel.tsx`): its parts in the frame while its tab is in front (Home, Set up, Analyse and Share, `TABLE_GROUPS`; Up to date or Out of date, Ready for a schedule, Run with its ▾;
+  on the row ‹ All tables and its name, renamed in place; what it has, each opening its sheet, on Set up), then the table. How it looks is display state per table in
   `panels/tableLook.ts` (the view, leaves or children across, the total column, the pick, folders, the sort and hidden
   fields, the open sheet and its width), saved with `table_tabs`, never a revision. The views: Breakdown (the default:
   the tree of nodes on the left, fields down in their folders, the pick's leaves or children across, the total last),
@@ -50,11 +53,11 @@ changes the map here first, in its own decision.
   or Isolate), which brings Home forward. Right-click works on everything the table shows (decision 8): one
   `RightClickMenu` from the kit an area, the target read from `data-node`, `data-col`, `data-folder` and the like. Run
   (`panels/tableRun.ts`, the engine's `table_run_steps` a step at a time, one undo) is kept in `panels/tableRuns.ts` by
-  the revisions its records read and wrote; while the table is at that revision the line under the ribbon says what
+  the revisions its records read and wrote; while the table is at that revision the foot says what
   changed, each number shows its difference (`panels/runDiff.ts`, the earlier revision read through
   `reserves_breakdown`'s `revision`), Changed only narrows, and Put it back undoes it. In the table's place only a step
   at a time (`setTableView('recipe')`; `'table'` is the table itself). Use a template…, Take in again…, Copy table…,
-  Save to library… and Add from library… are forms under the ribbon (`TableForms`).
+  Save to library… and Add from library… are forms under the frame (`TableForms`).
   The side also shows a library item, and the Parameters editor for one the Library lists. Each section is an item in `PANELS`
   (`dock: 'item'`), so Find a command and `showPanel` open it there; `params` and `results` stay items, opening in the
   table open. What's open, the table's view and the table the top row runs live in `tablesSide.ts`; an object a table
@@ -174,7 +177,7 @@ changes the map here first, in its own decision.
 - **Both at once, by the pop-out** (0109): the switch reads Design · Tables, with no Both (taken out on Tim's word, 28
   Nov). To see the table work and the design together, the Tables side pops out into a window of its own, from the
   ribbon's button beside the switch or its list's head (dockview's pop-out into an app window the shell makes,
-  `on_new_window`); the main window stays on Design with the case and Run on its ribbon, and a block picked on the
+  `on_new_window`); the main window stays on Design with the case and Run in its frame, and a block picked on the
   case's map is picked in the view. Brought back by either button or Tables on the switch, it's on Tables in the main
   window; closed by its X, Design stays. A menu, list or tip opens in the window it's used in (`PortalRoot`, or the
   kit list's own box's page), so a new one drawn into a portal must do the same; keys there reach the app's shortcuts.
@@ -182,8 +185,8 @@ changes the map here first, in its own decision.
   - What a tool works on (Picked, Its layer, On show): the foot of the view (`WorksOnBar`, `panels/worksOn.ts`); Cut
     solids and Interrogate read it, and say what it takes where their own choice was. A new tool that takes solids
     reads it too.
-  - Running a case: Run in the top row (`CaseRun`), on the table in front (no picker: the tab is the table, 0117).
-  - Making a reserves table from solids: Use a template… on a table's Set up ribbon tab, Reserves (`ReservesTemplate.tsx`, 0117
+  - Running a case: Run in the frame (0144), on the table in front (no picker: the tab is the table, 0117).
+  - Making a reserves table from solids: Use a template… in a table's Set up group, Reserves (`ReservesTemplate.tsx`, 0117
     workstream 2c: Make a table's questions of 0116 asked of the table open, steps added, one undo). Design's Solids row
     has New table from these blocks (works-on): a new table with them as its first input, opened with its Inputs sheet
     beside it.
@@ -201,8 +204,8 @@ changes the map here first, in its own decision.
   Words in a token's colour read at 4.5 to 1 on the page and on a 15 % tint of themselves, in both looks
   (`tests/look.test.mjs`). Every chart starts with `CHART_LOOK` (`panels/chartLook.ts`), so its tips follow.
 - **A count and its word:** `numbered` in `panels/format.ts` (1 unit, 2 units), never a plural typed by hand.
-- **A ribbon never scrolls sideways:** `useRibbonFit` (`panels/TableRibbon.tsx`) closes the row up and drops the words of
-  the groups marked `folds`, then every button's (each keeps its tip), then goes on to a second row. `--schedule` walks every part at two widths.
+- **A row never wraps, scrolls or cuts a tool off:** `FoldingRow` (`workspace/Frame.tsx`) folds the groups with no room
+  (`RibbonGroup`) into More, from the first that doesn't fit on. `--ready` walks a table's groups at two widths, `--schedule` every part.
 
 House rules:
 
@@ -248,8 +251,8 @@ shortcut on its own (`docs/decisions/0080-right-click-esc-and-two-letter-shortcu
 one line of what it does (`PanelHead`), and its first control is within 40 px of the tab. Every tool is listed once in
 `app/src/tools.ts`, in its stage, with its name, what it does, and the panel it opens or the action App carries out;
 the toolbar, its menus, the Panels menu and the workflow canvas are drawn from the list, so a new tool is added there
-(and its action to App's table), never as a button of its own. The ribbon (`app/src/workspace/Ribbon.tsx`, decision 0108)
-has along its top the project menu (`PROJECT_MENU`), the Design · Tables · Schedule switch (`showSide` in the workspace,
+(and its action to App's table), never as a button of its own. The frame (`app/src/workspace/Ribbon.tsx`, decisions 0108, 0144)
+has along its first bar the project menu (`PROJECT_MENU`), the Design · Tables · Schedule switch (`showSide` in the workspace,
 the side remembered a project; Tables and Schedule each a group of their own filling the window, `sideGroup`), and on Design a tab a group (Strings · Walls · Surfaces · Solids · Geology) over the row of that
 group's tools, named in words, with `EDIT_ROW` (Move, Rotate, Mirror, Delete) at its end. The rows are `ROWS` in the
 tool list, a row too long folds into More, the tool in use is lit, and switching group changes the row only. A tool is

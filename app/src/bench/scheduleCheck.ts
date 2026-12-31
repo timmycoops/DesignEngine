@@ -1180,7 +1180,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     inView.pick([]);
   }
 
-  // The ribbon on every part keeps its buttons on screen, on a wide window and a laptop's; what each needed is kept.
+  // The row on every part cuts nothing off, on a wide window and a laptop's: what doesn't fit is in More (0144).
   const ribbonBox = () => q<HTMLElement>('[data-slot="schedule-ribbon"]');
   const ribbonFits: Record<string, string> = {};
   const scrolls: string[] = [];
@@ -1190,16 +1190,18 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     for (const id of [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-tab"]')].map((t) => t.dataset.part ?? '')) {
       tabOf(id)?.click();
       await new Promise((r) => setTimeout(r, 400));
-      const rowNow = q<HTMLElement>('[data-slot="schedule-ribbon-row"]');
+      const rowNow = q<HTMLElement>('[data-slot="schedule-ribbon"] [data-slot="folding-row"]');
       if (!rowNow) continue;
       const at = `${id} at ${wide || innerWidth}`;
-      ribbonFits[at] = `${rowNow.scrollWidth} of ${rowNow.clientWidth}, tight ${rowNow.dataset.tight ?? 'no'}`;
-      if (rowNow.scrollWidth > rowNow.clientWidth + 1) scrolls.push(at);
+      const groups = [...rowNow.querySelectorAll<HTMLElement>('[data-group]')];
+      const edge = rowNow.getBoundingClientRect().right + 1;
+      ribbonFits[at] = `${groups.filter((g) => g.dataset.over === undefined).length} of ${groups.length} on the row`;
+      if (groups.some((g) => g.dataset.over === undefined && g.getBoundingClientRect().right > edge)) scrolls.push(at);
       if (!wide && (id === 'play' || id === 'blend')) await picture?.(`schedule-6q-ribbon-${id}`);
     }
     if (box) box.style.width = '';
   }
-  expect('no part of the scenario scrolls its ribbon sideways, at this window or 1,280 px', scrolls.length === 0 && Object.keys(ribbonFits).length === 30, { scrolls, ribbonFits });
+  expect('no part of the scenario has a group cut off its row, at this window or 1,280 px', scrolls.length === 0 && Object.keys(ribbonFits).length === 30, { scrolls, ribbonFits });
 
   // The output, from its tab again.
   showCard('Output');

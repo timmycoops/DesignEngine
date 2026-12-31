@@ -1,4 +1,4 @@
-import { BarChart3, Bookmark, CircleAlert, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Filter, Focus, FolderInput, Footprints, GitCompare, Grid3x3, Keyboard, Layers, ListChecks, ListTree, MousePointerSquareDashed, Play, Plus, Scale, Settings2, SlidersHorizontal, Table2, Undo2, Workflow, X } from 'lucide-react';
+import { BarChart3, Bookmark, CircleAlert, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Filter, Focus, FolderInput, Footprints, GitCompare, Grid3x3, Keyboard, Layers, ListChecks, ListTree, MousePointerSquareDashed, Plus, Scale, Settings2, SlidersHorizontal, Table2, Undo2, Workflow, X } from 'lucide-react';
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ReservesBalance } from './ReservesBalanceView';
 import { type Breakdown, type CalculatedColumn, type ChangedSince, type ColourBy, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList } from '@/bridge';
@@ -8,7 +8,9 @@ import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith, unitLabel } from './reservesTable';
-import { onItem, onPickNode, openItem, pickedNodeNow, pickNode, setTableView, tableViewOf } from '@/workspace/tablesSide';
+import { FrameGroups, FrameRight, FrameRun, FrameSaid, FrameTools, FrameTop } from '@/workspace/Frame';
+import { onSideChange, sideNow } from '@/workspace/sideNow';
+import { itemNow, onItem, onPickNode, openItem, pickedNodeNow, pickNode, poppedNow, setTableView, tableViewOf } from '@/workspace/tablesSide';
 import { ColourDot, ColourThisButton, useColourThis, useColumnColours } from './ColourThis';
 import { materialIn } from './colourSums';
 import { fmt, numbered } from './format';
@@ -24,7 +26,7 @@ import { PivotView } from './PivotView';
 import { gridViewParams } from './analyse';
 import { changedWords, type Entry, gridCsv, groupsKept, needsBasis, nextSort, readEntry, type Sort, toggleOpen as toggleGroup } from './tableGrid';
 import { type Across, type Fields, lookOf, onLook, openSheet, type Sheet, type Show, setLook, toggleSheet } from './tableLook';
-import { RibbonButton, RibbonGroup, RibbonRow, type RibbonTab, TableRibbon } from './TableRibbon';
+import { RibbonButton, RibbonGroup, RibbonRow, type RibbonTab, TABLE_GROUPS } from './TableRibbon';
 import { askTableForm, TABLE_FORMS, type TableForm, useOwnObjects, useTableForm } from './TableItem';
 import { TableSheets } from './TableSheets';
 import { CaseRun } from './CaseRun';
@@ -115,6 +117,9 @@ export function ReservesTable({
     setTableView('table', tableId);
   };
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>('home');
+  const side = useSyncExternalStore(onSideChange, sideNow);
+  const popped = useSyncExternalStore(onItem, poppedNow);
+  const front = useSyncExternalStore(onItem, itemNow);
   // Each table opens on Home (Tim, 8 December: a new table opened on the last one's Analyse, Pivot table and Chart for nothing).
   useEffect(() => setRibbonTab('home'), [tableId]);
   const [open, setOpen] = useState<string[][]>([]);
@@ -724,6 +729,10 @@ export function ReservesTable({
   // A set-up sheet (decision 7), beside the table on its own tab; the Reserves table docked on Design brings that tab
   // forward with it, the sheets being the tab's.
   const docked = head === undefined;
+  // In the frame (decision 0144) while its tab is the one in front on the Tables side; docked on Design, or on the Tables
+  // side in a window of its own, the same two bars where it stands.
+  const framed = docked || popped;
+  const inFrame = framed || (side === 'tables' && front.section === 'case' && front.id === tableId);
   const toSheet = (sheet: Sheet, ask: Parameters<typeof openSheet>[2] = {}) => {
     openSheet(tableId, sheet, ask);
     if (docked) openItem('case', tableId);
@@ -754,15 +763,6 @@ export function ReservesTable({
   const parametersButton = sheetButton('parameters', <SlidersHorizontal />, 'Parameters', "The table's own parameter tables, the values its dataflow reads, and Run", 'setup-parameters');
   const dataflowButton = sheetButton('dataflow', <Workflow />, 'Dataflow', 'What Run does to its rows in order, and its reserves dataflow: each step on or off, the parameter tables it reads', 'setup-dataflow');
   const inputsButton = sheetButton('inputs', <FolderInput />, 'Inputs', 'Where its rows come from: its solids, a CSV or rows typed in, each read again only on Refresh', 'setup-inputs');
-  const setupGroup = (
-    <RibbonGroup name="Set up" className="flex-row items-center gap-0.5">
-      {levelsButton}
-      {fieldsButton}
-      {parametersButton}
-      {dataflowButton}
-      {inputsButton}
-    </RibbonGroup>
-  );
   // Right-click on everything the table shows (decision 0121, decision 8): a node in the tree or a heading, a field, a
   // folder, a cell (its field, and its node under More). Each menu is made for what's under the pointer, from its data.
   const copied = async (text: string, what: string) => {
@@ -905,331 +905,342 @@ export function ReservesTable({
 
   return (
     <div className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="reserves-table" data-table={tableId} data-node={node.join(' > ')} data-leaf={leaf?.join(' > ') ?? ''} data-show={view}>
-      <div className="shrink-0" data-slot={head === undefined ? 'table-panel-bar' : 'table-bar'} data-table={tableId} data-view={tableView}>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-1.5" data-slot="table-head">
-          {head}
-          <ObjectMenu object={table} what="table" onDeleted={onDeleted} />
-          <span className="flex flex-wrap items-center text-muted-foreground" data-slot="table-has">
-            {[
-              tree && count(filtered ? `${fmt(tree.leaves)} of ${wordsOf(filterRows.length, 'leaf', 'leaves')}` : wordsOf(tree.leaves, 'leaf', 'leaves'), 'Every leaf a row, in the Grid', () => setView('grid'), 'has-leaves'),
-              breakdown && count(`${wordsOf(breakdown.levels.length, 'level', 'levels')}${breakdown.levels.length > 0 ? `: ${breakdown.levels.join(' › ')}` : ''}`, 'Its levels top down and their positions, in Levels', () => flipSheet('levels'), 'has-levels'),
-              fieldCount !== null && count(wordsOf(fieldCount, 'field', 'fields'), 'How each field splits and adds, its basis and unit', () => flipSheet('fields'), 'has-fields'),
-              listed && count(wordsOf(listed.inputs.length, 'input', 'inputs'), listed.inputs.join(', ') || 'Nothing goes in yet', () => flipSheet('inputs'), 'has-inputs'),
-              listed && count(wordsOf(listed.steps.length, 'step', 'steps'), listed.steps.join(', ') || 'No steps yet', () => flipSheet('dataflow'), 'has-steps'),
-              count(wordsOf(ownTables.length, 'parameter table', 'parameter tables'), ownTables.map((o) => o.name).join(', ') || 'None of its own yet', () => flipSheet('parameters'), 'has-parameters'),
-            ]
-              .filter(Boolean)
-              .map((c, i) => (
-                <Fragment key={i}>
-                  {i > 0 && <span aria-hidden="true">·</span>}
-                  {c}
-                </Fragment>
-              ))}
-          </span>
-          <span
-            className={cn('shrink-0 rounded border px-1.5', outOfDate ? 'border-warning text-warning' : listed?.last_run_unix_ms ? 'border-ok/50 text-ok' : 'border-border text-muted-foreground')}
-            title={outOfDate ? `${changedLine}: ${until}` : listed?.last_run_unix_ms ? 'Nothing it reads has changed since it last ran' : 'Nothing has run on it yet'}
-            data-slot="table-date"
-          >
-            {outOfDate ? 'Out of date' : listed?.last_run_unix_ms ? 'Up to date' : 'Not run yet'}
-          </span>
-          {listed && (
-            <button
-              type="button"
-              className={cn('shrink-0 rounded border px-1.5 hover:bg-accent', listed.schedule_ready ? 'border-ok/50 text-ok' : 'border-border text-muted-foreground')}
-              title={listed.schedule_said}
-              onClick={() => flipSheet('ready')}
-              data-slot="table-ready"
+      {inFrame && (
+        <FrameTop inline={framed} slot={docked ? 'table-panel-bar' : 'table-bar'} data={{ table: tableId, view: tableView }}>
+          <FrameGroups groups={TABLE_GROUPS} on={ribbonTab} onPick={setRibbonTab} label="The table's groups" mark="data-ribbon-tab" />
+          <FrameRight>
+            <span
+              className={cn('shrink-0 rounded border px-1.5', outOfDate ? 'border-warning text-warning' : listed?.last_run_unix_ms ? 'border-ok/50 text-ok' : 'border-border text-muted-foreground')}
+              title={outOfDate ? `${changedLine}: ${until}` : listed?.last_run_unix_ms ? 'Nothing it reads has changed since it last ran' : 'Nothing has run on it yet'}
+              data-slot="table-date"
             >
-              {listed.schedule_ready ? 'Ready for a schedule' : 'Not ready for a schedule'}
-            </button>
-          )}
-          {tail && <span className="ml-auto flex items-center gap-1">{tail}</span>}
-        </div>
-        <TableRibbon tab={ribbonTab} onTab={setRibbonTab}>
-          {ribbonTab === 'home' && (
-            <>
-              <RibbonGroup name="Run" className="flex-row items-center gap-0.5">
-                <RibbonButton icon={<Play />} primary disabled={runLine !== null} title="Runs the table's steps in order, one undo; never reads an input again (Refresh does)" onClick={() => void runTable()} slot="table-run">
-                  Run
-                </RibbonButton>
-                <CaseRun of={tableId} compact />
-                {runLine !== null && (
-                  <RibbonButton icon={<X />} onClick={() => (cancelRun.current = true)} title="Stops before the next step and takes back what this Run did" slot="table-cancel">
-                    Cancel
-                  </RibbonButton>
-                )}
-                {runLine === null && ran && (
-                  <RibbonButton icon={<Undo2 />} title="Takes back the last Run, one undo, and anything done after it" onClick={() => void putRunBack()} slot="table-put-back">
-                    Put it back
-                  </RibbonButton>
-                )}
-              </RibbonGroup>
-              <RibbonGroup name="View" className="flex-row items-center gap-0.5" slot="ribbon-view">
-                {viewButton('breakdown', <ListTree />, "The picked node's fields down the page, its leaves or children across")}
-                {viewButton('grid', <Table2 />, 'Every leaf a row, every field a column')}
-                {viewButton('balance', <Scale />, 'Coal and waste from in situ to ROM for the node picked, Unaccounted 0 or the figure')}
-              </RibbonGroup>
-              <RibbonGroup name="Nodes" slot="ribbon-nodes">
-                <RibbonRow>
-                  <span className="text-muted-foreground">View nodes</span>
-                  <Choice value={across} options={ACROSS} labels={ACROSS_LABELS} onChange={setAcross} label="Across the node picked: every leaf under it top of the stack to the bottom, or its children" />
-                </RibbonRow>
-                <RibbonRow>
-                  <Check checked={look.total} onChange={(on) => setLook(tableId, { total: on })} label="The total column, last" slot="total-column">
-                    Total column
-                  </Check>
-                  <Check checked={follow} onChange={(on) => setLook(tableId, { follow: on })} label="Follow a block picked in the view or in another open table" slot="follow-pick">
-                    Follow the pick
-                  </Check>
-                </RibbonRow>
-              </RibbonGroup>
-              <RibbonGroup name="Filter" slot="reserves-filter">
-                <RibbonRow>
-                  <FilterInput rows={withRanges(filterRows, ranges) as typeof filterRows} value={when} onChange={setWhen} label="Filter the leaves" names={fieldNames} className="w-44" />
-                  {ranges.length > 0 && (
-                    <Select
-                      className="h-6 w-32"
-                      aria-label="Filter the leaves by a range"
-                      value={ranges.find((r) => r.name === rangeAlone(when))?.name ?? ''}
-                      onChange={(e) => setWhen(e.target.value ? onlyRange(e.target.value) : {})}
-                      data-slot="reserves-range-pick"
-                    >
-                      <option value="">Range…</option>
-                      {ranges.map((r) => (
-                        <option key={r.id} value={r.name}>
-                          {r.name}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </RibbonRow>
-                <RibbonRow>
-                  {/* How many it keeps, when filtered: the header says the whole table's count. */}
-                  {tree && filtered && (
-                    <span className="shrink-0 text-primary tabular-nums" data-slot="reserves-filter-kept">
-                      {`${fmt(tree.leaves)} of ${fmt(filterRows.length)} leaves`}
-                    </span>
-                  )}
-                  {filtered && rangeAlone(when) === null && savingRange === null && (
-                    <PanelButton row onClick={() => setSavingRange('')} title="Keep these words as a range of the table, used by name in its Input, row dataflows, steps and grid" data-slot="reserves-save-range">
-                      Save as range…
-                    </PanelButton>
-                  )}
-                  {savingRange !== null && (
-                    <span className="flex items-center gap-1" data-slot="reserves-save-range-form">
-                      <CellInput className="w-28 border-input" value={savingRange} label="The new range's name" placeholder="Range name" onChange={setSavingRange} />
-                      <PanelButton row variant="default" disabled={!savingRange.trim()} onClick={() => void saveAsRange(savingRange)} data-slot="reserves-save-range-make">
-                        Save
-                      </PanelButton>
-                      <PanelButton row onClick={() => setSavingRange(null)}>
-                        Cancel
-                      </PanelButton>
-                    </span>
-                  )}
-                  <Check checked={inView} onChange={(c) => void filterTheView(c)} label="Filter the view too" slot="reserves-in-view" title="Draw only the solids on the leaves the filter keeps, on the table's layer, as a layer's filter does. Saved with the project; untick to draw them all again">
-                    In the view too
-                  </Check>
-                  <Check checked={coalOnly} disabled={!inView} onChange={(c) => setCoalOnly(c)} label="Coal solids only" slot="reserves-coal-only" title="Only the coal solids on the leaves kept, by the material the seam cut gave them: a bench's waste isn't drawn">
-                    Coal only
-                  </Check>
-                </RibbonRow>
-              </RibbonGroup>
-              {view === 'grid' && (
-                <RibbonGroup name="Grid view">
+              {outOfDate ? 'Out of date' : listed?.last_run_unix_ms ? 'Up to date' : 'Not run yet'}
+            </span>
+            {listed && (
+              <button
+                type="button"
+                className={cn('shrink-0 rounded border px-1.5 hover:bg-accent', listed.schedule_ready ? 'border-ok/50 text-ok' : 'border-border text-muted-foreground')}
+                title={listed.schedule_said}
+                onClick={() => flipSheet('ready')}
+                data-slot="table-ready"
+              >
+                {listed.schedule_ready ? 'Ready for a schedule' : 'Not ready for a schedule'}
+              </button>
+            )}
+            {runLine !== null && (
+              <RibbonButton icon={<X />} onClick={() => (cancelRun.current = true)} title="Stops before the next step and takes back what this Run did" slot="table-cancel">
+                Cancel
+              </RibbonButton>
+            )}
+            {runLine === null && ran && (
+              <RibbonButton icon={<Undo2 />} title="Takes back the last Run, one undo, and anything done after it" onClick={() => void putRunBack()} slot="table-put-back">
+                Put it back
+              </RibbonButton>
+            )}
+            <span className="flex items-center">
+              <FrameRun disabled={runLine !== null} title="Runs the table's steps in order, one undo; never reads an input again (Refresh does)" onClick={() => void runTable()} slot="table-run">
+                Run
+              </FrameRun>
+              <CaseRun of={tableId} compact onSaid={setSaid} />
+            </span>
+          </FrameRight>
+          <FrameTools
+            slot="table-ribbon"
+            data={{ tab: ribbonTab }}
+            start={
+              <>
+                {head}
+                <ObjectMenu object={table} what="table" onDeleted={onDeleted} />
+              </>
+            }
+            end={framed && tail}
+          >
+            {ribbonTab === 'home' && (
+              <>
+                <RibbonGroup name="View" className="flex-row items-center gap-0.5" slot="ribbon-view">
+                  {viewButton('breakdown', <ListTree />, "The picked node's fields down the page, its leaves or children across")}
+                  {viewButton('grid', <Table2 />, 'Every leaf a row, every field a column')}
+                  {viewButton('balance', <Scale />, 'Coal and waste from in situ to ROM for the node picked, Unaccounted 0 or the figure')}
+                </RibbonGroup>
+                <RibbonGroup name="Nodes" slot="ribbon-nodes">
                   <RibbonRow>
-                    {(analyse?.views.length ?? 0) > 0 && (
-                      <Select className="h-6 w-36" aria-label="Open a saved view of the grid" value={viewOpen} onChange={(e) => openView(e.target.value)} data-slot="grid-view-pick">
-                        <option value="">View…</option>
-                        {analyse?.views.map((v) => (
-                          <option key={v.id} value={v.name}>
-                            {v.name}
+                    <span className="text-muted-foreground">View nodes</span>
+                    <Choice value={across} options={ACROSS} labels={ACROSS_LABELS} onChange={setAcross} label="Across the node picked: every leaf under it top of the stack to the bottom, or its children" />
+                  </RibbonRow>
+                  <RibbonRow>
+                    <Check checked={look.total} onChange={(on) => setLook(tableId, { total: on })} label="The total column, last" slot="total-column">
+                      Total column
+                    </Check>
+                    <Check checked={follow} onChange={(on) => setLook(tableId, { follow: on })} label="Follow a block picked in the view or in another open table" slot="follow-pick">
+                      Follow the pick
+                    </Check>
+                  </RibbonRow>
+                </RibbonGroup>
+                <RibbonGroup name="Filter" slot="reserves-filter">
+                  <RibbonRow>
+                    <FilterInput rows={withRanges(filterRows, ranges) as typeof filterRows} value={when} onChange={setWhen} label="Filter the leaves" names={fieldNames} className="w-44" />
+                    {ranges.length > 0 && (
+                      <Select
+                        className="h-6 w-32"
+                        aria-label="Filter the leaves by a range"
+                        value={ranges.find((r) => r.name === rangeAlone(when))?.name ?? ''}
+                        onChange={(e) => setWhen(e.target.value ? onlyRange(e.target.value) : {})}
+                        data-slot="reserves-range-pick"
+                      >
+                        <option value="">Range…</option>
+                        {ranges.map((r) => (
+                          <option key={r.id} value={r.name}>
+                            {r.name}
                           </option>
                         ))}
                       </Select>
                     )}
-                    {savingView === null ? (
-                      <PanelButton
-                        row
-                        onClick={() => setSavingView(viewOpen)}
-                        title="Keep what the grid shows, its filter, grouping, fields and sort, as a view of the table by name; it opens again here and from Analyse › Saved views"
-                        data-slot="grid-save-view"
-                      >
-                        Save view…
+                  </RibbonRow>
+                  <RibbonRow>
+                    {/* How many it keeps, when filtered: the header says the whole table's count. */}
+                    {tree && filtered && (
+                      <span className="shrink-0 text-primary tabular-nums" data-slot="reserves-filter-kept">
+                        {`${fmt(tree.leaves)} of ${fmt(filterRows.length)} leaves`}
+                      </span>
+                    )}
+                    {filtered && rangeAlone(when) === null && savingRange === null && (
+                      <PanelButton row onClick={() => setSavingRange('')} title="Keep these words as a range of the table, used by name in its Input, row dataflows, steps and grid" data-slot="reserves-save-range">
+                        Save as range…
                       </PanelButton>
-                    ) : (
-                      <span className="flex items-center gap-1" data-slot="grid-save-view-form">
-                        <CellInput className="w-32 border-input" value={savingView} label="The view's name" placeholder="View name" onChange={setSavingView} />
-                        <PanelButton row variant="default" disabled={!savingView.trim()} onClick={() => void saveView(savingView)} data-slot="grid-save-view-make">
+                    )}
+                    {savingRange !== null && (
+                      <span className="flex items-center gap-1" data-slot="reserves-save-range-form">
+                        <CellInput className="w-28 border-input" value={savingRange} label="The new range's name" placeholder="Range name" onChange={setSavingRange} />
+                        <PanelButton row variant="default" disabled={!savingRange.trim()} onClick={() => void saveAsRange(savingRange)} data-slot="reserves-save-range-make">
                           Save
                         </PanelButton>
-                        <PanelButton row onClick={() => setSavingView(null)}>
+                        <PanelButton row onClick={() => setSavingRange(null)}>
                           Cancel
                         </PanelButton>
                       </span>
                     )}
+                    <Check checked={inView} onChange={(c) => void filterTheView(c)} label="Filter the view too" slot="reserves-in-view" title="Draw only the solids on the leaves the filter keeps, on the table's layer, as a layer's filter does. Saved with the project; untick to draw them all again">
+                      In the view too
+                    </Check>
+                    <Check checked={coalOnly} disabled={!inView} onChange={(c) => setCoalOnly(c)} label="Coal solids only" slot="reserves-coal-only" title="Only the coal solids on the leaves kept, by the material the seam cut gave them: a bench's waste isn't drawn">
+                      Coal only
+                    </Check>
                   </RibbonRow>
                 </RibbonGroup>
-              )}
-              <RibbonGroup name="Show">
-                <RibbonRow>
-                  {view === 'grid' ? (
-                    <Choice value={fields} options={FIELDS} labels={{ key: 'Main fields', all: 'Every field' }} onChange={setFields} label="Which fields: Main fields (in situ, ROM, scheduled and the ratios) or Every field" />
-                  ) : (
-                  <span className="flex items-center gap-1" role="group" aria-label="Open the tree down to a level" data-slot="down-to">
-                    <span className="text-muted-foreground">Down to</span>
-                    <span className="inline-flex h-7 overflow-hidden rounded-md border border-input">
-                      {levelsNow.slice(0, -1).map((l, i) => (
-                        <button key={l} type="button" className="border-l border-input px-2 first:border-l-0 hover:bg-accent disabled:opacity-50" disabled={!tree} onClick={() => downTo(i + 1)} data-level={l}>
-                          {l}
-                        </button>
-                      ))}
+                {view === 'grid' && (
+                  <RibbonGroup name="Grid view">
+                    <RibbonRow>
+                      {(analyse?.views.length ?? 0) > 0 && (
+                        <Select className="h-6 w-36" aria-label="Open a saved view of the grid" value={viewOpen} onChange={(e) => openView(e.target.value)} data-slot="grid-view-pick">
+                          <option value="">View…</option>
+                          {analyse?.views.map((v) => (
+                            <option key={v.id} value={v.name}>
+                              {v.name}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                      {savingView === null ? (
+                        <PanelButton
+                          row
+                          onClick={() => setSavingView(viewOpen)}
+                          title="Keep what the grid shows, its filter, grouping, fields and sort, as a view of the table by name; it opens again here and from Analyse › Saved views"
+                          data-slot="grid-save-view"
+                        >
+                          Save view…
+                        </PanelButton>
+                      ) : (
+                        <span className="flex items-center gap-1" data-slot="grid-save-view-form">
+                          <CellInput className="w-32 border-input" value={savingView} label="The view's name" placeholder="View name" onChange={setSavingView} />
+                          <PanelButton row variant="default" disabled={!savingView.trim()} onClick={() => void saveView(savingView)} data-slot="grid-save-view-make">
+                            Save
+                          </PanelButton>
+                          <PanelButton row onClick={() => setSavingView(null)}>
+                            Cancel
+                          </PanelButton>
+                        </span>
+                      )}
+                    </RibbonRow>
+                  </RibbonGroup>
+                )}
+                <RibbonGroup name="Show">
+                  <RibbonRow>
+                    {view === 'grid' ? (
+                      <Choice value={fields} options={FIELDS} labels={{ key: 'Main fields', all: 'Every field' }} onChange={setFields} label="Which fields: Main fields (in situ, ROM, scheduled and the ratios) or Every field" />
+                    ) : (
+                    <span className="flex items-center gap-1" role="group" aria-label="Open the tree down to a level" data-slot="down-to">
+                      <span className="text-muted-foreground">Down to</span>
+                      <span className="inline-flex h-7 overflow-hidden rounded-md border border-input">
+                        {levelsNow.slice(0, -1).map((l, i) => (
+                          <button key={l} type="button" className="border-l border-input px-2 first:border-l-0 hover:bg-accent disabled:opacity-50" disabled={!tree} onClick={() => downTo(i + 1)} data-level={l}>
+                            {l}
+                          </button>
+                        ))}
+                      </span>
                     </span>
-                  </span>
-                  )}
-                </RibbonRow>
-                <RibbonRow>
-                  <TextInput
-                    size="sm"
-                    className="w-32"
-                    label="Find a node by its words, top down: 3 B7"
-                    placeholder="Find: 3 B7"
-                    value={finding}
-                    onChange={setFinding}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') findIt(finding);
-                      if (e.key === 'Escape') setFinding('');
-                    }}
-                    data-slot="find-node"
-                  />
-                  <Check checked={changedOnly && !!ranSaid} disabled={!ranSaid || ranSaid.count === 0} onChange={setChangedOnly} label={ranSaid ? `Only the ${numbered(ranSaid.count, 'leaf', 'leaves')} the last Run changed, and the nodes above, in the tree and across` : 'After a Run: only what it changed'} slot="changed-only">
-                    Changed only
-                  </Check>
-                </RibbonRow>
-              </RibbonGroup>
-              {setupGroup}
-              <RibbonGroup name="Picked node" className="flex-row items-center gap-0.5">
-                <RibbonButton
-                  icon={<Footprints />}
-                  disabled={!canOpenColumn}
-                  title={canOpenColumn ? 'This block in the Reserves case tab: the whole case a step at a time with this block on the map, its strip log and its units before and after each step' : 'Pick a block, or a seam or bench of one, to open it in the Reserves case tab'}
-                  onClick={() => openNotebook(table.id, columnNode)}
-                  slot="picked-open-case"
-                >
-                  Open in the case
-                </RibbonButton>
-                <RibbonButton icon={<MousePointerSquareDashed />} title="Pick the solids this node was made from, on the leaves the filter keeps, in the view, the tree and Blocks" onClick={() => void selectSolids()} slot="picked-select">
-                  Select its solids
-                </RibbonButton>
-                <RibbonButton
-                  icon={<Focus />}
-                  pressed={alone?.key === isolatedKey}
-                  title={alone?.key === isolatedKey ? 'Put back the layers and objects that were showing before Isolate' : 'Show only the solids this node was made from, on the leaves the filter keeps, zoomed to. Pressed again, everything comes back as it was'}
-                  onClick={() => void isolateSolids()}
-                  slot="picked-isolate"
-                >
-                  {alone?.key === isolatedKey ? 'Show what was shown' : 'Isolate its solids'}
-                </RibbonButton>
-                {tableLayers.length > 0 && (
-                  <span className="flex items-center" data-slot="reserves-layers">
-                    <RibbonButton
-                      icon={<Layers />}
-                      pressed={alone?.key === layersKey}
-                      title={alone?.key === layersKey ? 'Put the layers back as they were' : `Turn the table's solids' layers on (${tableLayers.map((l) => l.name).join(', ')}) and every other layer off; again, the layers as they were`}
-                      onClick={() => void showTableLayers()}
-                    >
-                      {alone?.key === layersKey ? 'Back' : 'Show'}
-                    </RibbonButton>
-                    {/* Its layers named, for a reader of the screen; the tip says them to the eye. */}
-                    <span className="sr-only">{tableLayers.map((l) => l.name).join(', ')}</span>
-                  </span>
-                )}
-              </RibbonGroup>
-            </>
-          )}
-          {ribbonTab === 'setup' && (
-            <>
-              <RibbonGroup name="Structure" className="flex-row items-center gap-0.5">
-                {levelsButton}
-                {fieldsButton}
-                {needing > 0 && (
-                  <RibbonButton icon={<CircleAlert className="text-warning" />} title={`${needing} tonnages or qualities with no basis: Fields, showing only those`} onClick={() => toSheet('fields', { needsOnly: true })} slot="setup-needs-basis">
-                    {needing} need a basis
+                    )}
+                  </RibbonRow>
+                  <RibbonRow>
+                    <TextInput
+                      size="sm"
+                      className="w-32"
+                      label="Find a node by its words, top down: 3 B7"
+                      placeholder="Find: 3 B7"
+                      value={finding}
+                      onChange={setFinding}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') findIt(finding);
+                        if (e.key === 'Escape') setFinding('');
+                      }}
+                      data-slot="find-node"
+                    />
+                    <Check checked={changedOnly && !!ranSaid} disabled={!ranSaid || ranSaid.count === 0} onChange={setChangedOnly} label={ranSaid ? `Only the ${numbered(ranSaid.count, 'leaf', 'leaves')} the last Run changed, and the nodes above, in the tree and across` : 'After a Run: only what it changed'} slot="changed-only">
+                      Changed only
+                    </Check>
+                  </RibbonRow>
+                </RibbonGroup>
+                <RibbonGroup name="Picked node" className="flex-row items-center gap-0.5">
+                  <RibbonButton
+                    icon={<Footprints />}
+                    disabled={!canOpenColumn}
+                    title={canOpenColumn ? 'This block in the Reserves case tab: the whole case a step at a time with this block on the map, its strip log and its units before and after each step' : 'Pick a block, or a seam or bench of one, to open it in the Reserves case tab'}
+                    onClick={() => openNotebook(table.id, columnNode)}
+                    slot="picked-open-case"
+                  >
+                    Open in the case
                   </RibbonButton>
+                  <RibbonButton icon={<MousePointerSquareDashed />} title="Pick the solids this node was made from, on the leaves the filter keeps, in the view, the tree and Blocks" onClick={() => void selectSolids()} slot="picked-select">
+                    Select its solids
+                  </RibbonButton>
+                  <RibbonButton
+                    icon={<Focus />}
+                    pressed={alone?.key === isolatedKey}
+                    title={alone?.key === isolatedKey ? 'Put back the layers and objects that were showing before Isolate' : 'Show only the solids this node was made from, on the leaves the filter keeps, zoomed to. Pressed again, everything comes back as it was'}
+                    onClick={() => void isolateSolids()}
+                    slot="picked-isolate"
+                  >
+                    {alone?.key === isolatedKey ? 'Show what was shown' : 'Isolate its solids'}
+                  </RibbonButton>
+                  {tableLayers.length > 0 && (
+                    <span className="flex items-center" data-slot="reserves-layers">
+                      <RibbonButton
+                        icon={<Layers />}
+                        pressed={alone?.key === layersKey}
+                        title={alone?.key === layersKey ? 'Put the layers back as they were' : `Turn the table's solids' layers on (${tableLayers.map((l) => l.name).join(', ')}) and every other layer off; again, the layers as they were`}
+                        onClick={() => void showTableLayers()}
+                      >
+                        {alone?.key === layersKey ? 'Back' : 'Show'}
+                      </RibbonButton>
+                      {/* Its layers named, for a reader of the screen; the tip says them to the eye. */}
+                      <span className="sr-only">{tableLayers.map((l) => l.name).join(', ')}</span>
+                    </span>
+                  )}
+                </RibbonGroup>
+              </>
+            )}
+            {ribbonTab === 'setup' && (
+              <>
+                <RibbonGroup name="Structure" className="flex-row items-center gap-0.5">
+                  {levelsButton}
+                  {fieldsButton}
+                  {needing > 0 && (
+                    <RibbonButton icon={<CircleAlert className="text-warning" />} title={`${needing} tonnages or qualities with no basis: Fields, showing only those`} onClick={() => toSheet('fields', { needsOnly: true })} slot="setup-needs-basis">
+                      {needing} need a basis
+                    </RibbonButton>
+                  )}
+                </RibbonGroup>
+                <RibbonGroup name="Dataflow" className="flex-row items-center gap-0.5">
+                  {parametersButton}
+                  {dataflowButton}
+                  <RibbonButton icon={<Footprints />} pressed={tableView === 'recipe'} title="A block followed through its reserves dataflow in place of the table: what each step read and did" onClick={() => setTableView(tableView === 'recipe' ? 'table' : 'recipe', tableId)} slot="setup-step-at-a-time">
+                    A step at a time
+                  </RibbonButton>
+                  <RibbonButton icon={<Settings2 />} title="Its add-ons, settings tables in order and where each field comes from" onClick={() => toSheet('dataflow', { form: 'settings' })} slot="setup-settings">
+                    All settings
+                  </RibbonButton>
+                </RibbonGroup>
+                <RibbonGroup name="Inputs" className="flex-row items-center gap-0.5">
+                  {inputsButton}
+                  <RibbonButton icon={<Plus />} title="Block solids copied or moved onto a layer of its own, a row a solid" onClick={() => toSheet('inputs', { form: 'solids' })} slot="setup-add-solids">
+                    From solids
+                  </RibbonButton>
+                  <RibbonButton icon={<Keyboard />} title="A row typed in, each field and its value" onClick={() => toSheet('inputs', { form: 'hand' })} slot="setup-add-hand">
+                    By hand
+                  </RibbonButton>
+                  {forms && formButton('template')}
+                  {forms && formButton('again')}
+                  <RibbonButton
+                    icon={<FileUp />}
+                    pressed={updating}
+                    title="Enter values on the table's leaves from a CSV, matched on its levels (block and seam, say), into columns of your own: what it matches and changes shown first. The run's own numbers are never written over"
+                    onClick={() => setUpdating((u) => !u)}
+                    slot="setup-update-records"
+                  >
+                    Update records…
+                  </RibbonButton>
+                </RibbonGroup>
+                <RibbonGroup name="What it has">
+                  <span className="flex items-center text-muted-foreground" data-slot="table-has">
+                    {[
+                      tree && count(filtered ? `${fmt(tree.leaves)} of ${wordsOf(filterRows.length, 'leaf', 'leaves')}` : wordsOf(tree.leaves, 'leaf', 'leaves'), 'Every leaf a row, in the Grid', () => setView('grid'), 'has-leaves'),
+                      breakdown && count(`${wordsOf(breakdown.levels.length, 'level', 'levels')}${breakdown.levels.length > 0 ? `: ${breakdown.levels.join(' › ')}` : ''}`, 'Its levels top down and their positions, in Levels', () => flipSheet('levels'), 'has-levels'),
+                      fieldCount !== null && count(wordsOf(fieldCount, 'field', 'fields'), 'How each field splits and adds, its basis and unit', () => flipSheet('fields'), 'has-fields'),
+                      listed && count(wordsOf(listed.inputs.length, 'input', 'inputs'), listed.inputs.join(', ') || 'Nothing goes in yet', () => flipSheet('inputs'), 'has-inputs'),
+                      listed && count(wordsOf(listed.steps.length, 'step', 'steps'), listed.steps.join(', ') || 'No steps yet', () => flipSheet('dataflow'), 'has-steps'),
+                      count(wordsOf(ownTables.length, 'parameter table', 'parameter tables'), ownTables.map((o) => o.name).join(', ') || 'None of its own yet', () => flipSheet('parameters'), 'has-parameters'),
+                    ]
+                      .filter(Boolean)
+                      .map((c, i) => (
+                        <Fragment key={i}>
+                          {i > 0 && <span aria-hidden="true">·</span>}
+                          {c}
+                        </Fragment>
+                      ))}
+                  </span>
+                </RibbonGroup>
+              </>
+            )}
+            {ribbonTab === 'analyse' && (
+              <>
+                <RibbonGroup name="Look across" className="flex-row items-center gap-0.5">
+                  {analyseView('pivot', <Grid3x3 />, 'Pivot table', "A level down, a level across and one field, over the leaves under the node picked: each cell and total added up by the field's own rule", 'analyse-pivot')}
+                  {analyseView('chart', <BarChart3 />, 'Chart', 'Its saved charts, and + Chart, drawn over the leaves under the node picked', 'analyse-open')}
+                </RibbonGroup>
+                <RibbonGroup name="Kept with the table" className="flex-row items-center gap-0.5">
+                  {sheetButton('views', <Bookmark />, 'Saved views', 'Its saved views of the Grid: a filter, groups, fields and sort kept by name', 'analyse-views')}
+                  {sheetButton('ranges', <Filter />, 'Ranges', 'Named filters of its leaves: made, changed, shown and isolated', 'ranges-open')}
+                  {sheetButton('checks', <ListChecks />, 'Checks', 'Whether its numbers hold: no rows like these, a total within a tolerance, or every block balances', 'analyse-checks')}
+                </RibbonGroup>
+                <RibbonGroup name="Beside it" className="flex-row items-center gap-0.5">
+                  {sheetButton('compare', <GitCompare />, 'Compare with…', "Another table set beside this one: its recipe's differences first, then the totals", 'analyse-compare')}
+                  {sheetButton('report', <FileText />, 'Report', 'Every saved chart with its numbers, written beside the project and opened in your browser', 'analyse-report')}
+                </RibbonGroup>
+              </>
+            )}
+            {ribbonTab === 'share' && (
+              <>
+                <RibbonGroup name="Export" className="flex-row items-center gap-0.5">
+                  <RibbonButton icon={<Download />} disabled={!breakdown || empty} title={view === 'grid' ? 'The grid as shown, its groups and the leaves opened, as CSV, exact values' : "This node's breakdown as CSV, exact values"} onClick={saveCsv} slot="share-csv">
+                    CSV
+                  </RibbonButton>
+                </RibbonGroup>
+                {forms && (
+                  <RibbonGroup name="Table" className="flex-row items-center gap-0.5">
+                    {formButton('copy')}
+                  </RibbonGroup>
                 )}
-              </RibbonGroup>
-              <RibbonGroup name="Dataflow" className="flex-row items-center gap-0.5">
-                {parametersButton}
-                {dataflowButton}
-                <RibbonButton icon={<Footprints />} pressed={tableView === 'recipe'} title="A block followed through its reserves dataflow in place of the table: what each step read and did" onClick={() => setTableView(tableView === 'recipe' ? 'table' : 'recipe', tableId)} slot="setup-step-at-a-time">
-                  A step at a time
-                </RibbonButton>
-                <RibbonButton icon={<Settings2 />} title="Its add-ons, settings tables in order and where each field comes from" onClick={() => toSheet('dataflow', { form: 'settings' })} slot="setup-settings">
-                  All settings
-                </RibbonButton>
-              </RibbonGroup>
-              <RibbonGroup name="Inputs" className="flex-row items-center gap-0.5">
-                {inputsButton}
-                <RibbonButton icon={<Plus />} title="Block solids copied or moved onto a layer of its own, a row a solid" onClick={() => toSheet('inputs', { form: 'solids' })} slot="setup-add-solids">
-                  From solids
-                </RibbonButton>
-                <RibbonButton icon={<Keyboard />} title="A row typed in, each field and its value" onClick={() => toSheet('inputs', { form: 'hand' })} slot="setup-add-hand">
-                  By hand
-                </RibbonButton>
-                {forms && formButton('template')}
-                {forms && formButton('again')}
-                <RibbonButton
-                  icon={<FileUp />}
-                  pressed={updating}
-                  title="Enter values on the table's leaves from a CSV, matched on its levels (block and seam, say), into columns of your own: what it matches and changes shown first. The run's own numbers are never written over"
-                  onClick={() => setUpdating((u) => !u)}
-                  slot="setup-update-records"
-                >
-                  Update records…
-                </RibbonButton>
-              </RibbonGroup>
-            </>
-          )}
-          {ribbonTab === 'analyse' && (
-            <>
-              <RibbonGroup name="Look across" className="flex-row items-center gap-0.5">
-                {analyseView('pivot', <Grid3x3 />, 'Pivot table', "A level down, a level across and one field, over the leaves under the node picked: each cell and total added up by the field's own rule", 'analyse-pivot')}
-                {analyseView('chart', <BarChart3 />, 'Chart', 'Its saved charts, and + Chart, drawn over the leaves under the node picked', 'analyse-open')}
-              </RibbonGroup>
-              <RibbonGroup name="Kept with the table" className="flex-row items-center gap-0.5">
-                {sheetButton('views', <Bookmark />, 'Saved views', 'Its saved views of the Grid: a filter, groups, fields and sort kept by name', 'analyse-views')}
-                {sheetButton('ranges', <Filter />, 'Ranges', 'Named filters of its leaves: made, changed, shown and isolated', 'ranges-open')}
-                {sheetButton('checks', <ListChecks />, 'Checks', 'Whether its numbers hold: no rows like these, a total within a tolerance, or every block balances', 'analyse-checks')}
-              </RibbonGroup>
-              <RibbonGroup name="Beside it" className="flex-row items-center gap-0.5">
-                {sheetButton('compare', <GitCompare />, 'Compare with…', "Another table set beside this one: its recipe's differences first, then the totals", 'analyse-compare')}
-                {sheetButton('report', <FileText />, 'Report', 'Every saved chart with its numbers, written beside the project and opened in your browser', 'analyse-report')}
-              </RibbonGroup>
-            </>
-          )}
-          {ribbonTab === 'share' && (
-            <>
-              <RibbonGroup name="Export" className="flex-row items-center gap-0.5">
-                <RibbonButton icon={<Download />} disabled={!breakdown || empty} title={view === 'grid' ? 'The grid as shown, its groups and the leaves opened, as CSV, exact values' : "This node's breakdown as CSV, exact values"} onClick={saveCsv} slot="share-csv">
-                  CSV
-                </RibbonButton>
-              </RibbonGroup>
-              {forms && (
-                <RibbonGroup name="Table" className="flex-row items-center gap-0.5">
-                  {formButton('copy')}
-                </RibbonGroup>
-              )}
-              {forms && (
-                <RibbonGroup name="Library" className="flex-row items-center gap-0.5">
-                  {formButton('save')}
-                  {formButton('add')}
-                </RibbonGroup>
-              )}
-            </>
-          )}
-        </TableRibbon>
-        {forms}
-      </div>
+                {forms && (
+                  <RibbonGroup name="Library" className="flex-row items-center gap-0.5">
+                    {formButton('save')}
+                    {formButton('add')}
+                  </RibbonGroup>
+                )}
+              </>
+            )}
+          </FrameTools>
+        </FrameTop>
+      )}
+      {forms}
       {updating && <UpdateRecords target={{ of: 'table', table: table.id }} keys={[...levelsNow, 'case']} what={['leaf', 'leaves']} onClose={() => setUpdating(false)} />}
       <div className="flex min-h-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-slot="table-main">
@@ -1302,7 +1313,7 @@ export function ReservesTable({
           )}
         </div>
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className={cn('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-2 py-1', empty && !said && runLine === null && !ranSaid && 'hidden')} data-slot="table-pick-line">
+          <div className={cn('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-2 py-1', empty && (!framed || (!said && runLine === null && !ranSaid)) && 'hidden')} data-slot="table-pick-line">
             <span className={cn('flex items-center gap-1', empty && 'hidden')} aria-label="Node shown">
               {(view === 'breakdown' || view === 'balance') && <span className="font-semibold">{SHOW_LABELS[view]}:</span>}
               {crumbs.map((c, i) => (
@@ -1329,16 +1340,22 @@ export function ReservesTable({
                 )}
               </span>
             )}
-            {runLine !== null && (
-              <span className="text-muted-foreground" data-slot="table-running">
-                {runLine}
-              </span>
-            )}
-            <SaidLine said={said} inline slot="reserves-said" />
-            {ranSaid && runLine === null && (
-              <span className="text-foreground" data-slot="table-run-changed" data-leaves={ranSaid.count}>
-                Last Run: {ranSaid.line}.
-              </span>
+            {inFrame && (said || runLine !== null || ranSaid) && (
+              <FrameSaid inline={framed} slot="table-foot" data={{ table: tableId }}>
+                <span className="flex flex-wrap items-center gap-x-3">
+                  {runLine !== null && (
+                    <span className="text-muted-foreground" data-slot="table-running">
+                      {runLine}
+                    </span>
+                  )}
+                  <SaidLine said={said} inline slot="reserves-said" />
+                  {ranSaid && runLine === null && (
+                    <span className="text-foreground" data-slot="table-run-changed" data-leaves={ranSaid.count}>
+                      Last Run: {ranSaid.line}.
+                    </span>
+                  )}
+                </span>
+              </FrameSaid>
             )}
           </div>
           {error && <div className="px-2 py-1 text-destructive">{error}</div>}

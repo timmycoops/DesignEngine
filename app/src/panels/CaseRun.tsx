@@ -32,7 +32,7 @@ export function useCaseOpen(): string | null {
  * 0117, decision 4: no picker here); Run, its steps, what's out of date or all; and whether it's up to date, with why
  * when it isn't.
  */
-export function CaseRun({ of, compact = false }: { of?: string; compact?: boolean } = {}) {
+export function CaseRun({ of, compact = false, onSaid }: { of?: string; compact?: boolean; onSaid?: (said: Said | null) => void } = {}) {
   const { summary, runRecord, undoTo } = useWorkspace();
   const cases = useCases();
   const front = useCaseOpen();
@@ -42,7 +42,9 @@ export function CaseRun({ of, compact = false }: { of?: string; compact?: boolea
   const changed = useMemo(() => revisionsOf(summary?.objects), [summary]);
   const [state, setState] = useState<CaseState | null>(null);
   const [running, setRunning] = useState(false);
-  const [said, setSaid] = useState<Said | null>(null);
+  const [ownSaid, setOwnSaid] = useState<Said | null>(null);
+  // A table's own ▾ says what its run did where the table says everything else (decision 0144).
+  const setSaid = onSaid ?? setOwnSaid;
 
   // Whether each of the case's dataflows is up to date, read again whenever anything moves.
   useEffect(() => {
@@ -55,7 +57,7 @@ export function CaseRun({ of, compact = false }: { of?: string; compact?: boolea
       current = false;
     };
   }, [table?.table, changed]);
-  useEffect(() => setSaid(null), [table?.table]);
+  useEffect(() => setOwnSaid(null), [table?.table]);
 
   const stale = toRun(state?.dataflows ?? [], false);
   if (compact && !table) return null;
@@ -77,13 +79,12 @@ export function CaseRun({ of, compact = false }: { of?: string; compact?: boolea
       setRunning(false);
     }
   };
-  // On a table's own ribbon (Tim, 8 December): ▾ beside its Run, listing what Run runs; nothing for a table with no
+  // Beside a table's own Run in the frame (Tim, 8 December; 0144): ▾, a menu, listing what Run runs; nothing for a table with no
   // reserves dataflow, whose Run is the button alone.
   if (compact)
     return (
       <div className="flex items-center" data-slot="case-run" data-case={table.table}>
         <CaseSwitcher compact state={state} open={null} running={running} onRun={(w) => void run(w)} />
-        <SaidLine said={said} oneLine inline slot="case-run-said" className="max-w-48 truncate" />
       </div>
     );
   return (
@@ -105,7 +106,7 @@ export function CaseRun({ of, compact = false }: { of?: string; compact?: boolea
           </StatusBadge>
         ))}
       {running && <span className="text-muted-foreground">Running…</span>}
-      <SaidLine said={said} oneLine inline slot="case-run-said" />
+      <SaidLine said={ownSaid} oneLine inline slot="case-run-said" />
     </div>
   );
 }

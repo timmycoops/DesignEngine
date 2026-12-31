@@ -10,6 +10,7 @@ import { openProject, type ProjectSummary, projectSummary, runCommand, takeInCha
 import type { Viewport } from '../viewport/Viewport';
 import { openItem, setTableView } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
+import { pressSetup, tablePart } from './tablePart';
 import { windowPicture } from './windowPicture';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -56,18 +57,15 @@ export async function checkTakeInAgain(path: string, log: (line: string) => void
   openItem('case', base.id);
   setTableView('table');
   const bar = () => q(`[data-slot="table-bar"][data-table="${base.id}"]`);
-  const form = () => bar()?.querySelector<HTMLElement>('[data-slot="take-again-form"]') ?? null;
-  const said = () => bar()?.querySelector('[data-slot="table-said"]')?.textContent ?? '';
+  const form = () => tablePart(base.id, '[data-slot="take-again-form"]');
+  const said = () => tablePart(base.id, '[data-slot="table-said"]')?.textContent ?? '';
   const openForm = async () => {
     if (form()) {
-      bar()?.querySelector<HTMLElement>('[data-ribbon-tab="setup"]')?.click();
-      await wait(150);
-      bar()?.querySelector<HTMLElement>('[data-slot="table-again"]')?.click();
+      await pressSetup(base.id, 'table-again');
     }
     await until(() => !form(), 5_000);
-    // Take in again is on the ribbon's Set up tab (decision 0121, decision 3).
-    (await until(() => bar()?.querySelector<HTMLElement>('[data-ribbon-tab="setup"]'), 20_000))?.click();
-    (await until(() => bar()?.querySelector<HTMLElement>('[data-slot="table-again"]'), 20_000))?.click();
+    // Take in again is on the frame's Set up row (decision 0121, decision 3; 0144).
+    await pressSetup(base.id, 'table-again');
   };
   await openForm();
   const refused = await until(() => (form()?.dataset.state === 'refused' ? form() : null), 20_000);

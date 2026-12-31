@@ -520,7 +520,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
           <RibbonButton icon={<CircleCheck />} pressed={tab === 'setup' && checkShown} onClick={toggleCheck} title={tab === 'setup' ? 'Show the check beside the page: what Run needs, and what each part says' : 'The check, on the Scenario page'} slot="schedule-check-toggle">
             <span>
               Check
-              <span className={cn('block text-[10px] font-semibold', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">
+              <span className={cn('ml-1 font-semibold', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">
                 {bad ? `${bad} to fix` : 'ready'}
               </span>
             </span>
@@ -614,7 +614,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
 
   const portals = (
     <>
-      {ribbonAt && createPortal(<div className="flex items-stretch" data-slot="schedule-ribbon-groups" data-schedule={view.name} data-show={tab === 'setup' ? show : tab}>{ribbon}</div>, ribbonAt)}
+      {ribbonAt && createPortal(<div className="contents" data-slot="schedule-ribbon-groups" data-schedule={view.name} data-show={tab === 'setup' ? show : tab}>{ribbon}</div>, ribbonAt)}
       {saidAt && createPortal(<SaidLine said={said} oneLine inline />, saidAt)}
     </>
   );

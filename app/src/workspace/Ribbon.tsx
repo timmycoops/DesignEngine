@@ -9,6 +9,7 @@ import { ALWAYS_ROW, EDIT_ROW, type Group, panelTool, PROJECT_MENU, type RowItem
 import { PANELS } from './panels';
 import { CaseRun } from '@/panels/CaseRun';
 import { useSyncExternalStore } from 'react';
+import { FrameGroups, FrameRight, setFrameHost } from './Frame';
 import { onItem, popBack, popOut, poppedNow } from './tablesSide';
 import { BarTool, RowMenuItems, RowToolItem, type ToolUse } from './ToolMenu';
 import { IconNamed } from './toolIcons';
@@ -246,11 +247,10 @@ function PopTables() {
 }
 
 /**
- * The ribbon (decisions 0076, 0108). Along the top: the project menu, the project's name, Save, Undo and Redo, the
- * Design or Tables switch, on Design a tab for each group of tools and on Tables the case and its Run, and Find a command.
- * Under it on Design, the group's row of tools named in words, with Move, Rotate, Mirror and Delete, Workflow and the
- * Panels menu at its end; on Tables no row, as the side's list down its left is its row. Switching group changes the row
- * only; switching side changes the layout.
+ * The app's one frame (decisions 0076, 0108, 0144), two bars of 40 px on every side. The first: the project menu, its
+ * name, Save, Undo and Redo, the side switch, the side's groups, how things stand and Run, and Find a command. The second:
+ * one row of the group's tools. Design's groups and tools are drawn here, from the tool list; what's in front on Tables or
+ * Schedule puts its own in (`FrameTop`). Switching group changes the row only; switching side changes the layout.
  */
 export function Ribbon({
   projectName,
@@ -275,10 +275,10 @@ export function Ribbon({
   // The Tables side in a window of its own keeps the case and its Run on the main window's ribbon (decision 0109).
   const popped = useSyncExternalStore(onItem, poppedNow);
   return (
-    <header data-slot="ribbon" data-side={side} className="shrink-0 border-b bg-card">
-      <div data-slot="tab-row" className="flex h-[31px] items-center gap-0.5 px-2">
+    <header data-slot="ribbon" data-side={side} className="side-frame relative z-20 shrink-0 border-b">
+      <div data-slot="tab-row" className="frame-left flex min-w-0 items-center gap-0.5 pl-2">
         <ProjectMenu use={use} />
-        <span className="max-w-60 truncate px-1.5 text-[0.8rem] font-semibold" title={projectPath ?? 'Not saved yet'} data-slot="project-name">
+        <span className="max-w-48 truncate px-1.5 text-[0.8rem] font-semibold" title={projectPath ?? 'Not saved yet'} data-slot="project-name">
           {projectName}
         </span>
         {['project.save', 'edit.undo', 'edit.redo'].map((key) => (
@@ -286,78 +286,65 @@ export function Ribbon({
         ))}
         <SideSwitch side={side} onSide={onSide} />
         <PopTables />
-        {/* Run for the Tables side popped into a window of its own (decision 0109); on the Tables side a table runs from its
-            own ribbon, so the top row doesn't say it again (Tim, 8 December, beside the prototype). */}
-        {design && popped && <CaseRun />}
-        {design && (
-          <div role="tablist" aria-label="Groups of design tools" className="ml-2 flex h-full items-stretch">
-            {STAGES.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                role="tab"
-                aria-selected={s.id === stage}
-                data-stage={s.id}
-                className={cn(
-                  'px-3 text-[0.8rem] transition-colors outline-none focus-visible:bg-muted/50',
-                  s.id === stage ? 'bg-background font-medium text-foreground shadow-[inset_0_2px_0_var(--primary)]' : 'text-muted-foreground hover:text-foreground',
-                )}
-                onClick={() => onStage(s.id)}
-              >
-                {s.title}
-              </button>
-            ))}
-          </div>
-        )}
-        <button
-          type="button"
-          data-slot="find-button"
-          title="Find a command (Ctrl+K): any tool, on either side, by typing part of its name"
-          className="ml-auto flex h-6 w-60 min-w-0 shrink items-center gap-2 overflow-hidden rounded-md border border-input bg-background px-2 text-xs whitespace-nowrap text-muted-foreground hover:text-foreground"
-          onClick={onFind}
-        >
-          <Search className="size-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate text-left">Find a command…</span>
-          <kbd className="shrink-0 rounded border px-1 text-[10px]">Ctrl K</kbd>
-        </button>
       </div>
-      <div data-slot="tool-row" className={cn('flex h-9 items-center gap-0.5 border-t bg-background px-2', !design && 'hidden')}>
-        {design && <ToolRow key={stage} items={ROWS[stage]} use={use} />}
-        <div className="ml-2 flex shrink-0 items-center gap-0.5">
-          {design && (
-            <div data-slot="edit-row" className="mr-1 flex items-center gap-0.5 border-l pl-2">
-              {EDIT_ROW.map((key) => (
+      <button
+        type="button"
+        data-slot="find-button"
+        title="Find a command (Ctrl+K): any tool, on any side, by typing part of its name"
+        className="frame-find mr-2 ml-1 flex h-7 min-w-0 items-center gap-2 self-center overflow-hidden rounded-md border border-input bg-background px-2 text-xs whitespace-nowrap text-muted-foreground hover:text-foreground"
+        onClick={onFind}
+      >
+        <Search className="size-3.5 shrink-0" />
+        <span className="hidden w-32 truncate text-left min-[1500px]:block">Find a command…</span>
+        <kbd className="shrink-0 rounded border px-1 text-[10px]">Ctrl K</kbd>
+      </button>
+      {/* The Tables and Schedule sides put their own groups, Run and tools here (decision 0144). */}
+      <div ref={setFrameHost} className="contents" data-slot="frame-host" />
+      {design && (
+        <>
+          <FrameGroups groups={STAGES} on={stage} onPick={onStage} label="Groups of design tools" mark="data-stage" />
+          {/* Run for the Tables side popped into a window of its own (decision 0109): the main window keeps it. */}
+          {popped && (
+            <FrameRight>
+              <CaseRun />
+            </FrameRight>
+          )}
+          <div data-slot="tool-row" className="frame-tools flex min-w-0 items-center gap-0.5 border-t bg-background px-2">
+            <ToolRow key={stage} items={ROWS[stage]} use={use} />
+            <div className="ml-2 flex shrink-0 items-center gap-0.5">
+              <div data-slot="edit-row" className="mr-1 flex items-center gap-0.5 border-l pl-2">
+                {EDIT_ROW.map((key) => (
+                  <BarTool key={key} tool={toolByKey(key)!} use={use} named />
+                ))}
+              </div>
+              {ALWAYS_ROW.map((key) => (
                 <BarTool key={key} tool={toolByKey(key)!} use={use} named />
               ))}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="sm" className="px-2" data-slot="panels-menu">
+                    <IconNamed name="panels" /> Panels <ChevronDown className="text-muted-foreground" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {PANELS.filter((p) => p.dock !== 'item').map((p) => (
+                    <DropdownMenuItem key={p.id} data-tool={p.id} onSelect={() => use.run(panelTool(p.id))}>
+                      {panelTool(p.id).label}
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator />
+                  {['panels.hide', 'panels.reset'].map((key) => (
+                    <DropdownMenuItem key={key} data-tool={key} onSelect={() => use.run(toolByKey(key)!)}>
+                      {toolByKey(key)!.label}
+                      {toolShortcut(toolByKey(key)!) && <DropdownMenuShortcut>{toolShortcut(toolByKey(key)!)}</DropdownMenuShortcut>}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
-          )}
-          {design &&
-            ALWAYS_ROW.map((key) => (
-              <BarTool key={key} tool={toolByKey(key)!} use={use} named />
-            ))}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="px-2" data-slot="panels-menu">
-                <IconNamed name="panels" /> Panels <ChevronDown className="text-muted-foreground" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {PANELS.filter((p) => p.dock !== 'item').map((p) => (
-                <DropdownMenuItem key={p.id} data-tool={p.id} onSelect={() => use.run(panelTool(p.id))}>
-                  {panelTool(p.id).label}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              {['panels.hide', 'panels.reset'].map((key) => (
-                <DropdownMenuItem key={key} data-tool={key} onSelect={() => use.run(toolByKey(key)!)}>
-                  {toolByKey(key)!.label}
-                  {toolShortcut(toolByKey(key)!) && <DropdownMenuShortcut>{toolShortcut(toolByKey(key)!)}</DropdownMenuShortcut>}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
+          </div>
+        </>
+      )}
     </header>
   );
 }

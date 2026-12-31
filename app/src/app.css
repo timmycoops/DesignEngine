@@ -187,30 +187,59 @@
   box-shadow: inset 0 2px 0 var(--primary);
 }
 
-/* A ribbon's row with no room for it all (`useRibbonFit`): 1, its spaces closed up and the groups that fold down to
-   their icons; 2, every button down to its icon, its words still there to a screen reader and on hover; 3, on to a
-   second row, the words back. */
-.ribbon-fit[data-tight='3'] {
-  flex-wrap: wrap;
+/* The one frame (decision 0144): two bars of 40 px, the same on every side. */
+.side-frame {
+  display: grid;
+  grid-template: 'left groups right find' 40px 'tools tools tools tools' auto / auto minmax(0, 1fr) auto auto;
+  background: var(--card);
 }
-/* What only holds a page's groups steps aside, so they wrap one by one. */
-.ribbon-fit[data-tight='3'] :has([data-group]) {
-  display: contents;
+.frame-left {
+  grid-area: left;
 }
-.ribbon-fit[data-tight] [role='group'] {
-  padding-inline: 4px;
+.frame-groups {
+  grid-area: groups;
 }
-.ribbon-fit[data-tight] [data-ribbon-button] {
-  min-width: 2.25rem;
-  padding-inline: 2px;
+.frame-right {
+  grid-area: right;
 }
-.ribbon-fit[data-tight] [data-folds] [data-ribbon-words],
-.ribbon-fit[data-tight='2'] [data-ribbon-words] {
+.frame-find {
+  grid-area: find;
+}
+.frame-tools {
+  grid-area: tools;
+  height: 40px;
+}
+
+/* The groups of its row with no room (`FoldingRow`): away until More is open, then a panel under the row, one under another. */
+.folding-row [data-over] {
+  display: none;
+}
+.folding-row[data-open] [data-over] {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  width: 27rem;
+  max-width: 90vw;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-block: 0;
+  background: var(--popover);
+  padding: 6px 10px;
+}
+.folding-row[data-open] [data-over][data-last] {
+  border-bottom-width: 1px;
+  border-radius: 0 0 6px 6px;
+  padding-bottom: 10px;
+  box-shadow: 0 8px 16px -8px rgb(0 0 0 / 0.3);
+}
+.folding-row[data-open] [data-over] > [data-group-name] {
+  display: block;
+}
+.folding-row[data-open] [data-over] > [data-group-body] {
+  flex-wrap: wrap;
 }
 
 /* What the cursor will snap to, beside it over the viewport. */

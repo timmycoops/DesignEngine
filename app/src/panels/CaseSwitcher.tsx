@@ -78,7 +78,7 @@ export function CaseSwitcher({ state, open, running, onRun, compact = false }: {
     <div className="relative" ref={box} onKeyDown={(e) => e.key === 'Escape' && shown && (e.stopPropagation(), setShown(false))}>
       {compact ? (
         // Beside the table's own Run on its ribbon (Tim, 8 December): what Run runs, in order, and what's out of date.
-        <Button size="sm" variant="ghost" className={cn('h-[3.5rem] w-5 px-0', stale.length > 0 && 'text-warning')} onClick={() => setShown((s) => !s)} data-slot="case-switch" title={stale.length > 0 ? 'Out of date: what Run runs, in order, and which need it' : 'What Run runs, in order, each up to date'}>
+        <Button size="sm" variant="ghost" className={cn('h-7 w-5 px-0', stale.length > 0 && 'text-warning')} onClick={() => setShown((s) => !s)} data-slot="case-switch" title={stale.length > 0 ? 'Out of date: what Run runs, in order, and which need it' : 'What Run runs, in order, each up to date'}>
           <ChevronDown className="size-3.5" />
         </Button>
       ) : (
@@ -89,7 +89,7 @@ export function CaseSwitcher({ state, open, running, onRun, compact = false }: {
         </Button>
       )}
       {shown && (
-        <div className={cn(MENU_SURFACE, 'absolute top-7 left-0 z-30 w-[34rem] max-w-[90vw]')} data-slot="case-dataflows">
+        <div className={cn(MENU_SURFACE, 'absolute top-8 z-50 w-[34rem] max-w-[90vw]', compact ? 'right-0' : 'left-0')} data-slot="case-dataflows">
           <div className="px-1.5 py-1 text-muted-foreground">{state?.name ?? 'The table'} runs these in this order in one Run, its row steps after final; each writes its own columns.</div>
           {dataflows.map((d, i) => (
             <div key={d.dataflow} className={cn('grid grid-cols-[1.25rem_1fr] items-start gap-x-2 rounded px-1.5 py-1', d.dataflow === open && 'bg-selection')} data-slot="case-dataflow-row" data-dataflow={d.name} data-up-to-date={d.up_to_date ? 'yes' : 'no'}>

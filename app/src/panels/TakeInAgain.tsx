@@ -102,7 +102,7 @@ export function TakeInAgain({ table, onDone }: { table: { id: string; name: stri
 
   if (error) {
     return (
-      <div className="mx-2 mb-1.5 rounded border border-border p-1.5" data-slot="take-again-form" data-state="refused">
+      <div className="mx-2 my-1.5 rounded border border-border p-1.5" data-slot="take-again-form" data-state="refused">
         <div className="text-destructive" data-slot="take-again-error">
           {error.replace(/^Error: /, '')}
         </div>
@@ -110,10 +110,10 @@ export function TakeInAgain({ table, onDone }: { table: { id: string; name: stri
       </div>
     );
   }
-  if (!c) return <div className="mx-2 mb-1.5 text-muted-foreground">Setting the design beside {table.name}…</div>;
+  if (!c) return <div className="mx-2 my-1.5 text-muted-foreground">Setting the design beside {table.name}…</div>;
   const words = whenText(c.filter);
   return (
-    <div className="mx-2 mb-1.5 space-y-1 rounded border border-border p-1.5" data-slot="take-again-form" data-same={c.same} data-differ={differing(c)} {...Object.fromEntries(GROUPS.map((g) => [`data-${g.key}`, c[g.key].length]))}>
+    <div className="mx-2 my-1.5 space-y-1 rounded border border-border p-1.5" data-slot="take-again-form" data-same={c.same} data-differ={differing(c)} {...Object.fromEntries(GROUPS.map((g) => [`data-${g.key}`, c[g.key].length]))}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-muted-foreground">{table.name}'s solids set beside</span>
         <Select
