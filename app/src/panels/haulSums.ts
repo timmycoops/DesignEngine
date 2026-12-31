@@ -106,8 +106,10 @@ const LEVEL = 1;
 export function legWords(l: Pick<HaulLegView, 'on' | 'road' | 'metres' | 'rise'>): string {
   if (l.on === 'bench') return 'Along the bench';
   if (l.on === 'dump') return 'Along the dump';
+  if (l.on === 'ground') return 'Over the ground';
   const grade = l.metres > 0 ? (100 * l.rise) / l.metres : 0;
-  return `${l.road ?? 'Road'}, ${Math.abs(grade) < LEVEL ? 'level' : `${grade > 0 ? 'up' : 'down'} ${fmt(Math.abs(grade), 1)} %`}`;
+  const name = l.on === 'ramp' ? 'Rolling ramp' : l.on === 'lifted' ? 'No way out, taken straight up' : (l.road ?? 'Road');
+  return `${name}, ${Math.abs(grade) < LEVEL ? 'level' : `${grade > 0 ? 'up' : 'down'} ${fmt(Math.abs(grade), 1)} %`}`;
 }
 
 /** How far a way is and how far it climbs. */

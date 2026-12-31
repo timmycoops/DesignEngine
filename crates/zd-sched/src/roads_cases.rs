@@ -88,11 +88,11 @@ fn the_way_a_load_went_is_what_it_took() {
     let r = c.run();
     let h = r.at.haulage.as_ref().unwrap().hauls.as_ref().unwrap();
     let day = |m, d| chrono::NaiveDate::from_ymd_opt(2027, m, d).unwrap();
-    let way = h.route(0, day(1, 5), 0, 0).unwrap();
+    let way = h.route(0, day(1, 5), 0, 0, None).unwrap();
     assert!(way.there.len() == 1 && way.back.is_empty() && (way.minutes() - 9.0).abs() < NEAR, "{way:?}");
     let (fixed, factor) = h.set_to(0).unwrap();
-    assert!((crate::hauls::cycle(way.minutes(), fixed, factor) - h.minutes(0, day(1, 5), 0, 0).unwrap()).abs() < NEAR);
-    assert_eq!((h.route(0, day(4, 1), 0, 0), h.climb(0, 0)), (None, Some(0.0)));
+    assert!((crate::hauls::cycle(way.minutes(), fixed, factor) - h.minutes(0, day(1, 5), 0, 0, None).unwrap()).abs() < NEAR);
+    assert_eq!((h.route(0, day(4, 1), 0, 0, None), h.climb(0, 0)), (None, Some(0.0)));
     let main = &h.roads()[0];
     assert_eq!((main.metres, main.steepest, main.meets.len(), h.road_name(0)), (10_000.0, 0.0, 0, "Main"));
 }

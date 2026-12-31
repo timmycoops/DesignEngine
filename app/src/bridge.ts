@@ -1549,7 +1549,9 @@ export interface HaulRouteView {
   why: string | null;
 }
 export interface HaulLegView {
-  on: 'bench' | 'road' | 'dump';
+  /** `ramp` is up a rolling ramp, `ground` over the ground from its top to the road, `lifted` straight up at the ramp's grade from a
+   * block with no way out (0142). */
+  on: 'bench' | 'road' | 'dump' | 'ramp' | 'ground' | 'lifted';
   road: string | null;
   metres: number;
   rise: number;

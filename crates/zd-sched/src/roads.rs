@@ -19,9 +19,11 @@ use std::sync::Arc;
 use chrono::{Duration, NaiveDate};
 use zd_core::Table;
 
+use crate::climbs::{Climbs, Exit, PitsNow, Up};
 use crate::hauls::{Access, Network, Road, Route, Speeds, Times, cycle};
 use crate::inputs::{column, maybe_date, numbers, optional, words, words_or_empty};
 use crate::setup::Part;
+use crate::tasks::Plan;
 
 /// The columns of a roads table and a truck speeds table, in order.
 pub const ROAD_COLUMNS: [&str; 5] = ["road", "from", "to", "limit#", "resistance#"];
@@ -190,6 +192,9 @@ pub struct Hauls {
     times: Vec<Arc<Vec<Times>>>,
     /// Each fleet's speeds, its fixed minutes and its factor; none for one with no speeds.
     fleets: Vec<Option<(usize, f64, f64)>>,
+    speeds: Arc<Vec<Speeds>>,
+    /// The pits with a rolling ramp, for the ways up out of them.
+    climbs: Option<Arc<Climbs>>,
 }
 
 /// A road as it's drawn: its length in plan, its steepest grade in per cent, and the roads it meets.
@@ -268,7 +273,35 @@ impl Hauls {
                 Arc::new(speeds.iter().map(|s| open.times(s)).collect())
             })
             .collect();
-        Ok(Hauls { laid, rows, days, times, fleets: mine })
+        Ok(Hauls { laid, rows, days, times, fleets: mine, speeds: Arc::new(speeds), climbs: None })
+    }
+
+    /// With the ways up the plan's rolling ramps.
+    pub(crate) fn up_ramps(mut self, plan: &Plan) -> Hauls {
+        self.climbs = Climbs::new(&plan.ramps, &self.laid.ground.blocks, &self.laid.network).map(Arc::new);
+        self
+    }
+
+    /// The pits with a ramp before anything is dug, for the ways up out of them; none with no ramp.
+    pub(crate) fn pits<'a>(&'a self, plan: &'a Plan) -> Option<PitsNow<'a>> {
+        self.climbs.as_ref().map(|c| PitsNow::new(c, &self.speeds, plan))
+    }
+
+    /// The same with when a run finished each task, to be taken on to a moment of a run ([`PitsNow::on_to`]).
+    pub(crate) fn pits_of_run<'a>(&'a self, plan: &'a Plan, finished: &[Option<f64>]) -> Option<PitsNow<'a>> {
+        self.climbs.as_ref().map(|c| PitsNow::of_run(c, &self.speeds, plan, finished))
+    }
+
+    /// The ways up from a block for a fleet's trucks as its pit stands; none out of a pit with no ramp.
+    pub(crate) fn up(&self, fleet: usize, block: usize, pits: &PitsNow<'_>) -> Option<Up> {
+        pits.up(block, self.fleets[fleet]?.0)
+    }
+
+    /// The pits with a ramp whose top no road comes to, each by one of its pieces, and how many there are with one.
+    pub(crate) fn ramps_met(&self, plan: &Plan) -> (Vec<usize>, usize) {
+        let roads = self.climbs.as_ref().map_or(&[][..], |c| &c.roads);
+        let far = roads.iter().zip(&plan.ramps.pits).filter(|(r, _)| r.is_empty()).map(|(_, strips)| strips[0][0].leaves[0] as usize);
+        (far.collect(), roads.len())
     }
 
     /// Whether a fleet's cycles are worked out.
@@ -283,24 +316,46 @@ impl Hauls {
 
     /// The whole cycle for a truck of a fleet from a block to a dump block on a day; none where no road open takes it there,
     /// or the fleet's aren't worked out.
-    pub fn minutes(&self, fleet: usize, day: NaiveDate, block: usize, dump: usize) -> Option<f64> {
-        self.from(fleet, day, block)?(dump)
+    pub fn minutes(&self, fleet: usize, day: NaiveDate, block: usize, dump: usize, up: Option<&Up>) -> Option<f64> {
+        self.from(fleet, day, block, up)?(dump)
     }
 
-    /// As [`Hauls::minutes`] for one block, to be asked of many dump blocks. None where the fleet's aren't worked out.
-    pub(crate) fn from(&self, fleet: usize, day: NaiveDate, block: usize) -> Option<impl Fn(usize) -> Option<f64> + '_> {
+    /// As [`Hauls::minutes`] for one block with the ways `up` out of its pit, to be asked of many dump blocks. None where the fleet's aren't worked out.
+    pub(crate) fn from<'a>(&'a self, fleet: usize, day: NaiveDate, block: usize, up: Option<&'a Up>) -> Option<impl Fn(usize) -> Option<f64> + 'a> {
         let (speeds, fixed, factor) = self.fleets[fleet]?;
-        let (times, at) = (&self.times_on(day)[speeds], self.laid.blocks.of(block));
-        Some(move |dump: usize| times.there_and_back(at, self.laid.dumps.of(dump)).map(|t| cycle(t, fixed, factor)))
+        let times = &self.times_on(day)[speeds];
+        let own = self.laid.blocks.of(block);
+        // Asked of every dump open: where the ways up meet the roads is looked up once.
+        let ups: Vec<(f64, &[Access])> = up.zip(self.climbs.as_ref()).map_or(Vec::new(), |(up, c)| up.iter().map(|x| (x.minutes, c.access(x))).collect());
+        Some(move |dump: usize| {
+            let to = self.laid.dumps.of(dump);
+            let ways = ups.iter().filter_map(|(m, at)| Some(m + times.there_and_back(at, to)?));
+            times.there_and_back(own, to).into_iter().chain(ways).min_by(f64::total_cmp).map(|t| cycle(t, fixed, factor))
+        })
+    }
+
+    /// The least travelling minutes from a block to a dump block, and the way up out of its pit that takes; none for that
+    /// where it goes along its own bench to a road at its level.
+    fn best_way<'a>(&self, times: &Times, block: usize, dump: usize, up: Option<&'a Up>) -> Option<(f64, Option<&'a Exit>)> {
+        let to = self.laid.dumps.of(dump);
+        let own = times.there_and_back(self.laid.blocks.of(block), to).map(|m| (m, None));
+        let Some((up, climbs)) = up.zip(self.climbs.as_ref()) else { return own };
+        let ups = up.iter().filter_map(|x| Some((x.minutes + times.there_and_back(climbs.access(x), to)?, Some(x))));
+        own.into_iter().chain(ups).min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// The way a truck of a fleet goes from a block to a dump block on a day, whose minutes are [`Hauls::minutes`] before the
     /// fleet's own; none where that's none.
-    pub fn route(&self, fleet: usize, day: NaiveDate, block: usize, dump: usize) -> Option<Route> {
+    pub fn route(&self, fleet: usize, day: NaiveDate, block: usize, dump: usize, up: Option<&Up>) -> Option<Route> {
         let (speeds, ..) = self.fleets[fleet]?;
         let laid = &*self.laid;
         let open: Vec<bool> = self.rows.iter().map(|r| r.on(day)).collect();
-        laid.network.open(&open).route(&self.times_on(day)[speeds], (laid.ground.blocks[block]?, laid.blocks.of(block)), (laid.ground.dumps[dump]?, laid.dumps.of(dump)))
+        let (open, times) = (laid.network.open(&open), &self.times_on(day)[speeds]);
+        let to = (laid.ground.dumps[dump]?, laid.dumps.of(dump));
+        match self.best_way(times, block, dump, up)?.1 {
+            None => open.route(times, (laid.ground.blocks[block]?, laid.blocks.of(block)), to),
+            Some(x) => Some(x.before(open.route(times, (x.top(), self.climbs.as_ref()?.access(x)), to)?, &self.speeds[speeds])),
+        }
     }
 
     /// A fleet's fixed minutes and the factor that sets its cycles to the site; none where its cycles aren't worked out.
@@ -331,11 +386,16 @@ impl Hauls {
         &self.rows[road].name
     }
 
-    /// The cycle to the quickest of some dump blocks from anywhere, on a day.
-    pub(crate) fn quickest(&self, fleet: usize, day: NaiveDate, dumps: &[u32]) -> Option<impl Fn(usize) -> Option<f64> + '_> {
+    /// The cycle to the quickest of some dump blocks from anywhere, on a day: out of a pit with a ramp straight up at its
+    /// grade, as nothing says yet what's standing.
+    pub(crate) fn quickest<'a>(&'a self, fleet: usize, day: NaiveDate, dumps: &[u32], pits: Option<&'a PitsNow<'_>>) -> Option<impl Fn(usize) -> Option<f64> + 'a> {
         let (speeds, fixed, factor) = self.fleets[fleet]?;
         let quickest = self.times_on(day)[speeds].quickest(dumps.iter().map(|&d| self.laid.dumps.of(d as usize)));
-        Some(move |block: usize| quickest.from(self.laid.blocks.of(block)).map(|t| cycle(t, fixed, factor)))
+        Some(move |block: usize| {
+            let own = quickest.from(self.laid.blocks.of(block));
+            let up = pits.zip(self.climbs.as_ref()).and_then(|(p, c)| p.lifted(block, speeds).iter().filter_map(|x| Some(x.minutes + quickest.from(c.access(x))?)).min_by(f64::total_cmp));
+            own.into_iter().chain(up).min_by(f64::total_cmp).map(|t| cycle(t, fixed, factor))
+        })
     }
 
     /// The days the roads open change after the first.
@@ -349,7 +409,9 @@ impl Hauls {
         for times in self.times.iter().filter_map(|t| t.first()) {
             let lots: std::collections::BTreeSet<usize> = dumps.iter().flat_map(|&d| self.laid.dumps.of(d as usize)).filter_map(|a| times.lot(a)).collect();
             for (o, &b) in out.iter_mut().zip(blocks) {
-                *o = *o || self.laid.blocks.of(b).iter().any(|a| times.lot(a).is_some_and(|l| lots.contains(&l)));
+                let up = self.climbs.as_ref().filter(|_| self.laid.ground.blocks[b].is_some()).and_then(|c| Some(&c.roads[c.pit_of(b)?]));
+                let on = |l: Option<usize>| l.is_some_and(|l| lots.contains(&l));
+                *o = *o || self.laid.blocks.of(b).iter().any(|a| on(times.lot(a))) || up.is_some_and(|r| r.iter().any(|&r| on(times.road_lot(r as usize))));
             }
         }
         out

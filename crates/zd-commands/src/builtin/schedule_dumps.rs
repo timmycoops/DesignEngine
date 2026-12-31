@@ -399,20 +399,9 @@ pub fn schedule_dump_choices(held: &SetupCache, project: &Project, id: ObjectId,
     let standing = start[r] > hour && numbers(log, STOOD)[r] > 0.0 && !(0..log.rows()).any(|x| log_units[x] == log_units[r] && start[x] <= hour && finish[x] > hour);
     let at = if standing { hour } else { start[r] };
 
-    // What each task did against what it holds: one dug in part never opened anything.
-    let mut done = vec![0.0; log.rows()];
-    let quantity = done_of(log);
-    (0..log.rows()).for_each(|x| done[dug.of_row(x)[0]] += quantity[x]);
-    let mut task = None;
-    let mut ran = RanDumps { finished: vec![None; plan.tasks.len()], full: vec![None; d.room.len()] };
-    for (t, tk) in plan.tasks.iter().enumerate() {
-        let Some(rows) = dug.rows(plan, t) else { continue };
-        if rows == dug.of_row(r) {
-            task = Some(t);
-        }
-        ran.finished[t] = (done[rows[0]] >= tk.quantity * (1.0 - 1e-9)).then(|| finish[rows[1]]);
-    }
-    let task = task.ok_or("what it was digging isn't among the schedule's tasks now: run it again")?;
+    // One dug in part never opened anything.
+    let mut ran = RanDumps { finished: dug.finished(log, plan), full: vec![None; d.room.len()] };
+    let task = (0..plan.tasks.len()).find(|&t| dug.rows(plan, t) == Some(dug.of_row(r))).ok_or("what it was digging isn't among the schedule's tasks now: run it again")?;
     let (mut taken, mut tipped, mut last) = (vec![0.0; d.room.len()], vec![0.0; d.room.len()], vec![0.0f64; d.room.len()]);
     for x in (0..log.rows()).filter(|&x| to[x] > 0.0) {
         let b = to[x] as usize - 1;
@@ -460,7 +449,7 @@ pub fn schedule_dump_choices(held: &SetupCache, project: &Project, id: ObjectId,
 }
 
 /// What each row of a run's output did, in its process's unit.
-fn done_of(log: &Table) -> Vec<f64> {
+pub(super) fn done_of(log: &Table) -> Vec<f64> {
     let mut out = vec![0.0; log.rows()];
     for c in log.columns.iter().filter(|c| c.name.starts_with("Done\\")) {
         out.iter_mut().zip(numbers(log, &c.name)).for_each(|(o, x)| *o += x);

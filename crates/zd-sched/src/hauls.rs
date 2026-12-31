@@ -61,7 +61,7 @@ impl Speeds {
     }
 
     /// Minutes over a length at a grade, on a road with a limit.
-    fn minutes(&self, metres: f64, grade: f64, limit: Option<f64>, loaded: bool) -> f64 {
+    pub(crate) fn minutes(&self, metres: f64, grade: f64, limit: Option<f64>, loaded: bool) -> f64 {
         metres * 0.06 / self.at(grade, loaded).min(limit.unwrap_or(f64::INFINITY))
     }
 }
@@ -90,6 +90,11 @@ pub enum On {
     Road(usize),
     /// Along the lift, from the road to the tip.
     Lift,
+    /// Up a rolling ramp, block to block; over the ground from its top to the road; and straight up at its grade, from a
+    /// block with no way out ([`crate::climbs`]).
+    Ramp,
+    Ground,
+    Lifted,
 }
 
 /// A length of a haul on one road, all of it climbing, level or falling; or along a bench or a lift.

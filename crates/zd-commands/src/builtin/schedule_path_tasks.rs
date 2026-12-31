@@ -146,6 +146,16 @@ impl<'a> Dug<'a> {
         Some(Dug { units: words("Unit")?, starts: words("Start")?, finishes: words("Finish")?, hours, row_of, keys })
     }
 
+    /// The clock hour each of the plan's tasks was finished; none for one not dug, or dug only in part. `output` is what it
+    /// was read from.
+    pub(super) fn finished(&self, output: &Table, plan: &Plan) -> Vec<Option<f64>> {
+        let mut done = vec![0.0; output.rows()];
+        let quantity = super::schedule_dumps::done_of(output);
+        (0..output.rows()).for_each(|r| done[self.of_row(r)[0]] += quantity[r]);
+        let whole = |rows: &[usize; 2], t: usize| done[rows[0]] >= plan.tasks[t].quantity * (1.0 - 1e-9);
+        (0..plan.tasks.len()).map(|t| self.rows(plan, t).filter(|rows| whole(rows, t)).and_then(|rows| self.hours[1][rows[1]])).collect()
+    }
+
     /// The rows a task was started and finished on.
     pub(super) fn rows(&self, plan: &Plan, task: usize) -> Option<[usize; 2]> {
         let tk = &plan.tasks[task];

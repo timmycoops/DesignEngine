@@ -39,6 +39,7 @@ use crate::dumps::Dumps;
 use crate::inputs::{Calendars, Fleet, Process, RateOf, column, maybe_date, numbers, only_calendar, optional, words, words_or_empty};
 use crate::paths::Reach;
 use crate::periods::TaskSpans;
+use crate::climbs::{PitsNow, Up};
 use crate::roads::{FACTOR_COLUMN, FIXED_COLUMN, FleetCycle, Hauls, RoadTables};
 use crate::sequence::Event;
 use crate::setup::Part;
@@ -548,7 +549,7 @@ impl Haulage {
         places.sort_by(f64::total_cmp);
         places.dedup();
 
-        let hauls = t.roads.map(|r| Hauls::read(r, &cycles, start, t.kept)).transpose()?;
+        let hauls = t.roads.map(|r| Hauls::read(r, &cycles, start, t.kept).map(|h| h.up_ramps(plan))).transpose()?;
         let read = t.cycles.map_or(Ok(Vec::new()), |c| cycle_rows(c, scheduled, t.dumps, &plan.processes, off, fleet)).map_err(|e| (Part::Cycles, e))?;
         if read.is_empty() && hauls.is_none() {
             return Err((Part::Cycles, "the cycles table has no rows for the processes worked".into()));
@@ -637,8 +638,25 @@ impl Haulage {
     }
 
     /// Whether a unit can't take a task to a dump block now for want of a road: only where its cycles are worked out.
-    pub(crate) fn no_road(&self, unit: usize, task: &Task, at: f64, to: usize) -> bool {
-        self.needs_road(unit, task) && self.minutes_to(unit, task, at, to).is_none()
+    pub(crate) fn no_road(&self, unit: usize, task: &Task, at: f64, to: usize, up: Option<&Up>) -> bool {
+        self.needs_road(unit, task) && self.minutes_to(unit, task, at, to, up).is_none()
+    }
+
+    /// The pits with a rolling ramp before anything is dug, for the ways up out of them; none with no ramp or no roads.
+    pub(crate) fn pits<'a>(&'a self, plan: &'a Plan) -> Option<PitsNow<'a>> {
+        self.hauls.as_ref()?.pits(plan)
+    }
+
+    /// The same for a run already made, from when it finished each task, to be taken on to a moment of it.
+    pub fn pits_of_run<'a>(&'a self, plan: &'a Plan, finished: &[Option<f64>]) -> Option<PitsNow<'a>> {
+        self.hauls.as_ref()?.pits_of_run(plan, finished)
+    }
+
+    /// The ways up out of the pit for a unit's loads of a task, as the pit stands; none out of one with no ramp.
+    pub fn up(&self, unit: usize, task: &Task, pits: Option<&PitsNow<'_>>) -> Option<Up> {
+        let Uses::Fleet(fleet) = self.uses[unit] else { return None };
+        self.loads[task.process]?;
+        self.hauls.as_ref()?.up(fleet, task.row, pits?)
     }
 
     /// Whether a unit on a task can only use dumps there's a time to.
@@ -651,16 +669,17 @@ impl Haulage {
         self.hauls.is_some() || self.rows.iter().any(|r| r.dump.is_some())
     }
 
-    /// How long a cycle takes for a unit on a task started at clock hour `at`, tipping at a dump block.
-    pub fn minutes_to(&self, unit: usize, task: &Task, at: f64, to: usize) -> Option<f64> {
-        self.minutes_from(unit, task, at)(to)
+    /// How long a cycle takes for a unit on a task started at clock hour `at`, tipping at a dump block, with the ways `up`
+    /// out of its pit then ([`Haulage::up`]).
+    pub fn minutes_to(&self, unit: usize, task: &Task, at: f64, to: usize, up: Option<&Up>) -> Option<f64> {
+        self.minutes_from(unit, task, at, up)(to)
     }
 
     /// As [`Haulage::minutes_to`], to be asked of many dump blocks: what doesn't hang on the dump is found once.
-    pub(crate) fn minutes_from<'a>(&'a self, unit: usize, task: &'a Task, at: f64) -> impl Fn(usize) -> Option<f64> + 'a {
+    pub(crate) fn minutes_from<'a>(&'a self, unit: usize, task: &'a Task, at: f64, up: Option<&'a Up>) -> impl Fn(usize) -> Option<f64> + 'a {
         let day = self.line.at(at).date();
         let fleet = if let (Uses::Fleet(f), Some(_)) = (self.uses[unit], self.loads[task.process]) { Some(f) } else { None };
-        let roads = fleet.and_then(|f| self.hauls.as_ref()?.from(f, day, task.row));
+        let roads = fleet.and_then(|f| self.hauls.as_ref()?.from(f, day, task.row, up));
         move |to| {
             fleet?;
             let typed = self.row_for(unit, task, day, Some(to)).and_then(|r| r.minutes(task.row));
@@ -670,11 +689,11 @@ impl Haulage {
 
     /// How long a cycle takes for a unit on a task started on a day, tipped at a dump block if it's tipped at one, and the
     /// cycles row that says so; none for one worked out from the roads.
-    fn time(&self, unit: usize, task: &Task, day: NaiveDate, to: Option<usize>) -> Option<(f64, Option<usize>)> {
+    fn time(&self, unit: usize, task: &Task, day: NaiveDate, to: Option<usize>, up: Option<&Up>) -> Option<(f64, Option<usize>)> {
         let typed = self.row_for(unit, task, day, to).and_then(|r| Some((r.minutes(task.row)?, Some(r.row))));
         typed.or_else(|| {
             let Uses::Fleet(fleet) = self.uses[unit] else { return None };
-            Some((self.hauls.as_ref()?.minutes(fleet, day, task.row, to?)?, None))
+            Some((self.hauls.as_ref()?.minutes(fleet, day, task.row, to?, up)?, None))
         })
     }
 
@@ -725,11 +744,11 @@ impl Haulage {
     /// The trucks a unit wants on a task it starts at clock hour `at`, digging at `rate` an operating hour, tipped at a dump
     /// block if it's tipped at one. None where it
     /// loads none, or nothing says how long the cycle takes ([`Haulage::missing`] refuses a limited run for that).
-    pub fn haul(&self, unit: usize, task: &Task, at: f64, rate: f64, to: Option<usize>) -> Option<Haul> {
+    pub fn haul(&self, unit: usize, task: &Task, at: f64, rate: f64, to: Option<usize>, up: Option<&Up>) -> Option<Haul> {
         let load = self.loads[task.process]?;
         let Uses::Fleet(fleet) = self.uses[unit] else { return None };
         let carries = self.fleets[fleet].carries(load)?;
-        let (minutes, row) = self.time(unit, task, self.line.at(at).date(), to)?;
+        let (minutes, row) = self.time(unit, task, self.line.at(at).date(), to, up)?;
         let rank = self.own[unit].unwrap_or(load.priority());
         let place = self.places.iter().position(|p| *p == rank).expect("every place is listed");
         let trucks = rate / carries * minutes / 60.0;
@@ -852,6 +871,7 @@ impl Haulage {
     /// What each unit loads, a row a unit and process, in the fleet's order.
     pub fn loading(&self, plan: &Plan, reach: &Reach) -> Vec<Loading> {
         let mut out = Vec::new();
+        let pits = self.pits(plan);
         // The quickest worked out to each lot of a first line's dumps, by the fleet and the lot, as they're asked for.
         let mut quickest: BTreeMap<(usize, usize, usize), Vec<Option<f64>>> = BTreeMap::new();
         for (u, steps) in reach.steps.iter().enumerate().filter(|(u, _)| self.uses[*u] != Uses::None) {
@@ -871,7 +891,7 @@ impl Haulage {
                     let least = lots.filter_map(|(k, (rep, dumps))| {
                         self.row_for(u, task, self.line.start, Some(*rep)).and_then(|r| r.minutes(task.row)).or_else(|| {
                             let of = quickest.entry((f, set, k)).or_insert_with(|| {
-                                let from = hauls.quickest(f, self.line.start, dumps).expect("its cycles are worked out");
+                                let from = hauls.quickest(f, self.line.start, dumps, pits.as_ref()).expect("its cycles are worked out");
                                 (0..plan.words.len()).map(from).collect()
                             });
                             of[task.row]
@@ -986,10 +1006,18 @@ impl Haulage {
             let more = if blocks.len() > 3 { format!(" and {} more", amount((blocks.len() - 3) as f64)) } else { String::new() };
             out.push(format!("No road comes to {}: {}{more}.", several(blocks.len(), "dump block"), first.join(", ")));
         }
+        let (far, ramps) = hauls.ramps_met(plan);
+        let pit = |&r: &usize| plan.words[r][..plan.strip].join(" › ");
+        let named = far.iter().map(pit).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(", ");
+        match (far.is_empty(), ramps) {
+            (true, 0) => {}
+            (true, _) => out.push("Loads also go up the rolling ramps, then over the ground to a road at that level.".into()),
+            (false, _) => out.push(format!("No road comes to the top of the pit with a rolling ramp{}, so nothing is hauled up it.", if named.is_empty() { String::new() } else { format!(" ({named})") })),
+        }
         if tasks.is_empty() && blocks.is_empty() {
             out.push("They take every block of waste to a dump.".into());
         }
-        Some((tasks.is_empty() && blocks.is_empty(), out.join(" ")))
+        Some((tasks.is_empty() && blocks.is_empty() && far.is_empty(), out.join(" ")))
     }
 
     /// The fleets and what loads them, in a sentence each.

@@ -217,6 +217,11 @@ impl Dumps {
     pub fn choices(&self, plan: &Plan, haulage: Option<&Haulage>, ran: &RanDumps, taken: &[f64], load: Sent) -> Vec<Choice> {
         let Sent { unit, task, at } = load;
         let day = self.line.at(at).date();
+        let up = haulage.and_then(|h| {
+            let mut pits = h.pits_of_run(plan, &ran.finished)?;
+            pits.on_to(at);
+            h.up(unit, &plan.tasks[task], Some(&pits))
+        });
         let mut seen: BTreeSet<u32> = BTreeSet::new();
         let mut out = Vec::new();
         // A block an earlier line has off that day may be had by a later one: the lines on come first.
@@ -226,8 +231,8 @@ impl Dumps {
                     let b = b as usize;
                     let left = (self.room[b] - taken[b]).max(0.0);
                     let full = (self.room[b] > 0.0 && left <= FULL * self.room[b]).then_some(Shut::Full);
-                    let minutes = haulage.and_then(|h| h.minutes_to(unit, &plan.tasks[task], at, b));
-                    out.push(Choice { block: b, row: self.rows[l as usize].row, on, left, minutes, shut: self.shut(ran, b, at).or(full).or_else(|| haulage.filter(|h| h.no_road(unit, &plan.tasks[task], at, b)).map(|_| Shut::NoRoad)) });
+                    let minutes = haulage.and_then(|h| h.minutes_to(unit, &plan.tasks[task], at, b, up.as_ref()));
+                    out.push(Choice { block: b, row: self.rows[l as usize].row, on, left, minutes, shut: self.shut(ran, b, at).or(full).or_else(|| haulage.filter(|h| h.no_road(unit, &plan.tasks[task], at, b, up.as_ref())).map(|_| Shut::NoRoad)) });
                 }
             }
         }

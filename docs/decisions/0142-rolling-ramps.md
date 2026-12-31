@@ -99,6 +99,20 @@ It's shown twice: on the check, dug as early as it's released, and on the run, b
   - **Out over the side of the pit**: the first and last strips have ground that's never dug along their outer sides, so a truck gets out over them by the same height
     as off a strip's end. Before, once every block of the last strip had its thin top piece dug, the whole pit was said to be stuck with the ramp's top only a step down.
   - A schedule with such a ramp changes when it's next run. Nothing in the file does.
+- **RR4, hauls up the ramp** (31 December 2026, branch `schedule/ramp-hauls`; `climbs.rs`): where the scenario has roads and truck speeds (0139), a load out of a
+  pit with a ramp goes up what's standing as its digging starts, so cycle times, trucks and costs change as the ramp rolls.
+  - **The way up** is by the way out's own rules for where a truck can go: from under the piece being dug, block to block between their middles on the floors they're
+    dug to, out at the surface or off the edge, over the ground to the nearest road at that level, then the roads to the dump as before. Each step goes at the truck speeds
+    for its own grade. One steeper than the ramp's, as from strip to strip where they're narrow, takes as much road as that grade needs.
+  - **The dump settles which way.** Each way out a road comes to is tried with the roads on from it, so with two ramps each load takes the one that suits its dump. A road drawn
+    to the block's own level still counts and the quicker is taken. A typed cycle time still wins.
+  - **With no way out nothing stops.** Where a piece is dug past everything beside it, the truck first climbs out of that cut at the ramp's grade and goes on from the floor the digger is
+    on. Where that's stuck too, the load is taken straight up to the block's own top at the ramp's grade, and its way says so.
+  - **The check** says loads go up the ramps, and warns where no road comes within 5 m of the level of a pit's top: nothing is hauled up that ramp then, and it's as before.
+    Before a run nothing says what's standing, so its average cycle takes each block straight up at the ramp's grade.
+  - **The Hauls page** has the ramp as a leg of its own (`Rolling ramp, up 10.0 %`, then `Over the ground`), drawn on the pit with the rest. Where a digger could tip, and the run
+    against the best, work the pit out again from the run's own dates and come to the cycle the run used.
+  - Nothing in the file changes, and no road has to be drawn for the ramp. A schedule with a ramp and roads changes when it's next run.
 
 Tests, by hand, pieces and links exact: two strips of three blocks and benches (3 pieces standing, release steps 3, 5, 3, 2, 2); the mine the plan was
 drawn on (126 pieces and 3,066 links, 252 with two ramps); 10 % the same as a bench a block at 10 m over 100 m, and 5 % a bench every two; more than 40 straight
@@ -125,9 +139,19 @@ Against one way with the same way out, stuck pieces are much the same (at most 9
 The screen check makes seven cases
 on its made-up pit and finds the coal left under the last ramp as worked out by hand, 280,000 to 490,000 t.
 
+RR4, by hand, minutes to a billionth: eight loads on two strips of three blocks and three benches, one of them strip 1's own ramp ground going up strip 2's once that has dug past it; the ramp's
+legs there and, where the roads back are quicker another way, down it empty; a hole with no way out; a drawn road quicker than the ramp; a road that comes to only part of the
+top; and strips 50 m apart. On four strips of nine blocks and four benches, every load of a run is set against every way there is tried in turn. Through the commands on solids, every load's way, dump and share of
+the best come back to the cycle the run used. The screen check hauls its made-up pit's waste for 100 days and reads each digger's way on each of them.
+Timed on 139,315 pieces, 50 strips of 40 blocks and 70 benches of 2 m with a 10 % ramp in each, ten diggers' waste to 10,000 dump blocks open all the time: the ways up add 0.15 s to a check of 6 s
+(the ramp's own links, as below), and a run takes 16.6 s against 8.4 s for the same mine with no ramp and a road at every block, half of it asking after every dump. The first go took 38 s: a way up now adds up kept
+minutes between blocks, and a piece dug works out again only those beside it. The large mine with roads and no ramp is as it was (2.7 and 5.3 s).
+
 Known limits: a switchback that starts part way along a strip leaves everything behind its start standing until the next strip is dug, as its
 way back runs under there. On that made-up mine a turned ramp in the middle warns of 9,914 pieces,
-as its overburden is one piece up to 120 m thick and is a wall beside a block not dug yet. Hauls don't go up the ramp yet (RR4).
+as its overburden is one piece up to 120 m thick and is a wall beside a block not dug yet.
+A haul up a ramp has no speed limit or rolling resistance of its own: the truck speeds for its grade are all there is. It goes by the middles of the blocks, so a ramp's bends and
+the width of a road aren't in it. A load keeps the way that stood as its digging started. Coal's cycle times are still typed.
 A ramp with no line along the strip beside it makes many more links there (3.2 million, a check of 7.6 s), as each piece waits for every block it's behind.
 With no `blocks level` line nothing holds a strip's blocks level, so a run can put a digger in a hole a ramp doesn't reach: it's shown red, never stopped. The line goes along a strip, not across: what's
 still stuck with it is mostly between strips. The finer the benches the more it shows: a row a seam hides it.
