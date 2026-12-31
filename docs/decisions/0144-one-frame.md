@@ -15,7 +15,9 @@ was in a different place on each. A planner going between the three had to find 
 1. **Two bars on every side, 40 px each.** The first: the project, Save, Undo, Redo, the side switch, the side's groups, how things
    stand and Run, and Find a command. The second: one row of the group's tools, words beside their icons.
 2. **Groups along the first bar.** Design's are Strings, Walls, Surfaces, Solids and Geology. A table's are Home, Set up, Analyse and
-   Share.
+   Share. Schedule's are Set up (Scenario, Processes, Equipment, Rates, Dependencies, Groups), Haulage (Dumps, Hauls, Trucks), Results
+   (Play, Output, Costs, Blend) and Decide (Cases, Reports), Tim's yes on 2026-12-31: each opens its page last shown, and says how
+   many are to fix on its pages, so a fault on a page out of sight is still seen.
 3. **Run in one place**, the gold button at the first bar's right. Beside it, whether what's open is up to date.
 4. **A row never wraps, scrolls or cuts a tool off.** From the first group with no room, the rest fold into More, each under its name.
 5. **What a run said is in the foot**, cut to a line; a click opens the whole of it. An error of the app's comes first.
@@ -37,6 +39,11 @@ fit).
   instead. The Tables tab said it was in front as it was made; what the tabs say now waits until their layout is read.
   A sheet opened then was lost too, the looks kept with the project read over it; what was asked while they're read now stays.
 
+- **Schedule**: its fifteen tabs are pages in the four groups, at the left of the row with the open page's tools after them; whether
+  the run is up to date, the check and Run are at the first bar's right on every page; what a page said is in the foot. The side starts
+  81 px down, from 142. New, Copy, Rename and Delete are on the Scenario page only; a right-click on the tree has them on
+  every page. `--schedule` walks every page at 1,600 and 1,280 px.
+
 ## Known limits
 
-- Schedule has its buttons in one row, but its tabs are still a line of their own and its Run is on that row. It's next.
+- With six pages in Set up, more of a page's tools are in More at 1,280 px than when the tabs had a line of their own.

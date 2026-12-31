@@ -16,12 +16,12 @@ import { PLAY_LOOKS, play, type PlayLookName, setPlayLook, setPlaySpeed } from '
 import { lendView, returnView } from '@/viewport/viewHome';
 import { useWorkspace } from '@/workspace/context';
 import { onColourSide, pitInOwnColours, showOwnColours } from '@/workspace/colourSide';
-import { blendNow, casesNow, onBlend, onCases, onRun, onTrucks, runNow, trucksNow, checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_TABS, tabMark, tabOfPart } from '@/workspace/scheduleSide';
+import { blendNow, casesNow, onBlend, onCases, onRun, onTrucks, runNow, trucksNow, checkNow, focusNow, focusPart, onCheck, onPicked, partOfTab, pickSchedule, pickedSchedule, SCHEDULE_GROUPS, SCHEDULE_TABS, groupMark, groupNow, partOfGroup, tabMark, tabOfPart } from '@/workspace/scheduleSide';
 import { casesLook, onCasesLook, setCasesLook } from '@/workspace/casesSheet';
 import { publishDate, setDateGoer } from '@/workspace/scheduleDate';
 import { dependenciesSheet, onDependenciesSheet } from '@/workspace/releaseSheet';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
-import { FoldingRow } from '@/workspace/Frame';
+import { FrameGroups, FrameRight, FrameSaid, FrameTools, FrameTop } from '@/workspace/Frame';
 import { WhileShown } from '@/workspace/WhileShown';
 import { ColourLegends } from './ColourLegends';
 import { useColourThis, useNameFills } from './ColourThis';
@@ -202,18 +202,19 @@ export function ScheduleSidePanel() {
   const [equipHeight, setEquipHeight] = useState<number | null>(null);
   const equipmentHeight = equipHeight ?? Math.max(320, Math.round((column.current?.clientHeight ?? 900) * 0.6));
   const [said, setSideSaid] = useState<Said | null>(null);
-  // The newest line said wins the ribbon: the side's hushes the page's, the page's clears the side's.
+  // The newest line said wins the foot: the side's hushes the page's, the page's clears the side's.
   const [hush, setHush] = useState(0);
   const setSaid = (s: Said | null) => {
     setSideSaid(s);
     if (s) setHush((h) => h + 1);
   };
-  // The ribbon across the top (0131, decision 11; Tim, 20 December: the buttons in a ribbon as on Design): the open
-  // scenario's page puts its groups and what it said there.
+  // The frame's row of tools (0144; Tim, 20 December: the buttons in a ribbon as on Design): the open page puts its groups
+  // there, the check and Run at the first bar's right, and what it said in the foot.
   const [ribbonAt, setRibbonAt] = useState<HTMLDivElement | null>(null);
+  const [rightAt, setRightAt] = useState<HTMLSpanElement | null>(null);
   // Play's own groups (the clock, the look, pins and Follow, the speed), put there by the timeline.
   const [playRibbonAt, setPlayRibbonAt] = useState<HTMLDivElement | null>(null);
-  const [saidAt, setSaidAt] = useState<HTMLDivElement | null>(null);
+  const [saidAt, setSaidAt] = useState<HTMLSpanElement | null>(null);
   // The tree's New, Copy and Rename forms, asked for from the ribbon's Scenarios group or a right-click on the tree.
   const [form, setForm] = useState<TreeForm | null>(null);
 
@@ -245,26 +246,27 @@ export function ScheduleSidePanel() {
   const tabResults = ownResults ?? ((letGo || playedCase !== null) && lastResults.current?.of === `${schedule?.id}|${runKey}` ? lastResults.current.results : null);
   return (
     <div className="flex h-full min-h-0 flex-col text-xs" data-tool-panel="schedule-side" data-schedule={schedule?.name ?? ''} data-shown={shown ? 'yes' : 'no'} data-front={summary?.display.front ?? 'design'} data-solids={played?.schedule === schedule?.id ? played?.solids : 0} data-page={page}>
-      <ScheduleTabs schedule={schedule} results={tabResults} ran={ran} />
-      <div className="relative z-10 flex h-10 shrink-0 items-center border-b border-border bg-background px-2" data-slot="schedule-ribbon" role="toolbar" aria-label="The scenario's ribbon">
-        <FoldingRow>
-          <ScenariosGroup schedule={schedule} form={form} onForm={setForm} say={setSaid} />
-          {/* The open scenario's Run group and its tab's own groups (units, path, output), put here by its page. */}
+      {shown && (
+        <ScheduleFrame schedule={schedule} results={tabResults} ran={ran} rightAt={setRightAt}>
+          {/* New, Copy, Rename and Delete are the Scenario page's; elsewhere a right-click on the tree has them. */}
+          {(!schedule || (focus.kind === 'part' && focus.part === 'settings')) && <ScenariosGroup schedule={schedule} form={form} onForm={setForm} say={setSaid} />}
+          {/* The open page's own groups (units, path, output), put here by the page. */}
           <div ref={setRibbonAt} className="contents" data-slot="schedule-ribbon-scenario">
             {!schedule && <span className="self-center px-2 text-muted-foreground">New makes a scenario; its own buttons come here.</span>}
           </div>
           <div ref={setPlayRibbonAt} className="contents" data-slot="schedule-ribbon-play" />
-        </FoldingRow>
-        {/* What was said gives way to the buttons, whole on hover. */}
-        <div className="ml-auto flex max-w-[30%] min-w-0 items-center gap-3 px-3">
+        </ScheduleFrame>
+      )}
+      {shown && (
+        <FrameSaid slot="schedule-foot">
           {said && (
-            <div className="min-w-0" data-slot="schedule-side-said">
-              <SaidLine said={said} oneLine inline />
-            </div>
+            <span data-slot="schedule-side-said">
+              <SaidLine said={said} inline />
+            </span>
           )}
-          <div ref={setSaidAt} className="flex min-w-0 items-center" data-slot="schedule-ribbon-said" />
-        </div>
-      </div>
+          <span ref={setSaidAt} data-slot="schedule-ribbon-said" />
+        </FrameSaid>
+      )}
       <div className="flex min-h-0 flex-1">
       {/* The tree and the scenario's page follow the project only while the side is in front; what lends the view and plays always does. */}
       <WhileShown shown={shown}>
@@ -320,7 +322,7 @@ export function ScheduleSidePanel() {
             {page === 'equipment' && <DockEdge height={equipmentHeight} onHeight={setEquipHeight} />}
             <div className={cn('flex min-h-0 flex-col overflow-hidden bg-background', page === 'equipment' ? 'shrink-0 border-t border-border' : 'flex-1')} style={page === 'equipment' ? { height: equipmentHeight } : undefined} data-slot="schedule-page" data-page={page}>
               <WhileShown shown={shown}>
-                <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} saidAt={saidAt} overlayAt={pinsInto} onReach={setReachOn} hush={hush} onSaid={() => setSideSaid(null)} />
+                <ScheduleSetup key={schedule.id} schedule={schedule} quiet={playing || !shown} onRan={() => (ranNow.current = schedule.id)} ribbonAt={ribbonAt} rightAt={rightAt} saidAt={saidAt} overlayAt={pinsInto} onReach={setReachOn} hush={hush} onSaid={() => setSideSaid(null)} />
               </WhileShown>
             </div>
           </div>
@@ -334,12 +336,15 @@ export function ScheduleSidePanel() {
 }
 
 /**
- * The ribbon's tabs (decision 0132, decision 1): a tab a part of the open scenario, each carrying its mark from the check
- * (a tick, how many to fix, a note) or, for Output, when the run is done or that it's older than the setup; a tab opens its part's page and its own groups.
- * None is lit while a shared input's page is open.
+ * The side's parts in the frame (decision 0144): its four groups along the first bar with how the run stands, the check
+ * and Run at its right, then the open group's pages at the left of the row with the page's own tools after them. Each page
+ * carries its mark (decision 0132, decision 1) from the check (a tick, how many to fix, a note) or, for Output, when the
+ * run is done or that it's older than the setup; a group says how many are to fix on its pages. No page is lit while a
+ * shared input's is open.
  */
-function ScheduleTabs({ schedule, results, ran }: { schedule: ObjectSummary | null; results: ScheduleResultsView | null; ran: boolean }) {
+function ScheduleFrame({ schedule, results, ran, rightAt, children }: { schedule: ObjectSummary | null; results: ScheduleResultsView | null; ran: boolean; rightAt: (at: HTMLSpanElement | null) => void; children: ReactNode }) {
   const focus = useSyncExternalStore(onPicked, focusNow);
+  const group = useSyncExternalStore(onPicked, groupNow);
   const check = useSyncExternalStore(onCheck, checkNow);
   const blend = useSyncExternalStore(onBlend, blendNow);
   const trucks = useSyncExternalStore(onTrucks, trucksNow);
@@ -347,44 +352,75 @@ function ScheduleTabs({ schedule, results, ran }: { schedule: ObjectSummary | nu
   const run = useSyncExternalStore(onRun, runNow);
   const lines = schedule && check?.id === schedule.id ? check.lines : [];
   const on = schedule && focus.kind === 'part' ? tabOfPart(focus.part) : null;
+  const of = <T extends { id: string }>(mark: T | null): T | null => (mark && mark.id === schedule?.id ? mark : null);
+  const pages = SCHEDULE_TABS.map((t) => ({ ...t, mark: schedule ? tabMark(t.id, lines, results, ran, of(blend), of(trucks), of(cases), of(run)) : ({ mark: '', words: '', tip: '' } as const) }));
+  const groups = SCHEDULE_GROUPS.map((g) => {
+    const m = groupMark(pages.filter((p) => p.group === g.id));
+    return { id: g.id, title: g.words, tip: m.tip ? `${g.tip}\n\n${m.tip}` : g.tip, toFix: m.words || undefined };
+  });
+  const changed = of(run)?.changed ?? null;
   return (
-    <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto overflow-y-hidden bg-card px-2 pt-1" role="tablist" aria-label="The scenario's parts" data-slot="schedule-tabs" data-on={on ?? ''}>
-      {SCHEDULE_TABS.map((t) => {
-        const m = schedule ? tabMark(t.id, lines, results, ran, blend?.id === schedule.id ? blend : null, trucks?.id === schedule.id ? trucks : null, cases?.id === schedule.id ? cases : null, run?.id === schedule.id ? run : null) : { mark: '' as const, words: '', tip: '' };
-        const lit = t.id === on;
-        return (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={lit}
-            disabled={!schedule}
-            title={m.tip ? `${t.tip}\n\n${m.tip}` : t.tip}
-            className={cn(
-              'flex h-7 items-center gap-1.5 rounded-t-md border border-b-0 px-3 text-[0.8rem] whitespace-nowrap outline-none focus-visible:bg-muted/50 disabled:opacity-50',
-              lit ? 'relative top-px border-border bg-background font-semibold text-foreground shadow-[inset_0_2px_0_var(--primary)]' : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-            onClick={() => schedule && focusPart(schedule.id, partOfTab(t.id))}
-            data-slot="scenario-tab"
-            data-part={t.id}
-            data-mark={m.mark}
+    <FrameTop slot="schedule-bar" data={{ schedule: schedule?.name ?? '' }}>
+      <FrameGroups groups={groups} on={group} onPick={(g) => schedule && focusPart(schedule.id, partOfGroup(g))} label="The scenario's groups" mark="data-schedule-group" />
+      <FrameRight>
+        {schedule && (!ran || changed) && (
+          <span
+            className={cn('shrink-0 rounded border px-1.5', !ran ? 'border-border text-muted-foreground' : changed?.length ? 'border-warning text-warning' : 'border-ok/50 text-ok')}
+            title={!ran ? 'Run writes its output' : changed?.length ? `${changed.join('\n')}\nRun it again` : 'Nothing it reads has changed since it last ran'}
+            data-slot="schedule-date"
           >
-            {t.words}
-            {m.words && (
-              <span className={cn('rounded-full px-1.5 text-[10px] leading-4 font-semibold', m.mark === 'fix' ? 'bg-destructive text-white' : m.mark === 'note' ? 'bg-warning/15 text-warning' : m.mark === 'ok' ? 'bg-ok/15 text-ok' : 'bg-muted text-muted-foreground')} data-slot="scenario-tab-mark">
-                {m.words}
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </div>
+            {!ran ? 'Not run yet' : changed?.length ? 'Out of date' : 'Up to date'}
+          </span>
+        )}
+        <span ref={rightAt} className="contents" data-slot="schedule-right" />
+      </FrameRight>
+      <FrameTools
+        slot="schedule-ribbon"
+        start={
+          <div className="contents" role="tablist" aria-label="The group's pages" data-slot="schedule-tabs" data-on={on ?? ''} data-open={group}>
+            {pages.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={t.id === on}
+                disabled={!schedule}
+                hidden={t.group !== group}
+                title={t.mark.tip ? `${t.tip}\n\n${t.mark.tip}` : t.tip}
+                className={cn(
+                  'h-7 items-center gap-1.5 rounded-md px-2 text-[0.8rem] whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40',
+                  t.group === group && 'flex',
+                  t.id === on ? 'bg-selection font-semibold text-primary' : 'text-foreground hover:bg-accent',
+                )}
+                onClick={() => schedule && focusPart(schedule.id, partOfTab(t.id))}
+                data-slot="scenario-tab"
+                data-part={t.id}
+                data-group-of={t.group}
+                data-mark={t.mark.mark}
+              >
+                {t.words}
+                {t.mark.words && (
+                  <span
+                    className={cn('rounded-full px-1.5 text-[10px] leading-4 font-semibold', t.mark.mark === 'fix' ? 'bg-destructive text-white' : t.mark.mark === 'note' ? 'bg-warning/15 text-warning' : t.mark.mark === 'ok' ? 'bg-ok/15 text-ok' : 'bg-muted text-muted-foreground')}
+                    data-slot="scenario-tab-mark"
+                  >
+                    {t.mark.words}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        }
+      >
+        {children}
+      </FrameTools>
+    </FrameTop>
   );
 }
 
 /**
- * The ribbon's first group, there with or without a scenario open (Tim, 20 December: the Schedule side's buttons across
- * its top, as Design's): New and Copy open their forms under the tree's Scenarios head, Rename its name in the tree,
+ * The Scenario page's first group, there with no scenario too (Tim, 20 December: the Schedule side's buttons across its
+ * top, as Design's): New and Copy open their forms under the tree's Scenarios head, Rename its name in the tree,
  * Delete takes the scenario open with its own tables and results (one undo).
  */
 function ScenariosGroup({ schedule, form, onForm, say }: { schedule: ObjectSummary | null; form: TreeForm | null; onForm: (form: TreeForm | null) => void; say: (said: Said | null) => void }) {

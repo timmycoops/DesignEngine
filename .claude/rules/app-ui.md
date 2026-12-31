@@ -18,7 +18,7 @@ changes the map here first, in its own decision.
   (`FrameGroups`), how things stand and **Run** (`FrameRight`, `FrameRun`: the one place to run), Find a command. The second:
   one row of the group's tools (`FrameTools`). What's in front on a side puts its parts in with `FrameTop`; `inline` draws
   the same two bars where it stands, in a window of its own or a dock. What a run said goes in the foot (`FrameSaid`), cut to a
-  line, the whole of it on a click. Nothing adds a third bar. Schedule's tabs and Run aren't in it yet.
+  line, the whole of it on a click. Nothing adds a third bar.
 - **Design:** five groups (Strings, Walls, Surfaces, Solids, Geology), each tool in one group, with
   Move, Rotate, Mirror and Delete at the end of every row. On the left, the layers, face designs, seam models and
   workflows. In the middle, the view, its view bar, what tools work on at its foot, and documents opened over it (Face
@@ -64,18 +64,20 @@ changes the map here first, in its own decision.
   owns opens there through `openObject`, never in the Library. The library file is the machine's (`libraryFile.ts`). The 3D view only on demand: Show in 3D on the case's picked block. The
   picked unit opens under its row in the units table (0107).
 - **Schedule** (0123): one panel filling the window (`ScheduleSidePanel`, `schedule` in `PANELS`, `side: 'schedule'`).
-  Across its top a ribbon tab a part of the open scenario (0132; `ScheduleTabs`, `SCHEDULE_TABS` in
-  `workspace/scheduleSide.ts`): Scenario, Processes, Equipment, Rates, Dumps, Trucks, Dependencies, Groups, Reporting, Output, Blend,
-  Play,
-  each marked from the check (`tabMark`: a tick, how many to fix, a note; Output when the run is done). Under the tabs
-  the ribbon (0131, S6b; Tim, 20 December: the buttons in a ribbon as on Design): the side's own Scenarios group first
-  (New, Copy, Rename, Delete; `ScenariosGroup`, there with no scenario open, its forms shown under the tree's head), then
-  Run (Check, Run) and the tab's own groups, put there by the open scenario's page through a portal (`ribbonAt`; Play's
-  by the timeline, `schedule-ribbon-play`), and what it said at its right (`saidAt`, the side's own `schedule-side-said`
-  beside it, the newest of the two shown): Processes, Rates, Dependencies, Groups and Reporting's Periods and Fields
+  Its parts are in the frame (0144; `ScheduleFrame`, `SCHEDULE_GROUPS` and `SCHEDULE_TABS` in `workspace/scheduleSide.ts`):
+  four groups along the first bar, Set up (Scenario, Processes, Equipment, Rates, Dependencies, Groups), Haulage (Dumps,
+  Hauls, Trucks), Results (Play, Output, Costs, Blend) and Decide (Cases, Reports), each opening its page last shown
+  (`partOfGroup`) and saying how many are to fix on its pages (`groupMark`). The open group's pages are at the left of the
+  row, each marked from the check (`tabMark`: a tick, how many to fix, a note; Output when the run is done), then the open
+  page's own tools, put there by the page through a portal (`ribbonAt`; Play's by the timeline, `schedule-ribbon-play`).
+  A new page goes in one of the four groups. At the first bar's right, whether the run is up to date, the check and Run
+  (`rightAt`), on every page. What the page said is in the foot (`saidAt`, the side's own `schedule-side-said` beside it,
+  the newest of the two shown). New, Copy, Rename and Delete are on the Scenario page (`ScenariosGroup`, there with no
+  scenario open, its forms shown under the tree's head) and on a right-click on the tree from any page.
+  Processes, Rates, Dependencies, Groups and Reporting's Periods and Fields
   their own groups on their pages (0132, P2 and P3; each page `PageSplit`, its table and a side card for the row picked,
   under it when the page is narrow, the groups portalled into `schedule-page-buttons`), Units and Path on Equipment, Show
-  (Periods, Fields or Report) on Reporting, with Reports, Make, Preview and Periods on its Report sheet (`ReportSheet.tsx`, 0138: the page in a
+  (Periods, Fields or Report) on Reports, with Reports, Make, Preview and Periods on its Report sheet (`ReportSheet.tsx`, 0138: the page in a
   frame with no script, the workbook as the engine's cells; no figure worked out in the app; with Pit pictures ticked, where they're
   taken from, kept with the report in words: `pictureView.ts`), the Input group on a shared input's page (`InputPage`: the deposit, a
   calendars, downtime or parameter table, the surface; the crumb Inputs, no tab lit, the scenarios reading it beside it),

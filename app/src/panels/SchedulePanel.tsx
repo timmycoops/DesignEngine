@@ -1,4 +1,4 @@
-import { BookmarkPlus, CalendarPlus, CircleCheck, Copy, CopyPlus, Eye, FileUp, SquareArrowOutUpRight, Grid3x3, Link2, ListPlus, Play, Plus, RotateCw, Scissors, SquareFunction, Trash2, TriangleAlert, UserMinus, UserPlus, X } from 'lucide-react';
+import { BookmarkPlus, CalendarPlus, Copy, CopyPlus, Eye, FileUp, SquareArrowOutUpRight, Grid3x3, Link2, ListPlus, Plus, RotateCw, Scissors, SquareFunction, Trash2, TriangleAlert, UserMinus, UserPlus, X } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
@@ -27,6 +27,7 @@ import { CaseNumberDialog, type NumberAsk, NumberMenu } from './CaseNumber';
 import { numberCell, partWords } from './caseSums';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
+import { FrameRun } from '@/workspace/Frame';
 import { usedSaid, useNameUses } from './PathOptions';
 import type { PathPadHandle } from './PathPad';
 import { DependencyLines, RULE_COLOURS } from './DependencyPad';
@@ -204,7 +205,7 @@ type Edit = PathEdit;
  * (the tree's Results part too) opens the tables its last run wrote. Every edit writes the setup table's rows whole
  * (`table.set_rows`, one undo), and the check beside it is worked again from the engine on every change.
  */
-export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt, overlayAt = null, onReach, hush = 0, onSaid }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void; ribbonAt: HTMLElement | null; saidAt: HTMLElement | null; overlayAt?: HTMLElement | null; onReach?: (on: boolean) => void; hush?: number; onSaid?: () => void }) {
+export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightAt, saidAt, overlayAt = null, onReach, hush = 0, onSaid }: { schedule: ObjectSummary; quiet?: boolean; onRan?: () => void; ribbonAt: HTMLElement | null; rightAt: HTMLElement | null; saidAt: HTMLElement | null; overlayAt?: HTMLElement | null; onReach?: (on: boolean) => void; hush?: number; onSaid?: () => void }) {
   const { runRecord, openTool, viewportNow, summary } = useWorkspace();
   const { view, error, reload } = useSetupView(schedule.id);
   const latest = useRef<ScheduleSetupView | null>(null);
@@ -225,7 +226,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const [checkOn, setCheckOn] = useState(true);
   const [checkElsewhere, setCheckElsewhere] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
-  // One line said on the ribbon, the newest: the side's own (the tree's) hushes this page's, and this page's the side's.
+  // One line said in the foot, the newest: the side's own (the tree's) hushes this page's, and this page's the side's.
   useEffect(() => {
     if (hush) setSaid(null);
   }, [hush]);
@@ -513,23 +514,27 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   };
   const onReporting = tab === 'setup' && (REPORTING_SHEETS as readonly string[]).includes(show);
 
+  // The check and Run, at the frame's right on every page (0144).
+  const right = (
+    <>
+      <button
+        type="button"
+        className={cn('shrink-0 rounded border px-1.5 whitespace-nowrap hover:bg-accent', bad ? 'border-destructive text-destructive' : 'border-ok/50 text-ok', tab === 'setup' && checkShown && 'bg-selection')}
+        aria-pressed={tab === 'setup' && checkShown}
+        title={tab === 'setup' ? 'Show the check beside the page: what Run needs, and what each part says' : 'The check, on the Scenario page'}
+        onClick={toggleCheck}
+        data-slot="schedule-check-toggle"
+      >
+        <span data-slot="schedule-check-count">{bad ? `${bad} to fix` : 'Ready to run'}</span>
+      </button>
+      <FrameRun disabled={!view.ready || running} title={view.ready ? 'Sequences the tasks and writes its output, again in place if it was run before (one undo)' : 'Fix the check first'} onClick={() => void run()} slot="schedule-run">
+        {running ? 'Running…' : 'Run'}
+      </FrameRun>
+    </>
+  );
+
   const ribbon = (
     <>
-      <RibbonGroup name="Run" slot="schedule-run-group">
-        <RibbonRow>
-          <RibbonButton icon={<CircleCheck />} pressed={tab === 'setup' && checkShown} onClick={toggleCheck} title={tab === 'setup' ? 'Show the check beside the page: what Run needs, and what each part says' : 'The check, on the Scenario page'} slot="schedule-check-toggle">
-            <span>
-              Check
-              <span className={cn('ml-1 font-semibold', bad ? 'text-destructive' : 'text-ok')} data-slot="schedule-check-count">
-                {bad ? `${bad} to fix` : 'ready'}
-              </span>
-            </span>
-          </RibbonButton>
-          <RibbonButton icon={<Play />} primary disabled={!view.ready || running} onClick={() => void run()} title={view.ready ? 'Sequences the tasks and writes its output, again in place if it was run before (one undo)' : 'Fix the check first'} slot="schedule-run">
-            {running ? 'Running…' : 'Run'}
-          </RibbonButton>
-        </RibbonRow>
-      </RibbonGroup>
       {tab === 'setup' && (PAGE_GROUPS.includes(show) || focus.kind === 'input') && <span ref={setPageSlot} className="contents" data-slot="schedule-page-buttons" data-show={show} />}
       {atEquipment && (
         <RibbonGroup name="Units">
@@ -558,6 +563,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
             <RibbonButton icon={<Scissors />} disabled={linePicked === null} onClick={() => linePicked !== null && void edit.run('schedule.split_path_line', { schedule: view.id, row: linePicked + 1 })} title={`The picked line split into a line a ${(view.table?.levels[0] ?? 'strip').toLowerCase()}, in its order, the lines under it moved down`} slot="schedule-split-line">
               Split per {(view.table?.levels[0] ?? 'strip').toLowerCase()}
             </RibbonButton>
+          </RibbonRow>
+        </RibbonGroup>
+      )}
+      {/* Its own group, so New line stays on the row where these fold into More. */}
+      {atEquipment && unitTab === 'path' && !acrossShown && (
+        <RibbonGroup name="Path, copied and shown">
+          <RibbonRow>
             <DropdownMenu>
               <DropdownMenuTrigger asChild disabled={!picked || !pathsT || lines.length === 0 || others.length === 0}>
                 <span>
@@ -615,10 +627,11 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, saidAt
   const portals = (
     <>
       {ribbonAt && createPortal(<div className="contents" data-slot="schedule-ribbon-groups" data-schedule={view.name} data-show={tab === 'setup' ? show : tab}>{ribbon}</div>, ribbonAt)}
-      {saidAt && createPortal(<SaidLine said={said} oneLine inline />, saidAt)}
+      {rightAt && createPortal(right, rightAt)}
+      {saidAt && createPortal(<SaidLine said={said} inline />, saidAt)}
     </>
   );
-  // On Play the page is the view's (0132, decision 4): only the Run group and what was said.
+  // On Play the page is the view's (0132, decision 4): only Run and what was said.
   if (tab === 'play')
     return (
       <div className="hidden" data-slot="schedule-setup" data-schedule={view.name} data-ready={view.ready ? 'yes' : 'no'}>

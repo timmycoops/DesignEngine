@@ -320,7 +320,7 @@ function Result({ view, page, r, run, old, colours }: { view: ScheduleSetupView;
   const periods = useMemo(() => (r ? truckPeriods(r.periods) : null), [r]);
   const loading = page?.loading ?? [];
   const coal = useMemo(() => (r && none?.got ? coalAgainst(r, none.got, loading) : null), [r, none?.got, page]);
-  if (!run.ran) return <p data-slot="trucks-not-run">{view.name} has not been run. Run it, on the ribbon, and what its trucks came to is here.</p>;
+  if (!run.ran) return <p data-slot="trucks-not-run">{view.name} has not been run. Run it, at the top right, and what its trucks came to is here.</p>;
   if (run.results.error) return <p className="text-destructive">{run.results.error}</p>;
   if (!r) return <p className="text-muted-foreground">Reading its run…</p>;
   const missing = page?.missing ?? [];

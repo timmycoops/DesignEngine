@@ -148,7 +148,7 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   focusPart(id, 'settings');
   await until(() => all('[data-slot="scenario-tab"]').length === 15);
   const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
-  expect('Blend is a tab between Cases and Play', tabs.endsWith('output,cases,blend,play'), tabs);
+  expect('Blend is the last page of Results', tabs.includes('play,output,costs,blend,cases'), tabs);
   q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="blend"]')?.click();
   await until(() => page().given === 'no');
   expect('nothing to blend with yet: a CSV or typing offered, Blend off', !!q('[data-slot="blend-first"]') && !!q<HTMLButtonElement>('[data-slot="blend-run"]')?.disabled);

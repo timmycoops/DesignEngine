@@ -1,7 +1,7 @@
 /**
  * The Schedule side's pick (decision 0123): which schedule is in front, kept here rather than in its panel so the Tables
  * side, Find a command and the bench can open one, and the side shown with it. Kept free of React. Since 0130's tree
- * (S2) also the page shown (a part of the scenario on its ribbon tab, 0132, or a shared calendar or downtime), the last
+ * (S2) also the page shown (a part of the scenario on its tab, 0132, in its group, 0144, or a shared calendar or downtime), the last
  * tree, and the open scenario's check for the tabs' marks.
  */
 import type { BlendState, CheckLineView, ScheduleResultsView, ScheduleTreeView } from '@/bridge';
@@ -59,26 +59,38 @@ export const PART_WORDS: Record<ScenarioPart, string> = {
 };
 
 /**
- * The Schedule side's ribbon tabs (decision 0132, decision 1): a tab a part, each its own groups and a page of its own.
- * Reporting holds the periods, the fields and the reports (0138) as sheets; Equipment holds the paths.
+ * The Schedule side's groups along the frame's first bar (decision 0144; Tim, 31 December): what's set up, how it's
+ * hauled, what the run came to, and what to decide from it. A group opens its page last shown.
+ */
+export type ScheduleGroup = 'setup' | 'haulage' | 'results' | 'decide';
+export const SCHEDULE_GROUPS: readonly { id: ScheduleGroup; words: string; tip: string }[] = [
+  { id: 'setup', words: 'Set up', tip: 'What the scenario digs, with what, how fast and in what order' },
+  { id: 'haulage', words: 'Haulage', tip: 'Where the waste goes, the roads it takes and the trucks that carry it' },
+  { id: 'results', words: 'Results', tip: 'The run played on the pit, its output, what it cost and what its coal makes' },
+  { id: 'decide', words: 'Decide', tip: 'Cases set against each other, and the reports made of the run' },
+];
+
+/**
+ * The Schedule side's pages (decision 0132, decision 1), in their groups (0144): a page a part, each with its own groups
+ * of tools on the row. Reports holds the periods, the fields and the reports (0138) as sheets; Equipment holds the paths.
  */
 export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'dumps' | 'hauls' | 'trucks' | 'costs' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'cases' | 'blend' | 'play';
-export const SCHEDULE_TABS: readonly { id: ScheduleTab; words: string; parts: readonly ScenarioPart[]; tip: string }[] = [
-  { id: 'scenario', words: 'Scenario', parts: ['settings'], tip: 'What the scenario reads (its table, calendars, downtime, parameters, surface), when it starts, and the check before Run' },
-  { id: 'processes', words: 'Processes', parts: ['processes'], tip: 'What it does to the reserves: each process linked to the field it takes down' },
-  { id: 'equipment', words: 'Equipment', parts: ['equipment', 'paths'], tip: 'The units by class, each unit\'s path as numbered lines on the pit from above, its processes and specifications' },
-  { id: 'rates', words: 'Rates', parts: ['rates'], tip: 'How fast each unit or class does each process, an operating hour' },
-  { id: 'dumps', words: 'Dumps', parts: ['dumps'], tip: 'Where the waste goes, what opens each dump, the room there was month by month, and why a dump wasn\'t used' },
-  { id: 'hauls', words: 'Hauls', parts: ['hauls'], tip: 'The way each load goes on the roads, how long its cycle takes and how far it is lifted, month by month, and the truck speeds behind it' },
-  { id: 'trucks', words: 'Trucks', parts: ['trucks'], tip: 'How many trucks there are, how long a cycle takes, who loads them, and who waited for them' },
-  { id: 'costs', words: 'Costs', parts: ['costs'], tip: 'What the run cost by the rates typed: where the money goes, by dump and by month' },
-  { id: 'dependencies', words: 'Dependencies', parts: ['dependencies'], tip: 'The rules that release a task' },
-  { id: 'groups', words: 'Groups', parts: ['groups'], tip: 'Blocks gathered for rules and parameters' },
-  { id: 'reporting', words: 'Reporting', parts: ['periods', 'fields', 'reports'], tip: 'The reporting periods the output is cut into, the fields each task carries, and the reports made of it' },
-  { id: 'output', words: 'Output', parts: ['results'], tip: 'The run\'s output schedule: a row a process on a block, every report cut from it' },
-  { id: 'cases', words: 'Cases', parts: ['cases'], tip: 'What would change the schedule, and by how much: levers each tried low and high, and cases that put changes together' },
-  { id: 'blend', words: 'Blend', parts: ['blend'], tip: 'What products the coal the run dug makes, against their specs: the most its washability allows, what holds each back, and where every tonne went' },
-  { id: 'play', words: 'Play', parts: ['play'], tip: 'The run playing on the pit: the timeline under the view, the reports beside it' },
+export const SCHEDULE_TABS: readonly { id: ScheduleTab; group: ScheduleGroup; words: string; parts: readonly ScenarioPart[]; tip: string }[] = [
+  { id: 'scenario', group: 'setup', words: 'Scenario', parts: ['settings'], tip: 'What the scenario reads (its table, calendars, downtime, parameters, surface), when it starts, and the check before Run' },
+  { id: 'processes', group: 'setup', words: 'Processes', parts: ['processes'], tip: 'What it does to the reserves: each process linked to the field it takes down' },
+  { id: 'equipment', group: 'setup', words: 'Equipment', parts: ['equipment', 'paths'], tip: 'The units by class, each unit\'s path as numbered lines on the pit from above, its processes and specifications' },
+  { id: 'rates', group: 'setup', words: 'Rates', parts: ['rates'], tip: 'How fast each unit or class does each process, an operating hour' },
+  { id: 'dependencies', group: 'setup', words: 'Dependencies', parts: ['dependencies'], tip: 'The rules that release a task' },
+  { id: 'groups', group: 'setup', words: 'Groups', parts: ['groups'], tip: 'Blocks gathered for rules and parameters' },
+  { id: 'dumps', group: 'haulage', words: 'Dumps', parts: ['dumps'], tip: 'Where the waste goes, what opens each dump, the room there was month by month, and why a dump wasn\'t used' },
+  { id: 'hauls', group: 'haulage', words: 'Hauls', parts: ['hauls'], tip: 'The way each load goes on the roads, how long its cycle takes and how far it is lifted, month by month, and the truck speeds behind it' },
+  { id: 'trucks', group: 'haulage', words: 'Trucks', parts: ['trucks'], tip: 'How many trucks there are, how long a cycle takes, who loads them, and who waited for them' },
+  { id: 'play', group: 'results', words: 'Play', parts: ['play'], tip: 'The run playing on the pit: the timeline under the view, the reports beside it' },
+  { id: 'output', group: 'results', words: 'Output', parts: ['results'], tip: 'The run\'s output schedule: a row a process on a block, every report cut from it' },
+  { id: 'costs', group: 'results', words: 'Costs', parts: ['costs'], tip: 'What the run cost by the rates typed: where the money goes, by dump and by month' },
+  { id: 'blend', group: 'results', words: 'Blend', parts: ['blend'], tip: 'What products the coal the run dug makes, against their specs: the most its washability allows, what holds each back, and where every tonne went' },
+  { id: 'cases', group: 'decide', words: 'Cases', parts: ['cases'], tip: 'What would change the schedule, and by how much: levers each tried low and high, and cases that put changes together' },
+  { id: 'reporting', group: 'decide', words: 'Reports', parts: ['periods', 'fields', 'reports'], tip: 'The reporting periods the output is cut into, the fields each task carries, and the reports made of it' },
 ];
 /** The tab a part is shown on. */
 export const tabOfPart = (part: ScenarioPart): ScheduleTab => SCHEDULE_TABS.find((t) => t.parts.includes(part))?.id ?? 'scenario';
@@ -88,6 +100,12 @@ let reportingAt: 'periods' | 'fields' | 'reports' = 'periods';
 /** The part a tab opens: its first, or Reporting's sheet last shown. */
 export const partOfTab = (tab: ScheduleTab): ScenarioPart => (tab === 'reporting' ? reportingAt : (SCHEDULE_TABS.find((t) => t.id === tab)?.parts[0] ?? 'settings'));
 
+/** The group a tab is in, and the tab each group last showed, for the group to go back to. */
+export const groupOfTab = (tab: ScheduleTab): ScheduleGroup => SCHEDULE_TABS.find((t) => t.id === tab)?.group ?? 'setup';
+const tabAt = new Map<ScheduleGroup, ScheduleTab>();
+/** The part a group opens: its page last shown, else its first. */
+export const partOfGroup = (group: ScheduleGroup): ScenarioPart => partOfTab(tabAt.get(group) ?? SCHEDULE_TABS.find((t) => t.group === group)?.id ?? 'scenario');
+
 /** A tab's mark (decision 0132, decision 1): a tick, how many to fix, a note that doesn't stop a run, or a few words. */
 export interface TabMark {
   mark: 'ok' | 'fix' | 'note' | '';
@@ -95,6 +113,13 @@ export interface TabMark {
   tip: string;
 }
 const NO_MARK: TabMark = { mark: '', words: '', tip: '' };
+
+/** A group's mark from its pages' (0144): how many to fix on them all, so a fault on a page out of sight is still seen. */
+export function groupMark(pages: readonly { words: string; mark: TabMark }[]): TabMark {
+  const fix = pages.filter((p) => p.mark.mark === 'fix');
+  if (fix.length === 0) return NO_MARK;
+  return { mark: 'fix', words: String(fix.reduce((n, p) => n + (Number(p.mark.words) || 1), 0)), tip: fix.map((p) => `${p.words}: ${p.mark.tip}`).join('\n') };
+}
 
 /** The open scenario's blend, for its tab (0135, CB2): its state, whether it has products and a feed, and why it was refused. */
 export interface BlendMark {
@@ -225,6 +250,9 @@ export type Focus = { kind: 'part'; part: ScenarioPart } | { kind: 'input'; role
 let focus: Focus = { kind: 'part', part: 'settings' };
 /** The setup part last shown, for the ribbon's Setup tab to go back to from the output schedule. */
 let lastSetup: ScenarioPart = 'settings';
+/** The group in front (0144): the page's, or while a shared input is shown the one it was opened from. */
+let groupAt: ScheduleGroup = 'setup';
+export const groupNow = (): ScheduleGroup => (focus.kind === 'part' ? groupOfTab(tabOfPart(focus.part)) : groupAt);
 export const focusNow = (): Focus => focus;
 export const lastSetupPart = (): ScenarioPart => lastSetup;
 
@@ -234,6 +262,8 @@ export function focusPart(id: string | null, part: ScenarioPart): void {
   focus = { kind: 'part', part };
   if (part !== 'results' && part !== 'blend' && part !== 'play') lastSetup = part;
   if (part === 'periods' || part === 'fields' || part === 'reports') reportingAt = part;
+  groupAt = groupNow();
+  tabAt.set(groupAt, tabOfPart(part));
   tell();
 }
 

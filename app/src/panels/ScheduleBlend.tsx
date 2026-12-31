@@ -463,7 +463,7 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
         </PanelButton>
       </div>,
     );
-  if (!ran) return head(`${view.name} has not been run, so there is no coal to blend.`, <p>Run it, on the ribbon, and its coal is blended with it.</p>);
+  if (!ran) return head(`${view.name} has not been run, so there is no coal to blend.`, <p>Run it, at the top right, and its coal is blended with it.</p>);
   const line = sheet === 'flow' ? LINES.flow : sheet === 'compare' ? LINES.compare : LINES.result;
   if (!b) return head(line, !held.refused && <p className="text-muted-foreground">Reading its blend…</p>);
   if (!b.state.blended)

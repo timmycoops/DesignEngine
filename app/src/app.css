@@ -210,6 +210,11 @@
   height: 40px;
 }
 
+/* A side with nothing said yet leaves no gap before the foot's line. */
+[data-slot='foot-said']:not(:has(> * > :not(:empty))) {
+  display: none;
+}
+
 /* The groups of its row with no room (`FoldingRow`): away until More is open, then a panel under the row, one under another. */
 .folding-row [data-over] {
   display: none;

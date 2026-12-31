@@ -125,7 +125,7 @@ export async function checkHauls(viewport: Viewport, log: (line: string) => void
   focusPart(id, 'settings');
   await until(() => all('[data-slot="scenario-tab"]').length === 15);
   const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
-  expect('Hauls is a tab between Dumps and Trucks', tabs.includes('dumps,hauls,trucks'), tabs);
+  expect('Hauls is a page between Dumps and Trucks', tabs.includes('dumps,hauls,trucks'), tabs);
   q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="hauls"]')?.click();
   expect('no roads yet: set up offered', await until(() => !!q('[data-slot="hauls-none"]') && !!box('The first road')));
   await picture('hauls-0-none');

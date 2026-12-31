@@ -2,15 +2,47 @@
 // scenario's check and its run. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { focusPart, partOfTab, SCHEDULE_TABS, tabMark, tabOfPart } from '../src/workspace/scheduleSide.ts';
+import { focusInput, focusPart, groupMark, groupNow, groupOfTab, partOfGroup, partOfTab, SCHEDULE_GROUPS, SCHEDULE_TABS, tabMark, tabOfPart } from '../src/workspace/scheduleSide.ts';
 
 const line = (part, ok, refuses = true, title = part) => ({ part, ok, refuses, title, said: `${title} said` });
 
 test('a tab a part, in the order the ribbon shows them', () => {
   assert.deepEqual(
     SCHEDULE_TABS.map((t) => t.id),
-    ['scenario', 'processes', 'equipment', 'rates', 'dumps', 'hauls', 'trucks', 'costs', 'dependencies', 'groups', 'reporting', 'output', 'cases', 'blend', 'play'],
+    ['scenario', 'processes', 'equipment', 'rates', 'dependencies', 'groups', 'dumps', 'hauls', 'trucks', 'play', 'output', 'costs', 'blend', 'cases', 'reporting'],
   );
+});
+
+test('the pages in four groups, as agreed (0144)', () => {
+  const words = Object.fromEntries(SCHEDULE_GROUPS.map((g) => [g.words, SCHEDULE_TABS.filter((t) => t.group === g.id).map((t) => t.words).join()]));
+  assert.deepEqual(words, {
+    'Set up': 'Scenario,Processes,Equipment,Rates,Dependencies,Groups',
+    Haulage: 'Dumps,Hauls,Trucks',
+    Results: 'Play,Output,Costs,Blend',
+    Decide: 'Cases,Reports',
+  });
+});
+
+test('a group opens its page last shown, else its first, and stays in front while an input is shown', () => {
+  assert.equal(partOfGroup('haulage'), 'dumps');
+  assert.equal(partOfGroup('results'), 'play');
+  focusPart(null, 'hauls');
+  assert.equal(groupNow(), 'haulage');
+  focusInput('calendars', 'c1', null);
+  assert.equal(groupNow(), 'haulage');
+  focusPart(null, 'fields');
+  assert.equal(groupNow(), 'decide');
+  assert.equal(partOfGroup('haulage'), 'hauls');
+  assert.equal(partOfGroup('decide'), 'fields');
+  focusPart(null, 'paths');
+  assert.equal(partOfGroup('setup'), 'equipment');
+  assert.equal(groupOfTab('blend'), 'results');
+});
+
+test("a group's mark: how many are to fix on its pages, and only that", () => {
+  const page = (words, mark, said) => ({ words, mark: { mark, words: said, tip: `${words} tip` } });
+  assert.deepEqual(groupMark([page('Rates', 'fix', '2'), page('Blend', 'fix', '!'), page('Groups', 'ok', '✓')]), { mark: 'fix', words: '3', tip: 'Rates: Rates tip\nBlend: Blend tip' });
+  assert.equal(groupMark([page('Output', 'note', 'old'), page('Play', '', '')]).words, '');
 });
 
 test('each part shows on its tab: Paths on Equipment, the periods and fields on Reporting', () => {

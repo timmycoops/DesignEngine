@@ -154,7 +154,7 @@ export function HaulsPage({ view, held, hauls, edit, run, ribbonSlot, onPit }: {
               )
             )}
             {sheet === 'result' && <Result view={view} page={page} ran={run.ran} old={!!stale || !view.ready} colours={colours} onPit={onPit} />}
-            {sheet === 'best' && (page?.run?.units.length ? <AgainstTheBest view={view} old={!!stale || !view.ready} /> : <p data-slot="hauls-not-run">{run.ran ? 'Its run hauled nothing to a dump by truck.' : `${view.name} has not been run. Run it, on the ribbon, and its hauls can be set against the best.`}</p>)}
+            {sheet === 'best' && (page?.run?.units.length ? <AgainstTheBest view={view} old={!!stale || !view.ready} /> : <p data-slot="hauls-not-run">{run.ran ? 'Its run hauled nothing to a dump by truck.' : `${view.name} has not been run. Run it, at the top right, and its hauls can be set against the best.`}</p>)}
             {sheet === 'roads' && <Roads view={view} page={page} edit={edit} />}
             {sheet === 'speeds' && <Speeds view={view} edit={edit} />}
           </>
@@ -241,7 +241,7 @@ const StringNames = ({ names }: { names: readonly string[] }) => (
 
 function Result({ view, page, ran, old, colours, onPit }: { view: ScheduleSetupView; page: HaulsPageView | null; ran: boolean; old: boolean; colours: BlendColours; onPit: (on: boolean) => void }) {
   const run = page?.run ?? null;
-  if (!ran) return <p data-slot="hauls-not-run">{view.name} has not been run. Run it, on the ribbon, and what its hauls came to is here.</p>;
+  if (!ran) return <p data-slot="hauls-not-run">{view.name} has not been run. Run it, at the top right, and what its hauls came to is here.</p>;
   if (!page) return <p className="text-muted-foreground">Reading its run…</p>;
   if (!run || run.units.length === 0) return <p data-slot="hauls-not-run">Its run hauled nothing to a dump by truck.</p>;
   return (
