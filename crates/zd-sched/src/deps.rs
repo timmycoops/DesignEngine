@@ -18,6 +18,8 @@
 //!   (a blast unit holding both) left out.
 //! - **along the strip**: digging processes go along each strip a place in the stack at a time, groups (the `group`
 //!   field; each block its own with none) in the strip's block order, blocks in a group in that order too, or any order.
+//! - **blocks level**: a bench of a block waits until the blocks beside it along the strip are dug to within so many benches
+//!   of it (`within`: `1 bench`), by the table's own benches ([`crate::level`]). Ramp ground is kept level with ramp ground.
 //! - **across strips**: a group's tasks wait for the matching group (same group word, or block with no group field) on
 //!   the strip before, at the horizon `at` (every place in the stack with none).
 //! - **blast unit**: the blocks blasted at one time (`group`) by the horizons blasted together (`horizon`); processes
@@ -50,6 +52,7 @@ pub enum RuleKind {
     ProcessOrder,
     DownTheStack,
     AlongTheStrip,
+    BlocksLevel,
     AcrossStrips,
     BlastUnit,
     Hold,
@@ -59,7 +62,7 @@ pub enum RuleKind {
 }
 
 impl RuleKind {
-    pub const ALL: [RuleKind; 9] = [RuleKind::ProcessOrder, RuleKind::DownTheStack, RuleKind::AlongTheStrip, RuleKind::AcrossStrips, RuleKind::BlastUnit, RuleKind::Hold, RuleKind::Link, RuleKind::Before, RuleKind::RollingRamp];
+    pub const ALL: [RuleKind; 10] = [RuleKind::ProcessOrder, RuleKind::DownTheStack, RuleKind::AlongTheStrip, RuleKind::BlocksLevel, RuleKind::AcrossStrips, RuleKind::BlastUnit, RuleKind::Hold, RuleKind::Link, RuleKind::Before, RuleKind::RollingRamp];
 
     /// As the table's `rule` column says it.
     pub fn words(self) -> &'static str {
@@ -67,6 +70,7 @@ impl RuleKind {
             RuleKind::ProcessOrder => "process order",
             RuleKind::DownTheStack => "down the stack",
             RuleKind::AlongTheStrip => "along the strip",
+            RuleKind::BlocksLevel => "blocks level",
             RuleKind::AcrossStrips => "across strips",
             RuleKind::BlastUnit => "blast unit",
             RuleKind::Hold => "hold",
@@ -250,6 +254,19 @@ impl Rule {
         }
     }
 
+    /// How near level blocks are kept: so many of the level named, `1 bench` where it doesn't say.
+    pub fn level_within(&self) -> Result<(usize, String), String> {
+        const LIKE: &str = "say how many benches a block may be below the ones beside it, like 1 bench";
+        let said = match self.within.as_slice() {
+            [] => return Ok((1, "bench".into())),
+            [one] => one,
+            _ => return Err(format!("{:?} is more than one: {LIKE}", self.within.join(", "))),
+        };
+        let (number, level) = said.split_at(said.find(|c: char| !c.is_ascii_digit()).unwrap_or(said.len()));
+        let n = number.parse::<usize>().ok().filter(|n| *n > 0 && !level.starts_with(['.', '-'])).ok_or_else(|| format!("{said:?}: {LIKE}"))?;
+        Ok((n, if level.trim().is_empty() { "bench".into() } else { level.trim().to_string() }))
+    }
+
     /// A rule with no row, as a test or a caller makes it.
     pub fn of(kind: RuleKind) -> Rule {
         Rule::new(kind)
@@ -333,6 +350,12 @@ pub fn rules_from_table(table: &Table) -> Result<Vec<Rule>, String> {
                 rule.down = Some(Down::read(&down[r]).map_err(|e| say(format!("{}: {e}", rule.name)))?);
                 if matches!(rule.lag, Lag::Share(_)) {
                     return Err(say("ramp ground waits until the next strip is dug, so its lag is days or h, not a share".into()));
+                }
+            }
+            RuleKind::BlocksLevel => {
+                rule.level_within().map_err(|e| say(format!("within {e}")))?;
+                if rule.lag != Lag::None || rule.lag_param.is_some() {
+                    return Err(say("blocks level goes by benches, so it takes no lag".into()));
                 }
             }
             RuleKind::Hold if rule.until.is_none() && rule.until_param.is_none() => return Err(say("a hold needs a date in until".into())),

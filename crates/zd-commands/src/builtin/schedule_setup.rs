@@ -1183,11 +1183,14 @@ pub struct GapsView {
     pub unplaced: usize,
     /// Pieces of ramp ground it leaves out (0142).
     pub ramp: usize,
+    /// For blocks level: links left out as they'd make a loop with the other rules, and pieces with no bench, held by none.
+    pub loops: usize,
+    pub bare: usize,
 }
 
 impl From<zd_sched::Gaps> for GapsView {
     fn from(g: zd_sched::Gaps) -> GapsView {
-        GapsView { up: g.up, down: g.down, groups: g.groups, unplaced: g.unplaced, ramp: g.ramp }
+        GapsView { up: g.up, down: g.down, groups: g.groups, unplaced: g.unplaced, ramp: g.ramp, loops: g.loops, bare: g.bare }
     }
 }
 

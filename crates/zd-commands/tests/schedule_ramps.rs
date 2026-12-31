@@ -93,6 +93,41 @@ fn a_ramp_at_a_grade_is_read_from_the_solids_and_a_run_keeps_it_standing() {
     }
 }
 
+/// One digger works the first strip a block at a time, right down each, until its blocks are kept level.
+#[test]
+fn blocks_kept_level_are_dug_so_and_say_what_they_link() {
+    // Each horizon below the first waits for the one above it in each block beside: 4 pairs of a strip's blocks, 2 horizons.
+    let (mut s, id) = mine(false, "rule,within\ndown the stack,\nblocks level,1 horizon\n");
+    let v = schedule_release(s.setups(), s.project(), id, &[], None).unwrap();
+    assert_eq!((v.lines[1].says.as_str(), v.lines[1].made, v.lines[1].gaps.loops), ("Along each strip, no block more than 1 horizon below the ones beside it", 24, 0));
+    assert_eq!(schedule_rule_reach(s.setups(), s.project(), id, 2).unwrap().said, "dependencies row 2 (blocks level): 18 leaves wait by it, on 9 more; 0 solids shown");
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let out = table(&s, "Base output");
+    let words = |c: &str| match &out.column(c).unwrap().values {
+        ColumnValues::Text(v) => v.iter().map(|x| x.clone().unwrap()).collect::<Vec<_>>(),
+        ColumnValues::Number(_) => panic!("{c} is numbers"),
+    };
+    let hours = |c: &str| match &out.column(c).unwrap().values {
+        ColumnValues::Number(v) => v.iter().map(|x| x.unwrap()).collect::<Vec<f64>>(),
+        ColumnValues::Text(_) => panic!("{c} is words"),
+    };
+    let (strip, block, bench, start, finish) = (words("Strip"), words("Block"), words("Horizon"), hours("Start hour"), hours("Finish hour"));
+    assert_eq!(out.rows(), 27);
+    let n = |w: &str| w[1..].parse::<i32>().unwrap();
+    for a in 0..27 {
+        for b in (0..27).filter(|&b| strip[a] == strip[b] && (n(&block[a]) - n(&block[b])).abs() == 1 && n(&bench[a]) == n(&bench[b]) + 1) {
+            assert!(finish[b] <= start[a] + 1e-9, "{} {} {} was dug before {} {}", strip[a], block[a], bench[a], block[b], bench[b]);
+        }
+    }
+
+    // Strip 1's block 1 right down before its block 2 starts: horizons 2 and 3 of block 1 can't wait for block 2.
+    let (s, id) = mine(false, "rule,within,from,to\ndown the stack,,,\nblocks level,1 horizon,,\nbefore,,strip: S1; block: B1; horizon: H3,strip: S1; block: B2; horizon: H1\n");
+    let v = schedule_release(s.setups(), s.project(), id, &[], None).unwrap();
+    assert_eq!((v.lines[1].made, v.lines[1].gaps.loops), (22, 2));
+    let said = schedule_setup(s.project(), id).unwrap().check.iter().map(|l| l.said.clone()).collect::<Vec<_>>().join("\n");
+    assert!(said.contains("left 2 links out, as they would loop with the other rules, which come first."), "{said}");
+}
+
 #[test]
 fn a_changed_grade_or_a_solid_gone_is_read_again() {
     let (mut s, id) = mine(true, DEPS);

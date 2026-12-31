@@ -60,13 +60,15 @@ export function lineAdds(line: ReleaseLine, lines: readonly ReleaseLine[]): stri
 
 /** The gaps a dependency filled, a line each in words; empty for none. */
 export function lineGaps(gaps: RuleGaps): string[] {
-  const { up, down, groups, unplaced, ramp } = gaps;
+  const { up, down, groups, unplaced, ramp, loops, bare } = gaps;
   return [
     ...(up > 0 ? [`${count(up, 'block')} without what it finishes: the next one up stands for it`] : []),
     ...(down > 0 ? [`${count(down, 'block')} without what waits: the next one down waits for it`] : []),
     ...(groups > 0 ? [`${count(groups, 'time')} a strip has no such group: the nearest stands for it`] : []),
     ...(unplaced > 0 ? [`${count(unplaced, 'block')} passed over: nothing says what is above or below there`] : []),
     ...(ramp > 0 ? [`${count(ramp, 'piece')} on a ramp left out: its rolling ramp says when they go`] : []),
+    ...(loops > 0 ? [`${count(loops, 'link')} left out: with the other lines they'd go round in a loop, and the other lines come first`] : []),
+    ...(bare > 0 ? [`${count(bare, 'piece')} with no bench, so nothing keeps ${bare === 1 ? 'it' : 'them'} level`] : []),
   ];
 }
 

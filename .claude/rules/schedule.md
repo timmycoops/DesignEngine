@@ -28,6 +28,7 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
 - **Rolling ramps** (`ramps.rs`, `way_out.rs`, 0142): pieces of the reserves left standing by a `rolling ramp` line, worked out before
   the tasks. Ramp ground goes by its ramp alone, so a rule that links leaves leaves it out and counts it in `Gaps.ramp`; a
   piece that stays has no task. A ramp's links are ties, as `before`'s are. A way out is looked for, never enforced.
+  `blocks level` (`level.rs`) goes by the table's benches in order, and is linked last: a link that would loop with another rule is left out and counted (`Gaps.loops`).
   `schedule_ramps.rs` gives the pit what's standing and the ways out at a step or date; the view asks for the ground once and the way out as its clock moves
   (`ScheduleRamps.tsx`, `wayOut.ts`, whose buffers are filled again, never made anew).
   Options are cases (RR3): a change to a ramp's `down` moves it by whole blocks or to a first block, its shape kept, or gives a whole way down

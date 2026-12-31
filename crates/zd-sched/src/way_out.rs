@@ -5,12 +5,17 @@
 //! on the level with another dug to between the same two, so one without a parting its neighbour has still meets it.
 //! Where seams subcrop or pinch out, floors at much the same height can be places apart: so where the solids are there a
 //! truck also gets between two floors no further apart than the ramp's grade over a block's length.
-//! Ground not dug yet is the surface, and the surface is the way out; so is the end of a strip a step below it.
+//! Ground not dug yet is the surface, and the surface is the way out; so is the end of a strip a step below it: no further
+//! below its block's own surface than a truck climbs over the block, as a surface that isn't flat starts blocks benches
+//! apart. Where no solids say, it's the end block's own first piece.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use crate::ramps::{Ramps, Stack};
+
+/// Heights this close are the same (m).
+const ON_THE_LEVEL: f64 = 0.01;
 
 /// When a leaf's digging starts and finishes, in any unit; none where it isn't dug.
 pub type Dug = Option<[f64; 2]>;
@@ -113,7 +118,10 @@ impl<'a> Pit<'a> {
 
     /// Whether a block is the way out itself: the surface, or the end of a strip a step below it.
     fn out(&self, b: usize) -> bool {
-        self.floor[b].top < 0 || self.floor[b].top == 0 && self.from.iter().any(|&f| f == b || f == b + 1)
+        let (block, floor) = (self.blocks[b], self.floor[b]);
+        let below = block.floors[0] - floor.at;
+        let a_step = floor.top == 0 || if below.is_nan() { Some(&floor.top) == block.place.first() } else { below <= block.climb + ON_THE_LEVEL };
+        floor.top < 0 || a_step && self.from.iter().any(|&f| f == b || f == b + 1)
     }
 
     fn way(&mut self, from: usize) -> bool {

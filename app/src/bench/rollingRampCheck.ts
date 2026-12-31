@@ -21,6 +21,7 @@ const click = (selector: string) => q<HTMLButtonElement>(selector)?.click();
 const FACES = [[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]];
 const [STRIPS, BLOCKS, BENCHES] = [4, 8, 5];
 const LINE = 'rolling ramp West: blocks B1 to B5';
+const LEVEL = 'blocks level within 1 horizon';
 
 export async function checkRollingRamps(viewport: Viewport, asked: string, log: (line: string) => void, show: (summary: ProjectSummary) => Promise<void> | undefined, dock: () => DockviewApi | null, pick: (ids: string[]) => void, pictures: boolean) {
   const failed: string[] = [];
@@ -209,6 +210,21 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
   await until(() => state() === 'written' && /standing/.test(said()) && !/40 pieces/.test(said()));
   results.at_8 = said();
   await picture('3-at-a-grade');
+  // ---- Blocks kept level ----
+  // On its own, each bench below the first waits for the one above it in each block beside: 7 pairs a strip both ways, 4
+  // benches, 4 strips.
+  made = await changes();
+  put(`${was}\nblocks level within 5 metres`);
+  expect("a word that isn't a level is said on its line", (await until(() => state() === 'errors')) && /metres/.test(said()) && (await changes()) === made, said());
+  put(`${was}\n${LEVEL}`);
+  expect('blocks kept level say what they link', (await until(() => state() === 'written' && /224 links/.test(said()))) && !/left out/.test(said()) && (await changes()) === made + 1, said());
+  await until(() => q('[data-slot="dependency-key"]') && /128 leaves wait by it, on 32 more/.test(document.body.textContent ?? ''));
+  await picture('3b-level');
+  // Block 1 right down before block 2 starts.
+  put(`${was}\nS1 / B1 before S1 / B2\n${LEVEL}`);
+  // Block 1's four lower benches would each wait for block 2.
+  expect('links that would loop are left out and counted', await until(() => state() === 'written' && /220 links/.test(said()) && /4 left out/.test(said())), said());
+  await picture('3c-left-out');
   put(was);
   await until(() => state() !== 'written');
   await until(() => state() === 'written' && text() === was);
@@ -265,13 +281,13 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
   click('[data-slot="scenario-tab"][data-part="play"]');
   expect('Play has them too', await until(() => q('[data-slot="schedule-timeline"]')?.dataset.visible === 'yes' && caption()?.dataset.state === 'shown', 20_000), caption()?.dataset.state);
   const end = Number(q('[data-slot="schedule-timeline"]')?.dataset.end);
-  trapped = 0;
   let most = 0;
   // By hand, apart from the engine: a block's floor is under what's done from the top down; trucks go a bench at most between
   // blocks beside each other, along a strip or across, to a block nothing is dug from or a strip's end a bench down.
-  const run = (await scheduleResults(id))!;
-  const place = run.leaves.map((l) => l.map((w) => Number(w.slice(1)) - 1));
+  let run = (await scheduleResults(id))!;
   const byHand = (hour: number) => {
+    // Each run lists its leaves in its own order.
+    const place = run.leaves.map((l) => l.map((w) => Number(w.slice(1)) - 1));
     const gone = Array.from({ length: STRIPS }, () => Array.from({ length: BLOCKS }, () => Array<boolean>(BENCHES).fill(false)));
     const digging: number[][] = [];
     run.tasks.leaf.forEach((leaf, k) => {
@@ -289,23 +305,29 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
     }
     return { digging: digging.length, none: digging.filter(([s, b]) => !open[s][b]).length };
   };
-  const wrong: unknown[] = [];
-  const many = 24;
-  for (let k = 0; k < many; k++) {
-    const hour = Math.round((end * k) / many) + 0.5;
-    goToHour(hour);
-    if (!(await until(drawnAt(hour)))) {
-      failed.push(`the way out at hour ${hour} never came`);
-      break;
+  const through = async (name: string) => {
+    const wrong: unknown[] = [];
+    const many = 24, end = Number(q('[data-slot="schedule-timeline"]')?.dataset.end);
+    trapped = 0;
+    most = 0;
+    for (let k = 0; k < many; k++) {
+      const hour = Math.round((end * k) / many) + 0.5;
+      goToHour(hour);
+      if (!(await until(drawnAt(hour)))) {
+        failed.push(`the way out at hour ${hour} never came`);
+        break;
+      }
+      const [digging, none] = [Number(caption()?.dataset.digging), Number(caption()?.dataset.noWay)];
+      const hand = byHand(hour);
+      if (hand.digging !== digging || hand.none !== none) wrong.push({ hour, digging, none, hand });
+      trapped += none;
+      most = Math.max(most, digging);
+      if (k === 8 || k === 16) await picture(`${name}-${k}`);
     }
-    const [digging, none] = [Number(caption()?.dataset.digging), Number(caption()?.dataset.noWay)];
-    const hand = byHand(hour);
-    if (hand.digging !== digging || hand.none !== none) wrong.push({ hour, digging, none, hand });
-    trapped += none;
-    most = Math.max(most, digging);
-    if (k === 8 || k === 16) await picture(`8-play-${k}`);
-  }
-  // Nothing here keeps a strip's blocks level as they're dug, so a digger can be let into a hole.
+    return wrong;
+  };
+  const wrong = await through('8-play');
+  // Nothing yet keeps a strip's blocks level as they're dug, so a digger can be let into a hole.
   results.run = { most_at_once: most, trapped };
   expect('through the run, what is dug and has no way out is as worked out by hand', wrong.length === 0 && most >= 2 && most <= 4 && trapped > 0, wrong);
   results.playing = await (async () => {
@@ -315,8 +337,29 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
     click('[data-slot="timeline-play"]');
     return f;
   })();
+  // The same with the strip's blocks kept level.
+  const ragged = trapped;
+  click('[data-slot="scenario-tab"][data-part="dependencies"]');
+  await until(() => q('[data-slot="dependency-text"] .cm-content') && said(), 20_000);
+  const ramped = text();
+  put(`${ramped}\n${LEVEL}`);
+  expect('blocks kept level go with a ramp', await until(() => state() === 'written' && /links/.test(said()), 20_000), said());
+  results.level_with_a_ramp = said();
+  await runCommand('schedule.run', { schedule: id });
+  await show(await projectSummary());
+  click('[data-slot="scenario-tab"][data-part="play"]');
+  await until(() => q('[data-slot="schedule-timeline"]')?.dataset.visible === 'yes' && caption()?.dataset.state === 'shown', 20_000);
+  run = (await scheduleResults(id))!;
+  const wrongLevel = await through('8b-level');
+  results.run_level = { most_at_once: most, trapped, end: Number(q('[data-slot="schedule-timeline"]')?.dataset.end), end_before: end };
+  expect('kept level, everything dug has a way out, as worked out by hand', wrongLevel.length === 0 && ragged > 0 && trapped === 0, { wrongLevel, trapped });
   click('[data-slot="show-ramps"]');
   expect('and Show takes them off', await until(() => !caption()));
+  click('[data-slot="scenario-tab"][data-part="dependencies"]');
+  await until(() => q('[data-slot="dependency-text"] .cm-content') && said(), 20_000);
+  put(ramped);
+  await until(() => state() !== 'written');
+  await until(() => state() === 'written' && text() === ramped);
 
   // ---- Options side by side (RR3) ----
   // By hand: from block k down 5 benches, everything behind it stands too, 5 pieces a block, so a strip leaves 10 + 5(k - 1).

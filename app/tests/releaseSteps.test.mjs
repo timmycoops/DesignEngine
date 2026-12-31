@@ -42,9 +42,10 @@ test('each line says what it adds: all needed, some, none and by which lines, or
   assert.equal(says({ on: false }), 'switched off');
   assert.equal(says({ links: false, name: 'hold, row 2' }), 'a date, so it moves no step');
   assert.equal(says({ links: false, name: 'blast unit' }), 'makes its tasks, so it is always read');
-  const gaps = (over) => lineGaps({ up: 0, down: 0, groups: 0, unplaced: 0, ...over });
+  const gaps = (over) => lineGaps({ up: 0, down: 0, groups: 0, unplaced: 0, ramp: 0, loops: 0, bare: 0, ...over });
   assert.deepEqual(gaps({}), []);
   assert.deepEqual(gaps({ up: 1 }), ['1 block without what it finishes: the next one up stands for it']);
+  assert.deepEqual(gaps({ loops: 1, bare: 2 }), ["1 link left out: with the other lines they'd go round in a loop, and the other lines come first", '2 pieces with no bench, so nothing keeps them level']);
   assert.deepEqual(gaps({ down: 2, groups: 1, unplaced: 3 }), ['2 blocks without what waits: the next one down waits for it', '1 time a strip has no such group: the nearest stands for it', '3 blocks passed over: nothing says what is above or below there']);
 });
 

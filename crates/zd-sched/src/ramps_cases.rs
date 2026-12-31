@@ -21,7 +21,7 @@ use crate::tasks::{Naming, Plan, plan_tasks_named};
 use crate::way_out::{Stop, no_way_out, ways_out};
 
 /// Strips of blocks of benches, all numbered from 1, one after another; `there` says which a pit has.
-fn mine(strips: usize, blocks: usize, benches: usize, there: impl Fn(usize, usize, usize) -> bool) -> Table {
+pub(crate) fn mine(strips: usize, blocks: usize, benches: usize, there: impl Fn(usize, usize, usize) -> bool) -> Table {
     let mut rows: Vec<[usize; 3]> = Vec::new();
     for s in 1..=strips {
         for b in 1..=blocks {
@@ -38,12 +38,12 @@ fn mine(strips: usize, blocks: usize, benches: usize, there: impl Fn(usize, usiz
     t
 }
 
-fn whole(strips: usize, blocks: usize, benches: usize) -> Table {
+pub(crate) fn whole(strips: usize, blocks: usize, benches: usize) -> Table {
     mine(strips, blocks, benches, |_, _, _| true)
 }
 
 /// Where each leaf's solid is: blocks `long` metres each, benches of the thicknesses given, from RL 0 down.
-fn ground(t: &Table, long: f64, thick: &[f64]) -> StripGround {
+pub(crate) fn ground(t: &Table, long: f64, thick: &[f64]) -> StripGround {
     let words = t.level_words();
     let n = |l: usize, r: usize| words[l][r].parse::<usize>().unwrap();
     let floor = |k: usize| -thick[..k].iter().sum::<f64>();
@@ -58,7 +58,7 @@ fn ground(t: &Table, long: f64, thick: &[f64]) -> StripGround {
 }
 
 /// Down each block, each bench of a strip before the same one of the next, and what's given: ramps as name, where, down.
-fn lines(benches: usize, ramps: &[(&str, &str, &str)], more: &[(&str, &str, &str)]) -> Vec<Rule> {
+pub(crate) fn lines(benches: usize, ramps: &[(&str, &str, &str)], more: &[(&str, &str, &str)]) -> Vec<Rule> {
     let mut c: [Vec<String>; 6] = Default::default();
     let mut row = |cells: [&str; 6]| c.iter_mut().zip(cells).for_each(|(c, w)| c.push(w.into()));
     row(["down the stack", "", "", "", "", ""]);
@@ -75,7 +75,7 @@ fn lines(benches: usize, ramps: &[(&str, &str, &str)], more: &[(&str, &str, &str
     rules_from_table(&table(names.iter().zip(&c).map(|(n, w)| text(n, &w.iter().map(String::as_str).collect::<Vec<_>>())).collect())).unwrap()
 }
 
-fn planned(t: &Table, rules: &[Rule], ground: Option<StripGround>) -> Result<Plan, String> {
+pub(crate) fn planned(t: &Table, rules: &[Rule], ground: Option<StripGround>) -> Result<Plan, String> {
     let naming = Naming { ground: ground.map(Arc::new), ..Naming::default() };
     plan_tasks_named(t, &[Process::new("Dig", "Volume", 1.0, true)], rules, &Groups::default(), &Params::default(), &naming)
 }
