@@ -117,7 +117,7 @@ export async function checkTrucks(viewport: Viewport, log: (line: string) => voi
   focusPart(id, 'settings');
   await until(() => all('[data-slot="scenario-tab"]').length === 15);
   const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
-  expect('Trucks is a tab after Hauls', tabs.includes('rates,dumps,hauls,trucks,costs,dependencies'), tabs);
+  expect('Trucks is the last page of Haulage', tabs.includes('dumps,hauls,trucks,play'), tabs);
   q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="trucks"]')?.click();
   expect('no trucks yet: set up offered', await until(() => !!q('[data-slot="trucks-none"]')));
   await picture('trucks-0-none');

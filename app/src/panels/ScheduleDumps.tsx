@@ -213,7 +213,7 @@ function Result({ view, page, ran, old }: { view: ScheduleSetupView; page: Dumps
   const colours = useDumpFills(run);
   const periods = useMemo(() => (run ? dumpPeriods(run) : null), [run]);
   const rows = useMemo(() => (periods ? dumpRows(periods) : []), [periods]);
-  if (!ran) return <p data-slot="dumps-not-run">{view.name} has not been run. Run it, on the ribbon, and what went in its dumps is here.</p>;
+  if (!ran) return <p data-slot="dumps-not-run">{view.name} has not been run. Run it, at the top right, and what went in its dumps is here.</p>;
   if (!page) return <p className="text-muted-foreground">Reading its run…</p>;
   if (!run || !periods) return <p data-slot="dumps-not-run">Its run was made before it had dumps. Run it again, and what went in them is here.</p>;
   const stood = stoodRows(run);

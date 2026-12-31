@@ -88,7 +88,7 @@ export async function checkCosts(viewport: Viewport, log: (line: string) => void
   focusPart(id, 'settings');
   await until(() => all('[data-slot="scenario-tab"]').length === 15);
   const tabs = all('[data-slot="scenario-tab"]').map((t) => t.dataset.part).join();
-  expect('Costs is a tab after Trucks', tabs.includes('hauls,trucks,costs,dependencies'), tabs);
+  expect('Costs is a page of Results, after Output', tabs.includes('play,output,costs,blend'), tabs);
   q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="costs"]')?.click();
   expect('no costs yet: set up offered', await until(() => !!q('[data-slot="costs-none"]')));
   await picture('costs-0-none');

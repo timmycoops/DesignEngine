@@ -325,9 +325,36 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   // Base; the check's marks on the tabs, some to fix.
   const tabIds = await until(() => (document.querySelectorAll('[data-slot="scenario-tab"]:not([disabled])').length === 15 ? [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-tab"]')].map((p) => p.dataset.part) : null));
   const crumb = q<HTMLElement>('[data-slot="schedule-crumb"]');
-  expect('the ribbon: a tab a part, Scenario open, its page the whole side with no view; the tree without parts', tabIds?.join(',') === 'scenario,processes,equipment,rates,dumps,hauls,trucks,costs,dependencies,groups,reporting,output,cases,blend,play' && q('[data-slot="schedule-tabs"]')?.getAttribute('data-on') === 'scenario' && crumb?.dataset.show === 'settings' && /Base › Scenario/.test(crumb?.textContent ?? '') && !q('[data-slot="schedule-stage"]') && q('[data-tool-panel="schedule-side"]')?.getAttribute('data-page') === 'part' && !q('[data-slot="scenario-part"]') && !q('[data-slot="scenario-fold"]'), { tabIds, on: q('[data-slot="schedule-tabs"]')?.getAttribute('data-on'), crumb: crumb?.textContent, stage: !!q('[data-slot="schedule-stage"]') });
+  expect('the row: a page a part, Scenario open, its page the whole side with no view; the tree without parts', tabIds?.join(',') === 'scenario,processes,equipment,rates,dependencies,groups,dumps,hauls,trucks,play,output,costs,blend,cases,reporting' && q('[data-slot="schedule-tabs"]')?.getAttribute('data-on') === 'scenario' && crumb?.dataset.show === 'settings' && /Base › Scenario/.test(crumb?.textContent ?? '') && !q('[data-slot="schedule-stage"]') && q('[data-tool-panel="schedule-side"]')?.getAttribute('data-page') === 'part' && !q('[data-slot="scenario-part"]') && !q('[data-slot="scenario-fold"]'), { tabIds, on: q('[data-slot="schedule-tabs"]')?.getAttribute('data-on'), crumb: crumb?.textContent, stage: !!q('[data-slot="schedule-stage"]') });
   const groupsNow = () => [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-ribbon"] [data-slot$="-group"]')].map((g) => g.dataset.slot);
-  expect('Scenarios and Run first on the ribbon', groupsNow().slice(0, 2).join() === 'schedule-scenarios-group,schedule-run-group', groupsNow());
+  expect('Scenarios first on the row, Run off it, at the right of the first bar', groupsNow()[0] === 'schedule-scenarios-group' && !q('[data-slot="schedule-ribbon"] [data-slot="schedule-run"]') && !!q('[data-slot="ribbon"] [data-slot="schedule-right"] [data-slot="schedule-run"]'), groupsNow());
+
+  // The frame (0144): four groups along the first bar, only the open one's pages on the row, each group back to its page
+  // last shown; how many are to fix said on the group; the page starting where a table's does.
+  const pagesShown = () => [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-tab"]')].filter((t) => t.offsetParent !== null).map((t) => t.dataset.part).join();
+  const groupTab = (id: string) => q<HTMLButtonElement>(`[data-schedule-group="${id}"]`);
+  const openGroup = async (id: string) => {
+    groupTab(id)?.click();
+    return (await until(() => (groupTab(id)?.getAttribute('aria-selected') === 'true' ? pagesShown() : null), 5_000)) ?? '';
+  };
+  const shownBy: Record<string, string> = {};
+  for (const id of ['haulage', 'results', 'decide', 'setup']) shownBy[id] = await openGroup(id);
+  const groupIds = [...document.querySelectorAll<HTMLElement>('[data-schedule-group]')].map((g) => g.textContent?.replace(/\d+$/, '')).join();
+  expect("four groups along the first bar, each with its own pages on the row", groupIds === 'Set up,Haulage,Results,Decide' && shownBy.setup === 'scenario,processes,equipment,rates,dependencies,groups' && shownBy.haulage === 'dumps,hauls,trucks' && shownBy.results === 'play,output,costs,blend' && shownBy.decide === 'cases,reporting', { groupIds, shownBy });
+  await openGroup('haulage');
+  tabOf('trucks')?.click();
+  await until(() => (tabOf('trucks')?.getAttribute('aria-selected') === 'true' ? true : null), 5_000);
+  await openGroup('setup');
+  await openGroup('haulage');
+  expect('a group opens its page last shown', tabOf('trucks')?.getAttribute('aria-selected') === 'true', { on: q('[data-slot="schedule-tabs"]')?.getAttribute('data-on') });
+  const setupToFix = await until(() => groupTab('setup')?.querySelector('[data-slot="group-to-fix"]')?.textContent ?? null, 5_000);
+  expect('from Haulage, Set up says how many are to fix on its pages', Number(setupToFix) > 0, { setupToFix });
+  await openGroup('setup');
+  tabOf('scenario')?.click();
+  await until(() => q('[data-slot="schedule-check-line"]'));
+  const pageTop = Math.round(q('[data-slot="schedule-page"]')?.getBoundingClientRect().top ?? 999);
+  const sideTop = Math.round(q('[data-tool-panel="schedule-side"]')?.getBoundingClientRect().top ?? 999);
+  expect('the side starts under two bars, 81 px down', sideTop <= 82, { sideTop, pageTop });
   const deposit = await until(() => (inputsOf('deposit').length ? inputsOf('deposit') : null));
   expect('Inputs: Sample reserves to dig from, the Site calendar and downtime, each read by Base', deposit?.join() === 'Sample reserves:1' && inputsOf('calendars').join() === 'Site calendar:1' && inputsOf('downtime').join() === 'Site downtime:1', { deposit, calendars: inputsOf('calendars'), downtime: inputsOf('downtime') });
   const fixMarks = await until(() => (Object.values(marks()).includes('fix') ? marks() : null));
@@ -635,7 +662,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   showCard('Reporting');
   await until(() => q('[data-slot="reporting-sheets"]'));
   const reportingTab = await until(() => (marks().reporting === '' && tabOf('reporting')?.textContent?.endsWith('1') ? tabOf('reporting')?.textContent : null));
-  expect('the Reporting tab counts one reporting field', !!reportingTab, tabOf('reporting')?.textContent);
+  expect('the Reports page counts one reporting field', !!reportingTab, tabOf('reporting')?.textContent);
   // The Fields sheet's own group on the ribbon; ash picked says how it adds up and the whole schedule's value (0132, P3).
   grid('fields')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="0"]')?.click();
   const ashSide = await until(() => q<HTMLElement>('[data-slot="field-rule"]'), 10_000);
@@ -682,7 +709,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const readied = await until(() => (Number(side()?.dataset.solids ?? 0) === 48 && timeline()?.dataset.visible === 'yes' && q('[data-slot="schedule-stage"]') && q('[data-slot="schedule-reports"]') ? true : null), 20_000);
   expect('Play: the run on its 48 solids, the view the page, the timeline under it, the reports beside it', !!readied, { solids: side()?.dataset.solids, end: timeline()?.dataset.end, visible: timeline()?.dataset.visible });
   const playGroups = groupsNow();
-  expect("Play's groups on the ribbon after Scenarios and Run: Play, Look, Show, Follow, Speed, Periods, Make", playGroups.join() === 'schedule-scenarios-group,schedule-run-group,schedule-play-group,schedule-look-group,schedule-show-group,schedule-follow-group,schedule-speed-group,schedule-periods-group,schedule-make-group' && q('[data-slot="schedule-page-wrap"]')?.classList.contains('hidden') === true, playGroups);
+  expect("Play's groups on the row: Play, Look, Show, Follow, Speed, Periods, Make", playGroups.join() === 'schedule-play-group,schedule-look-group,schedule-show-group,schedule-follow-group,schedule-speed-group,schedule-periods-group,schedule-make-group' && q('[data-slot="schedule-page-wrap"]')?.classList.contains('hidden') === true, playGroups);
   const tap = async (key: string) => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
     await wait(40);
@@ -860,8 +887,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const strips = () => pathRows().map((r) => levelIn(r, 'Strip')?.value ?? '');
   const takes = () => pathRows().map((r) => r.querySelector<HTMLElement>('[data-slot="unit-path-takes"]')?.dataset.tasks ?? '');
   const inRibbon = (slot: string) => q<HTMLButtonElement>(`[data-slot="schedule-ribbon"] [data-slot="${slot}"]`);
-  const empty = await until(() => (pathOf()?.dataset.lines === '0' && !!inRibbon('schedule-new-line') && !!inRibbon('schedule-new-unit') && !!inRibbon('schedule-run') ? true : null));
-  expect('the ribbon across the top: Scenario, Units and Path; EX1 has no lines yet', !!empty && !q('[data-slot="schedule-setup"] [data-slot="table-ribbon"]'), { lines: pathOf()?.dataset.lines, groups: [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-ribbon"] [data-group]')].map((g) => g.dataset.group) });
+  const empty = await until(() => (pathOf()?.dataset.lines === '0' && !!inRibbon('schedule-new-line') && !!inRibbon('schedule-new-unit') ? true : null));
+  expect('the row: Units and Path; EX1 has no lines yet', !!empty && !q('[data-slot="schedule-setup"] [data-slot="table-ribbon"]'), { lines: pathOf()?.dataset.lines, groups: [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-ribbon"] [data-group]')].map((g) => g.dataset.group) });
   inRibbon('schedule-new-line')?.click();
   const oneLine = await until(() => (pathRows().length === 1 && takes()[0] === '48' ? true : null), 10_000);
   expect('New line: EX1 line 1 on the waste everywhere, taking all 48 waste tasks', !!oneLine, { rows: pathRows().length, takes: takes(), said: saidNow() });
@@ -1181,9 +1208,10 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   }
 
   // The row on every part cuts nothing off, on a wide window and a laptop's: what doesn't fit is in More (0144).
-  const ribbonBox = () => q<HTMLElement>('[data-slot="schedule-ribbon"]');
+  const ribbonBox = () => q<HTMLElement>('[data-slot="ribbon"]');
   const ribbonFits: Record<string, string> = {};
   const scrolls: string[] = [];
+  let newLineOut = false;
   for (const wide of [0, 1280]) {
     const box = ribbonBox();
     if (box) box.style.width = wide ? `${wide}px` : '';
@@ -1197,11 +1225,15 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
       const edge = rowNow.getBoundingClientRect().right + 1;
       ribbonFits[at] = `${groups.filter((g) => g.dataset.over === undefined).length} of ${groups.length} on the row`;
       if (groups.some((g) => g.dataset.over === undefined && g.getBoundingClientRect().right > edge)) scrolls.push(at);
+      const bar = q<HTMLElement>('.frame-groups');
+      if (bar && bar.scrollWidth > bar.clientWidth + 1) scrolls.push(`${at}, the groups`);
+      if (!wide && id === 'equipment') newLineOut = !!rowNow.querySelector('[data-group]:not([data-over]) [data-slot="schedule-new-line"]');
       if (!wide && (id === 'play' || id === 'blend')) await picture?.(`schedule-6q-ribbon-${id}`);
     }
     if (box) box.style.width = '';
   }
-  expect('no part of the scenario has a group cut off its row, at this window or 1,280 px', scrolls.length === 0 && Object.keys(ribbonFits).length === 30, { scrolls, ribbonFits });
+  expect('New line on the row at 1,600 px, not in More', innerWidth < 1590 || newLineOut, { innerWidth, equipment: ribbonFits[`equipment at ${innerWidth}`] });
+  expect('no page has a tool or a group cut off, at this window or 1,280 px', scrolls.length === 0 && Object.keys(ribbonFits).length === 30, { scrolls, ribbonFits });
 
   // The output, from its tab again.
   showCard('Output');

@@ -120,11 +120,12 @@ export function FootLine({ status }: { status: { text: string; error?: boolean }
   );
 }
 
-/** A group of the frame's first bar: its id, its title and its tip. */
+/** A group of the frame's first bar: its id, its title, its tip, and how many on it are to fix. */
 export interface FrameGroup<T extends string> {
   id: T;
   title: string;
   tip?: string;
+  toFix?: string;
 }
 
 /** The side's groups along the first bar; the one open is underlined, and its tools are the row under it. `mark` names the attribute a check finds each by. */
@@ -146,6 +147,11 @@ export function FrameGroups<T extends string>({ groups, on, onPick, label, mark 
           {...{ [mark]: g.id }}
         >
           {g.title}
+          {g.toFix && (
+            <span className="ml-1.5 rounded-full bg-destructive px-1.5 text-[10px] leading-4 font-semibold text-white" data-slot="group-to-fix">
+              {g.toFix}
+            </span>
+          )}
         </button>
       ))}
     </div>
