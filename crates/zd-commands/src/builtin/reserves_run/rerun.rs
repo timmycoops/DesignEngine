@@ -8,7 +8,10 @@ pub(super) fn into_table(out: &mut Outcome, project: &zd_core::Project, object: 
     let Body::Table(old) = &object.body else { unreachable!("checked as a table") };
     let made = std::mem::take(&mut out.changes);
     let Some(Change::Create { body: Body::Table(new), .. }) = made.into_iter().next() else {
-        return Err(CommandError::Invalid(format!("no block of {} ran, so nothing was run again", object.name)));
+        // Refused, its notes go with it: so why, here.
+        let why: Vec<&str> = out.notes.iter().filter(|n| n.code == Some(Code::ReservesBlockStopped)).map(|n| n.text.as_str()).collect();
+        let why = if why.is_empty() { String::new() } else { format!(": {}", why.join("; ")) };
+        return Err(CommandError::Invalid(format!("no block of {} ran, so nothing was run again{why}", object.name)));
     };
     let case = crate::reserves_view::case_of(&object.attributes);
     // The columns the case's row dataflows write (Reserves case plan, decision 6): kept by each leaf's key, as entered

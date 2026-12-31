@@ -23,6 +23,8 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   leaves another rule out makes them again (`tasks_without`), and anything that shows what a line reaches reads the ties,
   not the links. `Ground` is the one place that pairs strips and fills gaps, for `across strips` too: up for what must be
   finished, down for what waits, the nearest group, each counted in `Gaps` and said on the line.
+- **The seam list** is judged by the blocks' solids, a seam whole however many benches it's in (0111, "By the solids"): the check
+  (`schedule_held.rs` `heights_of`, `table_model.rs` `seams_out_of_order`) and Levels…'s button go by them, rows only where no solid settles it.
 - **Rolling ramps** (`ramps.rs`, `way_out.rs`, 0142): pieces of the reserves left standing by a `rolling ramp` line, worked out before
   the tasks. Ramp ground goes by its ramp alone, so a rule that links leaves leaves it out and counts it in `Gaps.ramp`; a
   piece that stays has no task. A ramp's links are ties, as `before`'s are. A way out is looked for, never enforced.

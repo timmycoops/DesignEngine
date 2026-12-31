@@ -1123,7 +1123,7 @@ export interface RuleLinksView {
 }
 
 /** What a rolling ramp leaves standing and how steep it is (0142): the pieces, those of them that stay for good, its
- * steepest grade (per cent) and the strip that's on, its tallest step (m), and the strips without a block it names. */
+ * steepest grade (per cent) and the strip that's on, its tallest step (m), the strips without a block it names, and those with no grade as their blocks double back, in words. */
 export interface RampFigures {
   strips: number;
   pieces: number;
@@ -1132,6 +1132,7 @@ export interface RampFigures {
   on: string;
   step: number | null;
   filled: number;
+  doubled: string | null;
 }
 
 /** What a dependency filled in for (0134): blocks without the seam or bench it finishes, those without the one that waits,

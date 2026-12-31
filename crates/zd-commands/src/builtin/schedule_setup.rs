@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use zd_core::recipe::{OWNER, owner_of};
+use zd_core::table_model::SeamsWrong;
 use zd_core::{AttrValue, Attributes, Body, Change, ColumnValues, INPUT_COLUMN, Object, ObjectId, ObjectKind, Project, RunStep, Schedule, Table, TableColumn, TableIn, is_owned_part};
 use zd_sched::TruckShare;
 
@@ -1158,12 +1159,14 @@ pub struct RampLineView {
     pub step: Option<f64>,
     /// Strips without a block it names, the nearest there standing for it.
     pub filled: usize,
+    /// The strips no grade is worked out for as their blocks double back, in words.
+    pub doubled: Option<String>,
 }
 
 impl From<&zd_sched::RampLine> for RampLineView {
     fn from(l: &zd_sched::RampLine) -> RampLineView {
         let (grade, on) = l.grade.clone().map_or((None, String::new()), |(g, on)| (Some(g * 100.0), on));
-        RampLineView { strips: l.strips, pieces: l.pieces, stays: l.stays, grade, on, step: l.step, filled: l.filled }
+        RampLineView { strips: l.strips, pieces: l.pieces, stays: l.stays, grade, on, step: l.step, filled: l.filled, doubled: l.doubled.as_ref().map(zd_sched::DoublesBack::said) }
     }
 }
 
@@ -1321,8 +1324,15 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         }
     }
     // A seam list as the first rows happened to bring it: said, never refused, as the list is the planner's to order.
-    if let Some((name, (level, listed, over))) = s.table.and_then(|t| project.object(t)).and_then(|o| if let Body::Table(t) = &o.body { t.seams_as_first_met().map(|w| (&o.name, w)) } else { None }) {
-        let said = format!("The {level} list of {name} has {listed} above {over}, and its blocks have {over} on top, so what's above what is wrong. In Levels… on {name}, pick {level}, then As the data brings them.");
+    if let Some((name, SeamsWrong { level, listed, over, solids })) = s.table.and_then(|t| project.object(t)).and_then(|o| if let Body::Table(t) = &o.body { t.seams_out_of_order(&held.heights(project, o, t)).map(|w| (&o.name, w)) } else { None }) {
+        let have = match solids {
+            None => format!("its blocks have {over} on top"),
+            Some((blocks, more)) => {
+                let more = if more == 0 { String::new() } else { format!(" ({more} more pair{} the wrong way round too)", if more == 1 { " is" } else { "s are" }) };
+                format!("the solids have {over} on top in {blocks} block{}{more}", if blocks == 1 { "" } else { "s" })
+            }
+        };
+        let said = format!("The {level} list of {name} has {listed} above {over}, and {have}, so what's above what is wrong. In Levels… on {name}, pick {level}, then As the data brings them.");
         check.push(CheckLineView { part: "table".into(), title: "Seams in order down the pit".into(), ok: false, refuses: false, said });
     }
     let ready = check.iter().all(|l| l.ok || !l.refuses);

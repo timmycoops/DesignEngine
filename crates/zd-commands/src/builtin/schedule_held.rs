@@ -366,6 +366,32 @@ pub(crate) struct SolidLeaf {
     pub floor: f64,
 }
 
+/// Each solid of a table, with its leaf and where it is.
+fn solid_leaves_of(project: &Project, table_object: &Object, t: &Table, of: &[String], words: &[Vec<String>]) -> Vec<SolidLeaf> {
+    super::schedule_setup::table_solids(project, table_object, t, of, words)
+        .into_iter()
+        .map(|(id, leaf)| {
+            let (top, floor) = super::schedule_paths::middle(project, id);
+            SolidLeaf { id: id.to_string(), solid: id, leaf, top, floor }
+        })
+        .collect()
+}
+
+/// Each row's word at each of the table's levels.
+fn words_by_row(t: &Table) -> Vec<Vec<String>> {
+    let by = t.level_words();
+    (0..t.rows()).map(|r| by.iter().map(|l| l[r].clone()).collect()).collect()
+}
+
+/// Each row of a table's solids' top and floor, worked out there and then: [`SetupCache::heights`] with nothing kept, for a
+/// table not on a schedule. None worked out where the table has no seams to put in order.
+pub(crate) fn heights_of(project: &Project, table_object: &Object, t: &Table) -> Vec<Option<[f64; 2]>> {
+    if !t.levels.iter().any(|l| zd_core::table_model::is_seam_level(&l.name)) {
+        return Vec::new();
+    }
+    tops_and_floors(&solid_leaves_of(project, table_object, t, &t.level_names(), &words_by_row(t)), t.rows())
+}
+
 struct KeptLeaves {
     solids: Arc<Vec<Seen>>,
     table: Seen,
@@ -387,6 +413,16 @@ pub(super) fn middles(solids: &[SolidLeaf], rows: usize, top: bool) -> Vec<Optio
         (*sum, *n) = ([sum[0] + s.top[0], sum[1] + s.top[1], z], *n + 1);
     }
     sums.into_iter().map(|(s, n)| (n > 0).then(|| [s[0] / n as f64, s[1] / n as f64, s[2]])).collect()
+}
+
+/// The highest top and the lowest floor of each row's solids; none for a row with none.
+pub(crate) fn tops_and_floors(solids: &[SolidLeaf], rows: usize) -> Vec<Option<[f64; 2]>> {
+    let mut heights: Vec<Option<[f64; 2]>> = vec![None; rows];
+    for s in solids {
+        let h = &mut heights[s.leaf];
+        *h = Some(h.map_or([s.top[2], s.floor], |h| [h[0].max(s.top[2]), h[1].min(s.floor)]));
+    }
+    heights
 }
 
 /// A table with every calculated column worked out, and what their formulas read.
@@ -711,10 +747,8 @@ impl SetupCache {
         let table = &parts.table;
         let [dug, _] = self.pit_and_dumps(project, table_object, table, dumps);
         let middle: Vec<Option<[f64; 2]>> = middles(&dug, table.rows(), false).into_iter().map(|m| m.map(|m| [m[0], m[1]])).collect();
-        let (mut heights, mut of_leaf) = (vec![None; table.rows()], vec![Vec::new(); table.rows()]);
+        let (heights, mut of_leaf) = (tops_and_floors(&dug, table.rows()), vec![Vec::new(); table.rows()]);
         for s in &dug {
-            let h: &mut Option<[f64; 2]> = &mut heights[s.leaf];
-            *h = Some(h.map_or([s.top[2], s.floor], |h| [h[0].max(s.top[2]), h[1].min(s.floor)]));
             of_leaf[s.leaf].push(s.solid);
         }
         let reach = |r: usize, way: [f64; 2]| {
@@ -776,11 +810,7 @@ impl SetupCache {
     /// The solids of a table's blocks and of its dumps', each with its leaf.
     fn pit_and_dumps(&self, project: &Project, table_object: &Arc<Object>, table: &Arc<Table>, dumps: Option<(&Arc<Object>, &Arc<Table>)>) -> [Vec<SolidLeaf>; 2] {
         let leaves = |o: &Arc<Object>, t: &Arc<Table>| {
-            let words = || {
-                let by = t.level_words();
-                std::borrow::Cow::Owned((0..t.rows()).map(|r| by.iter().map(|l| l[r].clone()).collect()).collect::<Vec<Vec<String>>>())
-            };
-            self.solid_leaves_by(project, o, t, &t.level_names(), words)
+            self.solid_leaves_by(project, o, t, &t.level_names(), || std::borrow::Cow::Owned(words_by_row(t)))
         };
         let dug = leaves(table_object, table);
         let Some((dumps_object, dumps_table)) = dumps else { return [dug.to_vec(), Vec::new()] };
@@ -861,6 +891,11 @@ impl SetupCache {
         self.solid_leaves_by(project, table_object, t, &plan.levels, || std::borrow::Cow::Borrowed(&plan.words))
     }
 
+    /// Each row of a table's solids' top and floor, for its seams' order down the pit (0111).
+    pub(crate) fn heights(&self, project: &Project, table_object: &Arc<Object>, t: &Table) -> Vec<Option<[f64; 2]>> {
+        tops_and_floors(&self.solid_leaves_by(project, table_object, t, &t.level_names(), || std::borrow::Cow::Owned(words_by_row(t))), t.rows())
+    }
+
     /// As [`SetupCache::solid_leaves`] with no plan: the table's levels and each leaf's word at each, asked for where the
     /// leaves aren't kept.
     pub(crate) fn solid_leaves_by<'w>(&self, project: &Project, table_object: &Arc<Object>, t: &Table, of: &[String], words: impl FnOnce() -> std::borrow::Cow<'w, [Vec<String>]>) -> Arc<Vec<SolidLeaf>> {
@@ -869,15 +904,7 @@ impl SetupCache {
         if let Some(l) = last.into_iter().find(|l| Arc::ptr_eq(&l.solids, &survey.solids) && still(&l.table, table_object) && l.levels == of) {
             return l.leaves.clone();
         }
-        let leaves: Arc<Vec<SolidLeaf>> = Arc::new(
-            super::schedule_setup::table_solids(project, table_object, t, of, &words())
-                .into_iter()
-                .map(|(id, leaf)| {
-                    let (top, floor) = super::schedule_paths::middle(project, id);
-                    SolidLeaf { id: id.to_string(), solid: id, leaf, top, floor }
-                })
-                .collect(),
-        );
+        let leaves: Arc<Vec<SolidLeaf>> = Arc::new(solid_leaves_of(project, table_object, t, of, &words()));
         let kept = Arc::new(KeptLeaves { solids: survey.solids, table: Arc::downgrade(table_object), levels: of.to_vec(), leaves: leaves.clone() });
         let mut held = lock(&self.held);
         // Those of solids or a table that have gone are never asked for again.

@@ -73,6 +73,12 @@ It's shown twice: on the check, dug as early as it's released, and on the run, b
   - Cases that leave different coal say so by the finish, as one that leaves more has less to dig.
   - The file version is 25: an older build would misread a case that moves a ramp.
 
+- **Two faults a real pit showed** (31 December 2026, branch `schedule/seams-by-solids`):
+  - A strip whose block numbers double back along it gave a grade of trillions of per cent. Now it has none, and the line, the check and the pad say
+    which block is back past which, and how many more strips do it. A strip doubles back where a block's far end is short of the middle of the one before.
+  - In benches down a dip, a lower seam's bench up the dip is over an upper seam's bench down it. A ramp took that for a list out of order and refused.
+    Seams are now judged whole, by their tops and their floors.
+
 Tests, by hand, pieces and links exact: two strips of three blocks and benches (3 pieces standing, release steps 3, 5, 3, 2, 2); the mine the plan was
 drawn on (126 pieces and 3,066 links, 252 with two ramps); 10 % the same as a bench a block at 10 m over 100 m, and 5 % a bench every two; more than 40 straight
 and turned ramps, all finishing with a way out; a hole two benches deep named; floors level across a pinch-out let through and the same 25 m
@@ -95,4 +101,5 @@ Known limits: a ramp that starts part way along a strip leaves everything behind
 middle of a pit holds back the far side; digging both sides of it is still to be decided. On that made-up mine a turned ramp in the middle warns of 9,914 pieces,
 as its overburden is one piece up to 120 m thick and is a wall beside a block not dug yet. Hauls don't go up the ramp yet (RR4).
 A ramp with no line along the strip beside it makes many more links there (3.2 million, a check of 7.6 s), as each piece waits for every block it's behind.
-Nothing holds a strip's blocks level as they're dug, so a run can put a digger in a hole a ramp doesn't reach: it's shown red, never stopped.
+Nothing holds a strip's blocks level as they're dug, so a run can put a digger in a hole a ramp doesn't reach: it's shown red, never stopped. The finer the benches the more it shows: a row a seam hides it.
+A case's and a report's steepest grade don't say a strip that doubles back was left out.

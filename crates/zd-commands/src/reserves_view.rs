@@ -188,7 +188,7 @@ pub struct TableModelView {
     /// How many rows hold each level's positions, in order: 0 an empty node, a position named before the design (0119).
     pub rows_at: Vec<Vec<usize>>,
     /// The first row holding each level's positions, in order; none for an empty node. Levels… orders a list as the data
-    /// brings them by it (0119). For a seam, its place down the blocks instead, as the first strip needn't have them all.
+    /// brings them by it (0119). For a seam, its place down the blocks instead, by their solids where they have them.
     pub first_at: Vec<Vec<Option<usize>>>,
     pub words: Vec<String>,
     pub fields: Vec<FieldView>,
@@ -200,7 +200,17 @@ pub struct TableModelView {
     pub defaults_from: Option<(String, Vec<String>)>,
 }
 
+/// A table object's model, its seams in the order its solids have them.
+pub fn table_model_of(project: &zd_core::Project, object: &zd_core::Object, table: &Table) -> TableModelView {
+    model_with(project, table, &crate::builtin::heights_of(project, object, table))
+}
+
+/// A table's model with no solids to go by.
 pub fn table_model(project: &zd_core::Project, table: &Table) -> TableModelView {
+    model_with(project, table, &[])
+}
+
+fn model_with(project: &zd_core::Project, table: &Table, heights: &[Option<[f64; 2]>]) -> TableModelView {
     let mut kept = table.clone();
     let new_positions = kept.sync_levels();
     let field = |c: &zd_core::TableColumn| FieldView {
@@ -228,7 +238,7 @@ pub fn table_model(project: &zd_core::Project, table: &Table) -> TableModelView 
     let words = table.columns.iter().filter(|c| !c.name.contains('\\') && !kept.is_level(&c.name) && matches!(c.values, ColumnValues::Text(_))).map(|c| c.name.clone()).collect();
     let level_words = kept.level_words();
     let rows_at = kept.levels.iter().zip(&level_words).map(|(l, w)| l.positions.iter().map(|p| w.iter().filter(|x| *x == p).count()).collect()).collect();
-    let seams = kept.seams_as_the_blocks_list_them();
+    let seams = kept.seams_as_the_blocks_have_them(heights);
     let first_at = kept.levels.iter().zip(&level_words).zip(&seams).map(|((l, w), s)| l.positions.iter().map(|p| if s.is_empty() { w.iter().position(|x| x == p) } else { s.iter().position(|x| x == p) }).collect()).collect();
     let defaults_from = table.reserves_step().map(|step| {
         let dataflow = project.object(step.dataflow).map_or_else(|| "its reserves dataflow".to_string(), |o| o.name.clone());

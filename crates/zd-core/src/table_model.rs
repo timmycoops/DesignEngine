@@ -574,6 +574,12 @@ pub fn in_level_order(level: &str, mut values: Vec<String>) -> Vec<String> {
 /// one goes where the blocks have it among them. Two seams no block orders go by the first met, a kept one before a new;
 /// where blocks disagree, the one the fewest have something above.
 pub fn seams_down_the_blocks(kept: &[String], blocks: &[Vec<&str>]) -> Vec<String> {
+    seams_down(kept, blocks, &SeamsOver::default())
+}
+
+/// [`seams_down_the_blocks`] with what the solids say of two seams going before the order the blocks' rows are in: rows
+/// needn't be top down, a solid's place is where it is.
+fn seams_down(kept: &[String], blocks: &[Vec<&str>], solids: &SeamsOver<'_>) -> Vec<String> {
     let mut at: HashMap<&str, usize> = HashMap::new();
     let mut seams: Vec<&str> = Vec::new();
     for w in kept.iter().map(String::as_str).chain(blocks.iter().flatten().copied()) {
@@ -600,7 +606,7 @@ pub fn seams_down_the_blocks(kept: &[String], blocks: &[Vec<&str>]) -> Vec<Strin
             .iter()
             .enumerate()
             .filter(|&(_, &s)| s >= kept.len() || s == next_kept)
-            .min_by_key(|&(_, &s)| (above[s].values().sum::<usize>(), s))
+            .min_by_key(|&(_, &s)| (left.iter().filter(|&&o| solids.over(seams[o], seams[s])).count(), above[s].values().sum::<usize>(), s))
             .expect("one left");
         left.remove(place);
         for a in &mut above {
@@ -611,22 +617,103 @@ pub fn seams_down_the_blocks(kept: &[String], blocks: &[Vec<&str>]) -> Vec<Strin
     out
 }
 
-/// Each block's own seams in the order its rows list them, each once: a block is the levels above the seam level `seam`,
-/// or those below it where it's the top one.
-fn seams_by_block(words: &[Vec<String>], seam: usize) -> Vec<Vec<&str>> {
+/// Each block's own rows with a seam, in the table's order: a block is the levels above the seam level `seam`, or those
+/// below it where it's the top one.
+fn rows_by_block(words: &[Vec<String>], seam: usize) -> Vec<Vec<usize>> {
     let of = if seam == 0 { &words[1..] } else { &words[..seam] };
-    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    let mut blocks: Vec<Vec<usize>> = Vec::new();
     let mut at: HashMap<Vec<&str>, usize> = HashMap::new();
-    for (row, w) in words[seam].iter().enumerate().filter(|(_, w)| !w.is_empty()) {
+    for (row, _) in words[seam].iter().enumerate().filter(|(_, w)| !w.is_empty()) {
         let b = *at.entry(of.iter().map(|l| l[row].as_str()).collect()).or_insert_with(|| {
             blocks.push(Vec::new());
             blocks.len() - 1
         });
-        if !blocks[b].contains(&w.as_str()) {
-            blocks[b].push(w);
-        }
+        blocks[b].push(row);
     }
     blocks
+}
+
+/// Each block's own seams in the order its rows list them, each once.
+fn seams_by_block(words: &[Vec<String>], seam: usize) -> Vec<Vec<&str>> {
+    let own = |rows: Vec<usize>| {
+        rows.into_iter().map(|r| words[seam][r].as_str()).fold(Vec::new(), |mut own: Vec<&str>, w| {
+            if !own.contains(&w) {
+                own.push(w);
+            }
+            own
+        })
+    };
+    rows_by_block(words, seam).into_iter().map(own).collect()
+}
+
+/// How near two heights are one, in metres: a seam cut by a bench has the bench's own top or floor.
+const SAME_HEIGHT: f64 = 0.01;
+
+/// In how many blocks the solids have one seam over another. In a block, a seam is over one it's higher than at both its
+/// top and its floor: on a dip the two overlap in height, and still the one above has the higher of each.
+#[derive(Debug, Default)]
+struct SeamsOver<'a> {
+    at: HashMap<&'a str, usize>,
+    /// By the one above then the one below.
+    blocks: Vec<u32>,
+}
+
+impl<'a> SeamsOver<'a> {
+    /// From each row's solids' top and floor, none for a row without one: `words` are the table's, `seam` its seam level.
+    fn of(words: &'a [Vec<String>], seam: usize, heights: &[Option<[f64; 2]>]) -> Self {
+        let mut at: HashMap<&str, usize> = HashMap::new();
+        for (w, _) in words[seam].iter().zip(heights).filter(|(w, h)| !w.is_empty() && h.is_some()) {
+            let n = at.len();
+            at.entry(w).or_insert(n);
+        }
+        let n = at.len();
+        let mut blocks = vec![0u32; n * n];
+        for rows in if n > 1 { rows_by_block(words, seam) } else { Vec::new() } {
+            let mut own: Vec<(usize, [f64; 2])> = Vec::new();
+            for (r, [top, floor]) in rows.into_iter().filter_map(|r| Some((r, (*heights.get(r)?)?))) {
+                let s = at[words[seam][r].as_str()];
+                match own.iter_mut().find(|o| o.0 == s) {
+                    Some((_, h)) => *h = [h[0].max(top), h[1].min(floor)],
+                    None => own.push((s, [top, floor])),
+                }
+            }
+            for &(a, x) in &own {
+                for &(b, y) in own.iter().filter(|o| o.0 != a) {
+                    let higher = |k: usize| x[k] - y[k];
+                    if higher(0).min(higher(1)) >= -SAME_HEIGHT && higher(0).max(higher(1)) > SAME_HEIGHT {
+                        blocks[a * n + b] += 1;
+                    }
+                }
+            }
+        }
+        SeamsOver { at, blocks }
+    }
+
+    fn count(&self, above: &str, below: &str) -> u32 {
+        self.at.get(above).zip(self.at.get(below)).map_or(0, |(a, b)| self.blocks[a * self.at.len() + b])
+    }
+
+    /// Whether more blocks have one over the other than under it.
+    fn over(&self, above: &str, below: &str) -> bool {
+        self.count(above, below) > self.count(below, above)
+    }
+
+    /// Whether the solids say which of two is on top.
+    fn settle(&self, a: &str, b: &str) -> bool {
+        self.count(a, b) != self.count(b, a)
+    }
+}
+
+/// Two seams of a level's list the wrong way round, and what says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeamsWrong {
+    pub level: String,
+    /// The one listed above, and the one that's really over it.
+    pub listed: String,
+    pub over: String,
+    /// How many blocks' solids have it so, and how many other pairs they have the wrong way round; none where it's only the
+    /// order the blocks' rows are in that says so.
+    pub solids: Option<(u32, usize)>,
 }
 
 /// Whether a level is the seam one: what columns stack under. The one test of it, for a table's levels and a
@@ -788,22 +875,36 @@ impl Table {
         added
     }
 
-    /// Each seam level's words as the blocks list them, top down, whatever its list says: what Levels… puts it in as the
-    /// data brings them. Empty for any other level.
-    pub fn seams_as_the_blocks_list_them(&self) -> Vec<Vec<String>> {
+    /// Each seam level's words as the blocks have them, top down, whatever its list says: what Levels… puts it in as the
+    /// data brings them. `heights` is each row's solids' top and floor, and goes first; where they don't say, or there are
+    /// none, the order each block's rows are in. Empty for any other level.
+    pub fn seams_as_the_blocks_have_them(&self, heights: &[Option<[f64; 2]>]) -> Vec<Vec<String>> {
         if !self.levels.iter().any(|l| is_seam_level(&l.name)) {
             return vec![Vec::new(); self.levels.len()];
         }
         let words = self.level_words();
-        self.levels.iter().enumerate().map(|(i, l)| if is_seam_level(&l.name) { seams_down_the_blocks(&[], &seams_by_block(&words, i)) } else { Vec::new() }).collect()
+        self.levels.iter().enumerate().map(|(i, l)| if is_seam_level(&l.name) { seams_down(&[], &seams_by_block(&words, i), &SeamsOver::of(&words, i, heights)) } else { Vec::new() }).collect()
     }
 
-    /// A seam level whose list is only the order its words were first met in, which the blocks don't agree with, and two
-    /// of its seams the wrong way round (the level, the one listed above, the one the blocks have above it): how every
-    /// list was made before 30 December 2026. One a planner has put in any other order is theirs, and never said.
-    pub fn seams_as_first_met(&self) -> Option<(String, String, String)> {
+    /// Two seams of the table's seam level listed the wrong way round. Its solids say so whoever made the list: `heights`
+    /// is each row's top and floor. Seams they don't settle go by the blocks' rows, and only where the list is no more than
+    /// the order its words were first met in, how every one was made before 30 December 2026: one a planner has put in any
+    /// other order is theirs. A pair is said only where [`Table::seams_as_the_blocks_have_them`] puts it right.
+    pub fn seams_out_of_order(&self, heights: &[Option<[f64; 2]>]) -> Option<SeamsWrong> {
         let i = self.levels.iter().position(|l| is_seam_level(&l.name) && l.positions.len() > 1)?;
         let (words, list) = (self.level_words(), &self.levels[i].positions);
+        let solids = SeamsOver::of(&words, i, heights);
+        let blocks = seams_by_block(&words, i);
+        let order = seams_down(&[], &blocks, &solids);
+        let place: HashMap<&str, usize> = list.iter().enumerate().map(|(k, w)| (w.as_str(), k)).collect();
+        let listed_under = |a: &str, b: &str| place.get(a).zip(place.get(b)).is_some_and(|(a, b)| a > b);
+        let wrong = |over: &str, listed: &str, solids| SeamsWrong { level: self.levels[i].name.clone(), listed: listed.into(), over: over.into(), solids };
+        let pairs = order.iter().enumerate().flat_map(|(k, a)| order[k + 1..].iter().map(move |b| (a.as_str(), b.as_str())));
+        let by_solids: Vec<(&str, &str)> = pairs.filter(|(a, b)| solids.over(a, b) && listed_under(a, b)).collect();
+        // The pair most blocks show, the first of them down the pit.
+        if let Some(&(a, b)) = by_solids.iter().rev().max_by_key(|(a, b)| solids.count(a, b)) {
+            return Some(wrong(a, b, Some((solids.count(a, b), by_solids.len() - 1))));
+        }
         let mut met: Vec<&String> = Vec::new();
         for w in words[i].iter().filter(|w| !w.is_empty()) {
             if !met.contains(&w) {
@@ -813,12 +914,9 @@ impl Table {
         if !met.iter().copied().eq(list.iter()) {
             return None;
         }
-        let blocks = seams_by_block(&words, i);
-        let order = seams_down_the_blocks(&[], &blocks);
-        let place: HashMap<&str, usize> = list.iter().enumerate().map(|(k, w)| (w.as_str(), k)).collect();
         // Only a pair the blocks really have the other way round: where they say nothing either order will do.
         let own: BTreeSet<(&str, &str)> = blocks.iter().flat_map(|b| b.windows(2).map(|p| (p[0], p[1]))).collect();
-        order.windows(2).map(|p| (p[0].as_str(), p[1].as_str())).chain(own.iter().copied()).find(|(a, b)| place[a] > place[b] && own.contains(&(*a, *b)) && !own.contains(&(*b, *a))).map(|(a, b)| (self.levels[i].name.clone(), b.to_string(), a.to_string()))
+        order.windows(2).map(|p| (p[0].as_str(), p[1].as_str())).chain(own.iter().copied()).find(|(a, b)| listed_under(a, b) && !solids.settle(a, b) && own.contains(&(*a, *b)) && !own.contains(&(*b, *a))).map(|(a, b)| wrong(a, b, None))
     }
 
     /// The words rows hold for each Fixed level that aren't on its list (decision 0119), a row with none for it among
@@ -1588,7 +1686,7 @@ mod tests {
         let rows = [("1", "B1", "OB"), ("1", "B1", "L"), ("2", "B1", "OB"), ("2", "B1", "M"), ("2", "B1", "L"), ("3", "B1", "OB"), ("3", "B1", "U"), ("3", "B1", "M"), ("3", "B1", "L")];
         let mut t = stacked(&rows);
         assert_eq!(t.positions("seam").unwrap(), ["OB", "U", "M", "L"]);
-        assert_eq!(t.seams_as_first_met(), None);
+        assert_eq!(t.seams_out_of_order(&[]), None);
         // The same rows with strip 3 brought by a later run: its new seam goes in where its block has it.
         let mut later = stacked(&rows[..5]);
         assert_eq!(later.positions("seam").unwrap(), ["OB", "M", "L"]);
@@ -1598,11 +1696,51 @@ mod tests {
         // A list as it used to be made is told, with a pair to look at, and put right as the blocks list it.
         t.levels[2].positions = ["OB", "L", "M", "U"].map(String::from).to_vec();
         assert!(t.sync_levels().is_empty(), "a list already kept never moves by itself");
-        assert_eq!(t.seams_as_first_met(), Some(("seam".into(), "M".into(), "U".into())));
-        assert_eq!(t.seams_as_the_blocks_list_them()[2], ["OB", "U", "M", "L"]);
+        assert_eq!(t.seams_out_of_order(&[]), Some(SeamsWrong { level: "seam".into(), listed: "M".into(), over: "U".into(), solids: None }));
+        assert_eq!(t.seams_as_the_blocks_have_them(&[])[2], ["OB", "U", "M", "L"]);
         // One in any other order is the planner's, and nothing is said of it.
         t.levels[2].positions = ["L", "OB", "M", "U"].map(String::from).to_vec();
-        assert_eq!(t.seams_as_first_met(), None);
+        assert_eq!(t.seams_out_of_order(&[]), None);
+    }
+
+    #[test]
+    fn seams_go_by_their_solids_whatever_order_the_rows_are_in() {
+        // Rows as words sort, L, M, OB, U, where the stack is OB, U, M, L. Block B1 is flat; B2 dips, so each seam's top is
+        // higher than the floor of the one over it, and only the two together say which is on top.
+        let seams = ["L", "M", "OB", "U"];
+        let rows: Vec<(&str, &str, &str)> = ["B1", "B2"].iter().flat_map(|b| seams.map(|s| ("1", *b, s))).collect();
+        let flat = [[40.0, 35.0], [60.0, 55.0], [100.0, 80.0], [80.0, 75.0]];
+        let dips = [[60.0, 35.0], [80.0, 55.0], [110.0, 80.0], [100.0, 75.0]];
+        let heights: Vec<Option<[f64; 2]>> = flat.into_iter().chain(dips).map(Some).collect();
+        let mut t = stacked(&rows);
+        assert_eq!(t.positions("seam").unwrap(), ["L", "M", "OB", "U"], "made with no solids to go by");
+        assert_eq!(t.seams_as_the_blocks_have_them(&heights)[2], ["OB", "U", "M", "L"]);
+        assert_eq!(t.seams_as_the_blocks_have_them(&heights[..4])[2], ["OB", "U", "M", "L"], "from the flat block");
+        let second: Vec<_> = heights.iter().enumerate().map(|(r, h)| h.filter(|_| r >= 4)).collect();
+        assert_eq!(t.seams_as_the_blocks_have_them(&second)[2], ["OB", "U", "M", "L"], "from the one that dips");
+        // Of the six pairs, all but OB over U is the wrong way round, each in both blocks: the first down the pit is said.
+        assert_eq!(t.seams_out_of_order(&heights), Some(SeamsWrong { level: "seam".into(), listed: "M".into(), over: "OB".into(), solids: Some((2, 4)) }));
+        // One a planner put in another order is said too, as the solids are where they are; in order, nothing is, though the
+        // rows still have L first.
+        t.levels[2].positions = ["OB", "M", "U", "L"].map(String::from).to_vec();
+        assert_eq!(t.seams_out_of_order(&heights), Some(SeamsWrong { level: "seam".into(), listed: "M".into(), over: "U".into(), solids: Some((2, 0)) }));
+        t.levels[2].positions = ["OB", "U", "M", "L"].map(String::from).to_vec();
+        assert_eq!(t.seams_out_of_order(&heights), None);
+    }
+
+    #[test]
+    fn a_seam_in_benches_is_judged_whole_and_one_with_no_solid_goes_where_the_rows_have_it() {
+        // U dips across bench 90 and M under it is cut by the same bench: they share its top, and U's floor is the higher.
+        let mut t = stacked(&[("1", "B1", "M"), ("1", "B1", "U"), ("1", "B1", "M"), ("1", "B1", "L")]);
+        let heights = [Some([100.0, 90.0]), Some([100.0, 95.0]), Some([90.0, 85.0]), None];
+        assert_eq!(t.seams_as_the_blocks_have_them(&heights)[2], ["U", "M", "L"]);
+        assert_eq!(t.seams_out_of_order(&heights).unwrap().solids, Some((1, 0)));
+        // Where one is higher at its top and lower at its floor, or the blocks are even, the solids don't say.
+        let even = [Some([100.0, 80.0]), Some([95.0, 90.0]), None, None];
+        assert_eq!(t.seams_as_the_blocks_have_them(&even)[2], ["M", "U", "L"], "as the rows have them");
+        assert_eq!(t.seams_out_of_order(&even), None);
+        t.levels[2].positions.clear();
+        assert_eq!(t.seams_out_of_order(&heights), None, "a list with nothing on it says nothing");
     }
 
     #[test]
@@ -1610,7 +1748,7 @@ mod tests {
         // No block has both U and L, so either could be on top: they stay as met, and nothing's said.
         let t = stacked(&[("1", "B1", "OB"), ("1", "B1", "L"), ("2", "B1", "OB"), ("2", "B1", "U")]);
         assert_eq!(t.positions("seam").unwrap(), ["OB", "L", "U"]);
-        assert_eq!(t.seams_as_first_met(), None);
+        assert_eq!(t.seams_out_of_order(&[]), None);
         // Two blocks have U over L and one has it under: the two win.
         let t = stacked(&[("1", "B1", "L"), ("1", "B1", "U"), ("2", "B1", "U"), ("2", "B1", "L"), ("3", "B1", "U"), ("3", "B1", "L")]);
         assert_eq!(t.positions("seam").unwrap(), ["U", "L"]);
