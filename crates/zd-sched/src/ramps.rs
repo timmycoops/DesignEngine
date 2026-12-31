@@ -11,6 +11,10 @@
 //! - either with `, at 10 %`: each piece is dug from the first block whose far end is far enough down at that grade, by
 //!   the floors of the blocks' own solids. `from block 1 east, at 10 %` goes that way to the end of the strip.
 //!
+//! A ramp that starts part way along a strip goes down behind its start as well, the other way from the same place, a
+//! bench a block or at its grade: each side is dug with the strip, with a way out up to the start. A switchback doesn't:
+//! its way back runs under what's behind its start, so that stands until the next strip.
+//!
 //! `where` keeps it to pits and strips. Two rows are two ramps, and a strip digs only what both let it. Nothing here goes
 //! by how near blocks are to each other but the distance along the strip a grade is over.
 
@@ -488,6 +492,15 @@ impl Leg {
         }
     }
 
+    /// The way down behind its first block, on some blocks in the table's order: from the nearest one there to the last.
+    fn behind(&self, blocks: impl Iterator<Item = usize>) -> Option<Leg> {
+        let mut back: Vec<usize> = blocks.filter(|&b| self.at(b).is_lt()).collect();
+        if self.up {
+            back.reverse();
+        }
+        Some(Leg { from: *back.first()?, to: *back.last()?, up: !self.up })
+    }
+
     /// Those of some blocks, in the table's order, that are on it, the first it comes to first.
     fn along(&self, blocks: impl Iterator<Item = usize>) -> Vec<usize> {
         let mut on: Vec<usize> = blocks.filter(|&b| self.at(b).is_eq()).collect();
@@ -732,9 +745,16 @@ fn stand(l: &Levels<'_>, down: &Down, i: usize, strips: &[Strip], ground: Option
                 };
                 return Err(format!("it goes down {} bench{} and {pit} has {}: {fix}", steps.len(), if steps.len() == 1 { "" } else { "es" }, benches.len()));
             }
-            let at: HashMap<&[usize], (usize, bool)> = benches.into_iter().zip(steps).collect();
+            // How many blocks behind its start the way down there has come, by the block.
+            let back = if legs.len() == 1 { legs[0].behind(blocks.iter().copied()) } else { None };
+            let behind: HashMap<usize, usize> = back.map(|b| b.along(blocks.iter().copied())).unwrap_or_default().into_iter().zip(0..).collect();
+            let at: HashMap<&[usize], (usize, usize, bool)> = benches.into_iter().zip(steps).enumerate().map(|(k, (bench, (v, up)))| (bench, (k, v, up))).collect();
             for strip in &kept {
-                let of = |b: &(usize, Vec<usize>)| b.1.iter().map(|&r| { let (v, up) = at[&l.at[r][l.block + 1..]]; if up { b.0 >= v } else { b.0 <= v } }).collect::<Vec<bool>>();
+                let dug = |b: usize, r: usize| {
+                    let (k, v, up) = at[&l.at[r][l.block + 1..]];
+                    behind.get(&b).map_or(if up { b >= v } else { b <= v }, |&gone| gone >= k)
+                };
+                let of = |b: &(usize, Vec<usize>)| b.1.iter().map(|&r| dug(b.0, r)).collect::<Vec<bool>>();
                 cut_all.push((strip.blocks.iter().map(of).collect(), None));
             }
         }
@@ -756,7 +776,15 @@ fn stand(l: &Levels<'_>, down: &Down, i: usize, strips: &[Strip], ground: Option
             }
         }
         let on = || l.words[strip.blocks[0].1[0]][..=l.strip].join(" › ");
-        match ground.map(|g| steepest(strip, cut, &legs, *turn, g)) {
+        let steep = ground.map(|g| {
+            let behind = if legs.len() == 1 { legs[0].behind(strip.blocks.iter().map(|b| b.0)) } else { None };
+            let main = steepest(strip, cut, &legs, *turn, g);
+            match behind {
+                Some(b) => main.or_worse(steepest(strip, cut, &[b], None, g)),
+                None => main,
+            }
+        });
+        match steep {
             Some(Steepness::Even { grade, step }) => {
                 if line.grade.as_ref().is_none_or(|g| grade > g.0 + 1e-9) {
                     line.grade = Some((grade, on()));
@@ -822,6 +850,17 @@ fn by_grade(l: &Levels<'_>, strip: &Strip, legs: &[Leg], grade: f64, ground: Opt
         heights.push((from, at, end));
         from = end;
     }
+    // The way down behind its start, from the same place: how high it is at the far end of each block there.
+    let near = first.first().and_then(|&(b, _)| strip.blocks.iter().find(|x| x.0 == b)).and_then(|x| reach(&x.1, g)).filter(|_| legs.len() == 1);
+    let behind: HashMap<usize, f64> = strip
+        .blocks
+        .iter()
+        .filter(|b| legs[0].at(b.0).is_lt())
+        .filter_map(|(b, leaves)| {
+            let (near, e) = (near?, reach(leaves, g)?);
+            Some((*b, start - grade * if legs[0].up { near[0] - e[0] } else { e[1] - near[1] }))
+        })
+        .collect();
     let cut = |b: usize, r: usize| {
         let floor = of(r).floor;
         // The first leg gets down to its end, and the way back takes it from there.
@@ -831,7 +870,7 @@ fn by_grade(l: &Levels<'_>, strip: &Strip, legs: &[Leg], grade: f64, ground: Opt
             (Some(z), _) => floor >= z - REACHED,
             (None, std::cmp::Ordering::Greater) => true,
             // Before its first block, or on a leg the strip has none of.
-            (None, _) => floor >= from - REACHED && k == 0,
+            (None, _) => floor >= behind.get(&b).unwrap_or(from) - REACHED && k == 0,
         }
     };
     let cuts = strip
@@ -867,6 +906,17 @@ enum Steepness {
     DoublesBack { block: usize, past: usize },
     /// The solids don't say, or it doesn't go down.
     Unsaid,
+}
+
+impl Steepness {
+    /// The steeper of a ramp's two sides; where one doubles back, that.
+    fn or_worse(self, other: Steepness) -> Steepness {
+        match (self, other) {
+            (Steepness::Even { grade: a, step: s }, Steepness::Even { grade: b, step: t }) => Steepness::Even { grade: a.max(b), step: s.max(t) },
+            (back @ Steepness::DoublesBack { .. }, _) | (Steepness::Unsaid | Steepness::Even { .. }, back @ Steepness::DoublesBack { .. }) => back,
+            (Steepness::Unsaid, some) | (some, Steepness::Unsaid) => some,
+        }
+    }
 }
 
 fn steepest(strip: &Strip, cut: &[Vec<bool>], legs: &[Leg], turn: Option<f64>, g: &StripGround) -> Steepness {
