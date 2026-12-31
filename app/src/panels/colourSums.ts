@@ -1,6 +1,7 @@
 // Colouring solids (decision 0140), the parts with no screen: the lines of what's coloured by what, a legend edited, the
 // amounts and words it shows, its chart. Run with `pnpm test` (tests/colourSums.test.mjs).
 import type { ColourBy, ColourChoices, ColourRule, Colours, FieldLegend, HiddenRow, LegendRow, LegendView, Material, Rgb, RowKey, SolidColours } from '../bridge';
+import { datesSaid } from './format.ts';
 
 /** Which solids a line is for: a layer (none, all of them) and what they hold (none, whatever it is). */
 export interface Target {
@@ -132,6 +133,9 @@ export const sameKey = (a: RowKey, b: RowKey): boolean => {
 const sameField = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** The project's legend for a field, or a new one, to be changed and sent back whole. */
+/** A legend row as it's read: a date as the app writes one, a name as it was given. */
+export const rowWords = (view: Pick<LegendView, 'kind'>, row: Pick<LegendRow, 'label'>): string => (view.kind === 'dates' ? datesSaid(row.label) : row.label);
+
 export const legendFor = (colours: Colours, field: string): FieldLegend => colours.legends?.find((l) => sameField(l.field, field)) ?? { field };
 
 /** Its cut-offs set; a band keeps the colour it was given only while there are as many bands. */
@@ -230,7 +234,7 @@ export function keyOfLook(look: Pick<SolidColours, 'ids' | 'row' | 'legends'>, i
     // A solid in its layer's own colour is in its legend too, with none to key.
     const rows = l.rows.filter((r, k) => r.colour && !r.hidden && there.has(from + k));
     const of = l.unit ? `${l.field}, ${l.unit}` : l.field;
-    const key = rows.slice(0, MOST_KEYED).map((r) => ({ words: r.label, colour: hexOf(r.colour!), of }));
+    const key = rows.slice(0, MOST_KEYED).map((r) => ({ words: rowWords(l, r), colour: hexOf(r.colour!), of }));
     return rows.length > MOST_KEYED ? [...key, { words: `and ${rows.length - MOST_KEYED} more`, colour: '', of }] : key;
   });
 }
