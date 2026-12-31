@@ -1144,6 +1144,9 @@ export interface RuleGaps {
   groups: number;
   unplaced: number;
   ramp: number;
+  /** For blocks level: links left out as they'd go round in a loop, and pieces with no bench. */
+  loops: number;
+  bare: number;
 }
 
 export const scheduleSetup = (schedule: string) => invoke<ScheduleSetupView>('schedule_setup', { schedule });

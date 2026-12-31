@@ -205,6 +205,48 @@ test('the colours cover the words and never overlap', () => {
   assert.deepEqual(kinds('North / 1 / B1 / VL before South'), ['top', 'block', 'leaf', 'leaf', 'top']);
 });
 
+test('blocks kept level, each line the row it makes', () => {
+  const ctx = { ...CTX, levels: ['Strip', 'Block', 'Seam', 'Bench'], slash: ['Strip', 'Block', 'Seam', 'Bench'], nodes: nodesOf([['1', 'B1'], ['1', 'B2'], ['2', 'B1'], ['2', 'B2']]), shown: new Map([['Strip', ['1', '2']], ['Block', ['B1', 'B2']], ['Seam', ['VU1']], ['Bench', ['100', '96']]]) };
+  const lines = [
+    ['blocks level within 1 bench', { within: '1 bench' }],
+    ['blocks level within 2 benches in 1', { within: '2 benches', where: 'strip: 1' }],
+    ['Dig: blocks level within 1 bench', { within: '1 bench', processes: 'Dig' }],
+    ['off: blocks level within 3 seams', { within: '3 seams', on: 'no' }],
+  ];
+  for (const [line, want] of lines) {
+    const r = textToDeps(line, ctx);
+    assert.equal(r.errors + r.parts, 0, JSON.stringify(r.lines));
+    assert.deepEqual(cells(r.rows[0]), { rule: 'blocks level', ...want }, line);
+    assert.equal(depsToText(r.rows, ctx), line);
+    assert.equal(cantSayDeps(r.rows, ctx), null);
+  }
+  // As the table may have it: one bench where it doesn't say, and one or many of a level.
+  const stored = (within) => row('blocks level', { within });
+  assert.equal(depsToText([stored('')], ctx), 'blocks level within 1 bench');
+  assert.ok(sameDeps([stored('')], [stored('1 bench')]) && sameDeps([stored('2 Bench')], [stored('2 benches')]) && !sameDeps([stored('1 bench')], [stored('2 benches')]));
+  for (const w of ['', '1 benches', '2 bench']) assert.equal(cantSayDeps([stored(w)], ctx), null, w);
+  // Part way through, what's next; and what can't be.
+  const last = (line, c = ctx) => textToDeps(line, c).lines.at(-1);
+  for (const [line, next] of [['blocks le', /blocks level within 1 bench/], ['blocks level', /within 1 bench/], ['blocks level with', /within 1 bench/], ['blocks level within', /how many: 1 bench/], ['blocks level within 2', /2 benches/], ['blocks level within 2 ben', /2 benches/]]) {
+    assert.equal(last(line).kind, 'part', line);
+    assert.match(last(line).says, next, line);
+  }
+  for (const [line, why] of [['blocks level within 0 benches', /how many benches/], ['blocks level within 5 metres', /metres isn't a level under the block: 5 benches/], ['blocks level by 2', /after blocks level: within 1 bench/], ['blocks level within 1 bench, lag 2 days', /./]]) {
+    assert.equal(last(line).kind, 'err', line);
+    assert.match(last(line).err, why, line);
+  }
+  // Without benches, by the lowest level there is.
+  assert.deepEqual(cells(read('blocks level within 1 seam')[0]), { rule: 'blocks level', within: '1 seam' });
+  assert.match(last('blocks level', CTX).says, /within 1 seam/);
+  const next = (line) => depChoicesAt(line, '', ctx, false).items.map((c) => c.v);
+  assert.ok(next('').includes('blocks level within 1 bench') && next('blocks ').includes('level within 1 bench'));
+  assert.deepEqual(next('blocks level '), ['within 1 bench', 'within 2 benches', 'within 3 benches']);
+  assert.deepEqual(next('blocks level within 2'), ['2 benches']);
+  assert.deepEqual(next('blocks level within 2 benches '), ['in ']);
+  assert.ok(depExamples(ctx, false).some((e) => e.lines[0] === 'blocks level within 1 bench') && !depExamples(ctx, true).some((e) => /level/.test(e.lines[0])));
+  assert.ok(depTokens('blocks level within 1 bench', ctx.levels).some((k) => k.from === 0 && k.to === 12));
+});
+
 test('a rolling ramp, each line the row it makes', () => {
   const ramp = (down, more = {}) => ({ rule: 'rolling ramp', ramp: 'West', down, ...more });
   const lines = [
@@ -303,10 +345,13 @@ test("every dependencies table in the engine's tests reads to text and back to t
   assert.ok(tables.length >= 14, `${tables.length} tables found`);
   // Each table's own words are not to hand, so none is refused for a word it hasn't.
   const { nodes, shown, ...rest } = CTX;
-  const ctx = { ...rest, groupings: [...CTX.groupings, 'Area'], processes: ['Waste dig', 'Coal dig', ...CTX.processes] };
+  const usual = { ...rest, groupings: [...CTX.groupings, 'Area'], processes: ['Waste dig', 'Coal dig', ...CTX.processes] };
   // The blocks and pits a ramp names are the made-up mines' own, so any is let by.
   let rows = 0, ramps = 0;
   for (const [file, text] of tables) {
+    // Blocks are kept level by one of the table's own levels, so there it's the lowest.
+    const by = text.match(/\nblocks level,\d+ (\w+)/)?.[1], low = by && by[0].toUpperCase() + by.slice(1);
+    const own = (l) => (low && l === 'Seam' ? low : l), ctx = { ...usual, levels: usual.levels.map(own), slash: usual.slash.map(own) };
     const [columns, ...cellsOf] = csv(text);
     const { rows: all } = readDepRows({ columns: [...columns, 'none'].map((name) => ({ name })), rows: cellsOf }, '');
     const sets = columns.includes('set') ? [...new Set(cellsOf.map((r) => r[columns.indexOf('set')]))].filter(Boolean) : [];

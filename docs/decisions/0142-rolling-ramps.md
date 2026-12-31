@@ -79,6 +79,19 @@ It's shown twice: on the check, dug as early as it's released, and on the run, b
   - In benches down a dip, a lower seam's bench up the dip is over an upper seam's bench down it. A ramp took that for a list out of order and refused.
     Seams are now judged whole, by their tops and their floors.
 
+- **Blocks kept level, and the way out off a strip's end** (31 December 2026, branch `schedule/blocks-level`; Tim: "Go by benches, show me the PIT B
+  results first", then "Yep build both"):
+  - **A line of its own**, `blocks level within 1 bench` (rule `blocks level`, the number in `within`): a bench of a block waits until the blocks beside
+    it along the strip are dug to within so many benches of it. Off unless it's written; the number is the planner's; any level under the block will do
+    (`within 1 seam`). It goes by the table's benches in their order, never by height or distance.
+  - How deep a block is by a piece is the lowest bench of anything down to there, as down a dip a lower seam's bench can be over an upper seam's. A strip's
+    own digging and its ramp ground are kept level apart, as they're dug apart. A block without the bench asked for isn't waited for.
+  - **The other lines come first.** Where one wants the opposite, the link would make a loop, so it's left out and counted on the line and in the check. They're
+    left out from the top bench down, each looked at in an order of the tasks kept as links are added (`level.rs`), so a big mine isn't searched a link at a time.
+  - **Off a strip's end**: a truck was let off the end only from the pit's first bench, so where the surface isn't flat an end block starting lower had no way
+    out by itself. Now it's by height under that block's own surface, no more than a truck climbs over the block. With no solids it's that block's own first piece.
+  - The file version is 26: an older build would refuse the rule.
+
 Tests, by hand, pieces and links exact: two strips of three blocks and benches (3 pieces standing, release steps 3, 5, 3, 2, 2); the mine the plan was
 drawn on (126 pieces and 3,066 links, 252 with two ramps); 10 % the same as a bench a block at 10 m over 100 m, and 5 % a bench every two; more than 40 straight
 and turned ramps, all finishing with a way out; a hole two benches deep named; floors level across a pinch-out let through and the same 25 m
@@ -94,12 +107,18 @@ on show and 54 with them off, 44 M triangles drawn. A ramp line written is on th
 changed after that, 0.7 s of it the pause in typing: what any line takes there (3.1 to 4.5 s), nearly 2 s of it the check, so not the second aimed for.
 RR3, the same mine, blocks B1 to B40: every first block both ways tried in 1.4 s (198, 120 of them fit), and eight cases of them run in 4.8 s, about 0.6 s
 each. Tested by hand on three strips of five blocks and three benches: 9, 18 and 27 pieces standing from blocks 1, 2 and 3, the other way the
-same; a ramp moved digs what its line typed in digs, to the last digit; each strip's dates and amounts against the run's own output. The screen check makes seven cases
+same; a ramp moved digs what its line typed in digs, to the last digit; each strip's dates and amounts against the run's own output. Blocks level, by hand: three blocks of three benches (8 links within one bench, 4 within two, none within three); a block that starts a bench lower; one line
+that wants the opposite (1 link left out); a ramp's own ground apart (9 links); random links against a plain search. On the made-up pit of the screen check
+the same ramp has 8 pieces found stuck over 24 dates without it and none with it, worked out again apart from the engine, for 4 % more hours. On the mine of 140,220 pieces it makes
+267,885 links and adds 0.14 s to a check of 2.7 s. On a real pit benched at 4 m, a 10 % ramp from nine starts in four scenarios: 282 to 1,260 pieces stuck without it, 184 to 752 within
+two benches, and within one 24 to 98 from seven of the starts and 460 to 575 from the other two; about 6 % of the links left out within one bench.
+The screen check makes seven cases
 on its made-up pit and finds the coal left under the last ramp as worked out by hand, 280,000 to 490,000 t.
 
 Known limits: a ramp that starts part way along a strip leaves everything behind its start standing until the next strip is dug, so a ramp in the
 middle of a pit holds back the far side; digging both sides of it is still to be decided. On that made-up mine a turned ramp in the middle warns of 9,914 pieces,
 as its overburden is one piece up to 120 m thick and is a wall beside a block not dug yet. Hauls don't go up the ramp yet (RR4).
 A ramp with no line along the strip beside it makes many more links there (3.2 million, a check of 7.6 s), as each piece waits for every block it's behind.
-Nothing holds a strip's blocks level as they're dug, so a run can put a digger in a hole a ramp doesn't reach: it's shown red, never stopped. The finer the benches the more it shows: a row a seam hides it.
+With no `blocks level` line nothing holds a strip's blocks level, so a run can put a digger in a hole a ramp doesn't reach: it's shown red, never stopped. The line goes along a strip, not across: what's
+still stuck with it is mostly between strips. The finer the benches the more it shows: a row a seam hides it.
 A case's and a report's steepest grade don't say a strip that doubles back was left out.

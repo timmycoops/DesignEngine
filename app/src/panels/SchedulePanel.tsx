@@ -1471,6 +1471,7 @@ const RULES: readonly (readonly [string, string])[] = [
   ['process order', "a leaf's task after its next lower order (drill, charge, blast, dig); lag"],
   ['down the stack', "a leaf's first tasks after the last of the leaf above in its block; lag"],
   ['along the strip', 'digging a block after the one before along its strip; group (a grouping or a field, else each block), order (1 to n, n to 1 or a list), within (order, any, or a grouping: Area), lag'],
+  ['blocks level', "no block dug further below the ones beside it along its strip than within says (1 bench, 2 benches), by the table's own benches; a link that would make a loop with the other rules is left out"],
   ['across strips', 'a group after the same group on the strip before, dug to the horizon at (a seam or bench); group, order, within (a grouping: Area keeps each strip waiting within its area), lag'],
   ['before', 'everything in from finished before anything in to starts, each a place (pit: North; strip: 1; seam: Upper); in to, strip: +1 is the next strip there is; a missing seam or bench is stood for by the next one; lag'],
   ['rolling ramp', 'ground left standing in each strip for trucks, a bench deeper a block, until the next strip is dug down to there; ramp (its name), down (blocks 1 to 7; blocks 5 to 2, then back 3 to 5; from block 1 east, at 10 %), lag'],

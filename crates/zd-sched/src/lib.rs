@@ -84,6 +84,9 @@ mod before_cases;
 #[cfg(test)]
 mod stacks_cases;
 pub mod inputs;
+mod level;
+#[cfg(test)]
+mod level_cases;
 pub mod periods;
 pub mod report_periods;
 pub mod roads;
