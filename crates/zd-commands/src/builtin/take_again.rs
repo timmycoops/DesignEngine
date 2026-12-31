@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{Attributes, Body, BlockPick, Change, LayerId, Object, ObjectId, ObjectKind, Project, RunId, Table, TakenFrom};
+use zd_core::{attribute_ci, attribute_word, Attributes, Body, BlockPick, Change, ColumnValues, LayerId, Object, ObjectId, ObjectKind, Project, RunId, Table, TakenFrom};
 
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, LogEntry, Outcome};
 
@@ -390,6 +390,37 @@ pub struct SolidTable {
     pub table: ObjectId,
     pub name: String,
     pub node: Vec<String>,
+    /// The ROM coal its leaf holds at the table's last run (t), for the only coal solid on the leaf: with two of them the
+    /// tonnes are neither's own, and a waste solid beside it has none (decision 0148).
+    pub rom_t: Option<f64>,
+}
+
+fn is_coal(attributes: &Attributes) -> bool {
+    attribute_ci(attributes, "material").is_some_and(|m| attribute_word(m).eq_ignore_ascii_case("coal"))
+}
+
+/// The ROM coal tonnes on `leaf`, if `solid` is coal and the only coal of its layer placed there.
+fn rom_coal_of(project: &Project, table: &Table, levels: &[String], leaf: &[String], solid: &Object) -> Option<f64> {
+    if !is_coal(&solid.attributes) {
+        return None;
+    }
+    let ColumnValues::Number(tonnes) = &table.column("ROM\\Coal\\tonnes")?.values else { return None };
+    let words: Vec<Option<&ColumnValues>> = levels.iter().map(|l| table.column(l).map(|c| &c.values)).collect();
+    let on_leaf = |i: usize| {
+        words.iter().zip(leaf).all(|(values, w)| match values {
+            Some(ColumnValues::Text(v)) => v[i].as_deref().unwrap_or("") == w,
+            _ => w.is_empty(),
+        })
+    };
+    let rom: f64 = (0..table.rows()).filter(|&i| tonnes[i].is_some_and(|t| t > 0.0) && on_leaf(i)).filter_map(|i| tonnes[i]).sum();
+    if rom <= 0.0 {
+        return None;
+    }
+    let defaults = zd_core::leaves::level_defaults(table);
+    let shared = project
+        .objects()
+        .any(|o| o.layer == solid.layer && o.id != solid.id && matches!(o.body, Body::Solid(_)) && is_coal(&o.attributes) && zd_core::leaves::leaf_of(levels, &defaults, &o.attributes) == leaf);
+    (!shared).then_some(rom)
 }
 
 pub fn solid_table(project: &Project, solid: ObjectId) -> Option<SolidTable> {
@@ -402,8 +433,9 @@ pub fn solid_table(project: &Project, solid: ObjectId) -> Option<SolidTable> {
             // Its levels, each with its default word: a table taken in with a dataflow has them before its first run
             // (decision 0129, workstream 3).
             let levels = zd_core::leaves::levels(t);
-            let node = zd_core::leaves::leaf_of(&levels, &zd_core::leaves::level_defaults(t), &o.attributes).into_iter().filter(|w| !w.is_empty()).collect();
-            Some(SolidTable { table: x.id, name: x.name.clone(), node })
+            let leaf = zd_core::leaves::leaf_of(&levels, &zd_core::leaves::level_defaults(t), &o.attributes);
+            let rom_t = rom_coal_of(project, t, &levels, &leaf, o);
+            Some(SolidTable { table: x.id, name: x.name.clone(), node: leaf.into_iter().filter(|w| !w.is_empty()).collect(), rom_t })
         }
         _ => None,
     })

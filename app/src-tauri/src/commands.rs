@@ -3212,6 +3212,33 @@ pub async fn objects_bounds(objects: Vec<ObjectId>, state: State<'_, AppState>) 
     Ok(selection::bounds_of(app.session.project(), &objects).map(|b| [b.min, b.max]))
 }
 
+/// What the solids among some objects hold (m³): how many they are, their total, and the first `most` one by one in the
+/// order given, null for anything that's no solid (decision 0148).
+#[derive(Serialize)]
+pub struct SolidVolumes {
+    solids: usize,
+    total: f64,
+    each: Vec<Option<f64>>,
+}
+
+/// The volumes of what's picked, for Properties' several. Worked out off the project as it stands while the app carries on:
+/// a whole mine picked is tens of millions of triangles.
+#[tauri::command]
+pub async fn solid_volumes(objects: Vec<ObjectId>, most: usize, state: State<'_, AppState>) -> Result<SolidVolumes, String> {
+    let project = state.app.lock().session.shared_project();
+    blocking(move || {
+        let volumes: Vec<Option<f64>> = objects
+            .iter()
+            .map(|id| match project.object(*id).map(|o| &o.body) {
+                Some(zd_core::Body::Solid(solid)) => Some(solid.volume()),
+                _ => None,
+            })
+            .collect();
+        SolidVolumes { solids: volumes.iter().flatten().count(), total: volumes.iter().flatten().sum(), each: volumes.into_iter().take(most).collect() }
+    })
+    .await
+}
+
 /// The solids among these objects holding less than `volume` (m³), in the order given: the filter that picks out small
 /// pieces to look at and delete by hand (decision 0062, its seventh: no automatic limit, as decided in Phase 1).
 #[tauri::command]
@@ -3807,6 +3834,8 @@ pub struct BenchConfig {
     play: Option<String>,
     /// The start page with projects to open again, then a calendars and a downtime table as plain grids (decision 0147).
     first_minute: Option<String>,
+    /// Properties over the view: a card, its tag, and docked at the side (decision 0148).
+    properties: Option<String>,
     /// A big project to open and orbit at Full and at 1 px (decision 0097, workstream 5).
     lod: Option<String>,
 }
@@ -3894,6 +3923,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         schedule: args.iter().position(|a| a == "--schedule").and_then(|i| args.get(i + 1)).cloned(),
         play: args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)).cloned(),
         first_minute: args.iter().position(|a| a == "--first-minute").and_then(|i| args.get(i + 1)).cloned(),
+        properties: args.iter().position(|a| a == "--properties").and_then(|i| args.get(i + 1)).cloned(),
         lod: args.iter().position(|a| a == "--lod").and_then(|i| args.get(i + 1)).cloned(),
     })
 }

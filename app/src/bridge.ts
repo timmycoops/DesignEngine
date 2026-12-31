@@ -237,6 +237,8 @@ export type StagedLevels = Omit<StagedMesh, 'kind'> & { kind: 'levels' };
 export const objectsBounds = (objects: string[]) => invoke<[Vec3, Vec3] | null>('objects_bounds', { objects });
 /** The solids among these holding less than `volume` m³, in the order given: small pieces to look at and delete by hand. */
 export const solidsUnder = (objects: string[], volume: number) => invoke<string[]>('solids_under', { objects, volume });
+/** What the solids among these hold (m³): how many, their total, and the first `most` one by one, null for anything that's no solid. */
+export const solidVolumes = (objects: string[], most: number) => invoke<{ solids: number; total: number; each: (number | null)[] }>('solid_volumes', { objects, most });
 /** What slicing these solids by these faces would refuse, found before the cut: a warning for each face that doesn't pass right through a solid. */
 export const checkSlice = (solids: string[], faces: string[]) => invoke<Note[]>('check_slice', { solids, faces });
 /** What cutting these solids by these block polygons would refuse, found before the cut: a warning for each part of a solid outside them all. */
@@ -3386,6 +3388,8 @@ export interface SolidTable {
   table: string;
   name: string;
   node: string[];
+  /** The ROM coal on its leaf at the table's last run (t), where it's the only coal solid there. */
+  rom_t: number | null;
 }
 export const solidTable = (solid: string) => invoke<SolidTable | null>('solid_table', { solid });
 /** Saves to `path` (a `.zdp` file), or to the file last opened or saved. */
@@ -4297,6 +4301,7 @@ export interface BenchConfig {
   path_pad: string | null;
   /** The start page and the plain calendar and downtime tables, on this project (0147). */
   first_minute: string | null;
+  properties: string | null;
   release_logic: string | null;
   /** The Blend page driven on a made-up pit (0135, CB2). */
   blend: boolean;

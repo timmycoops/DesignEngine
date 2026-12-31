@@ -157,7 +157,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   // before and after, as the two blocks may hold as many solids.
   const tablesPage = () => api.getPanel('tables')?.group.element.ownerDocument ?? null;
   const popButton = () => [...(tablesPage()?.querySelectorAll<HTMLElement>('[data-slot="tables-pop"], [data-slot="ribbon-pop"]') ?? [])].find((e) => e.getClientRects().length > 0) ?? null;
-  const properties = () => api.getPanel('properties')?.group.element.textContent ?? '';
+  const properties = () => document.querySelector('[data-slot="properties-card"], [data-slot="properties-docked"]')?.textContent ?? '';
   const mapBlock = (page: Document | null, name: string) => until(() => page?.querySelector<HTMLElement>(`[data-slot="map-block"][data-block="${name}"]`) ?? null, 10_000);
   popButton()?.click();
   await until(() => api.getPanel('tables')?.group.api.location.type === 'popout', 10_000);
@@ -169,7 +169,7 @@ export async function checkCase(path: string, log: (line: string) => void, show:
   (await mapBlock(outPage, 'Pit 3 B5'))?.click();
   const pickedOut = await until(() => {
     const now = properties();
-    return now !== before ? (now.match(/(\d+) selected/)?.[1] ?? null) : null;
+    return now !== before ? (now.match(/(\d+) picked/)?.[1] ?? null) : null;
   }, 15_000);
   expect('popped out, a block picked on the case map in its own window is picked in the view in the main window', outPage !== document && !!pickedOut && Number(pickedOut) > 0, { own_window: outPage !== document, picked: pickedOut });
   popButton()?.click();
