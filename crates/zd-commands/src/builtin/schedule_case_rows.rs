@@ -16,7 +16,8 @@ use zd_sched::{ParamRef, Params};
 
 use super::schedule::share_from;
 use super::schedule_case_picks::cannot_be;
-use super::schedule_held::SetupParts;
+use super::schedule_case_ramps::{moved_ramp, ramps_said};
+use super::schedule_held::{SetupCache, SetupParts};
 use super::schedule_named::{part_key, part_words};
 use super::schedule_setup::{SETUP_PARTS, part_of, words_of};
 use super::schedule_tree::names_parameter_table;
@@ -162,7 +163,7 @@ impl ReadById for TrialLookup<'_> {
 }
 
 /// How a change moves a cell.
-enum How {
+pub(super) enum How {
     To,
     By(f64),
     Percent(f64),
@@ -252,13 +253,13 @@ fn moved_cell(part: &str, column: &str, cell: &str, how: &How) -> Result<String,
 }
 
 /// A table with some of a column's cells changed, and what they were and are.
-fn with_cells(t: &Table, column: &str, rows: &[usize], change: impl Fn(&str) -> Result<String, String>) -> Result<(Table, Vec<(String, String)>), String> {
+fn with_cells(t: &Table, column: &str, rows: &[usize], change: impl Fn(usize, &str) -> Result<String, String>) -> Result<(Table, Vec<(String, String)>), String> {
     let mut out = t.clone();
     let c = out.columns.iter_mut().find(|c| c.name == column).expect("found or added");
     let mut words: Vec<String> = (0..t.rows()).map(|r| words_of(&c.values, r)).collect();
     let mut said = Vec::with_capacity(rows.len());
     for &r in rows {
-        let new = change(&words[r])?;
+        let new = change(r, &words[r])?;
         said.push((std::mem::replace(&mut words[r], new.clone()), new));
     }
     let numbers: Option<Vec<Option<f64>>> = match c.values {
@@ -287,7 +288,7 @@ fn cells_said(what: &str, column: &str, cells: &[(String, String)]) -> String {
 
 /// One change made to a setup, and what it did in words; `rest` is every object of the project but its solids. Refused
 /// where it can't be made, saying why.
-pub(crate) fn change(trial: &mut Trial, project: &Project, rest: &[Arc<Object>], c: &CaseChange) -> Result<String, String> {
+pub(crate) fn change(held: &SetupCache, trial: &mut Trial, project: &Project, rest: &[Arc<Object>], c: &CaseChange) -> Result<String, String> {
     if c.how.trim().eq_ignore_ascii_case(super::schedule_case_swaps::USE) {
         return super::schedule_case_swaps::use_another(trial, project, rest, c);
     }
@@ -318,7 +319,17 @@ pub(crate) fn change(trial: &mut Trial, project: &Project, rest: &[Arc<Object>],
     }
     let column = column_for(&mut table, part, c.column.trim(), words)?;
     let rows = rows_that_say(&table, part, &column, rows);
-    let (next, cells) = with_cells(&table, &column, &rows, |cell| match how {
+    if part == "dependencies" && column.eq_ignore_ascii_case("down") {
+        let names = cells(&table, &["ramp"]);
+        // Read as the scenario has it, any column of its own worked out: a ramp goes along the blocks its row's pits have.
+        let (next, cells) = with_cells(&table, &column, &rows, |r, cell| {
+            let blocks = || held.ramp_blocks(project, &trial.parts, &trial.params, &lookup, r + 1);
+            moved_ramp(blocks, cell, &how, c.to.trim())
+        })?;
+        trial.parts.put(part, next);
+        return Ok(ramps_said(words, rows.iter().map(|&r| names[r][0].as_str()), &cells));
+    }
+    let (next, cells) = with_cells(&table, &column, &rows, |_, cell| match how {
         How::To => Ok(c.to.trim().to_string()),
         _ => moved_cell(part, &column, cell, &how),
     })?;

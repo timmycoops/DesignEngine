@@ -131,6 +131,7 @@ fn main() {
             commands::schedule_compare_cases,
             commands::schedule_case_numbers,
             commands::schedule_case_places,
+            commands::schedule_ramp_options,
             commands::schedule_run_state,
             commands::schedule_case_swaps,
             commands::schedule_changes_said,

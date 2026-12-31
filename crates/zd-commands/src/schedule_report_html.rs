@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use zd_core::ObjectId;
 
-use crate::builtin::{COAL, COST_TOTAL, CaseMeasures, GanttBar, PRODUCT, PicturesTaken, ReportAsk, ReportCase, ReportCases, ReportGantt, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, WAITED, WASTE, hex, picture_kind};
+use crate::builtin::{COAL, COST_TOTAL, CaseMeasures, GanttBar, PRODUCT, PicturesTaken, RampFigures, RampSteepness, ReportAsk, ReportCase, ReportCases, ReportGantt, ReportRow, ReportSection, ReportSheet, RowMade, ScheduleReportView, WAITED, WASTE, hex, picture_kind};
 use crate::report::civil;
 use crate::report_html::{esc, fixed};
 use crate::table_report_html::Axis;
@@ -217,6 +217,7 @@ pub fn page(v: &ScheduleReportView, made: &PageMade) -> String {
             ReportSection::ByPit => sheet(&mut h, &section.heading(&v.pits_by), "pits", &v.pits),
             ReportSection::Equipment => sheet(&mut h, "Equipment", "equipment", &v.equipment),
             ReportSection::Trucks => sheet(&mut h, "Trucks", "trucks", &v.trucks),
+            ReportSection::Ramps => v.ramps.iter().for_each(|r| ramps(&mut h, v, r)),
             ReportSection::Costs => sheet(&mut h, "Costs", "costs", &v.costs),
             ReportSection::Checks => checks(&mut h, v),
             ReportSection::Gantt => v.gantt.iter().for_each(|g| gantt(&mut h, v, g)),
@@ -554,6 +555,58 @@ pub(crate) fn dug_by(p: &crate::builtin::PictureAt) -> String {
     format!("{} of {} {}{} dug", fixed(p.dug as f64, 0), fixed(p.of as f64, 0), p.by.to_lowercase(), if p.of == 1 { "" } else { "s" })
 }
 
+/// How steep a ramp is, as its solids say.
+pub(crate) fn steepness_words(r: &RampSteepness) -> Option<String> {
+    let step = r.step.map(|s| format!(", its tallest step {} m", fixed(s, 1))).unwrap_or_default();
+    Some(format!("{}: {} % at its steepest, on strip {}{step}", r.ramp, fixed(r.grade?, 1), r.on))
+}
+
+/// The most of each process standing in ramps at a month's end, and which month that is.
+pub(crate) fn most_standing(v: &ScheduleReportView, r: &RampFigures) -> Vec<String> {
+    let most = |months: &[Option<f64>]| months.iter().enumerate().filter_map(|(k, m)| Some((k, (*m)?))).filter(|(_, m)| *m > 0.0).fold(None, |a: Option<(usize, f64)>, b| if a.is_some_and(|a| a.1 >= b.1) { a } else { Some(b) });
+    r.waiting.iter().filter_map(|s| most(&s.months).map(|(k, m)| format!("{} of {} at the end of {}", big(m, &s.unit), s.name, v.by_month.labels[k]))).collect()
+}
+
+/// The rolling ramps strip by strip: when each stands, what's in it for the next strip to let go, and what stays for good.
+fn ramps(h: &mut String, v: &ScheduleReportView, r: &RampFigures) {
+    let line = v.start.parse().ok().map(|start| zd_sched::Timeline { start });
+    let on = |hour: Option<f64>| hour.zip(line).map_or("–".into(), |(t, l)| day(&l.at(t).to_string()));
+    let _ = write!(h, "<section><h2>Ramps</h2><div class=\"scroll any\"><table data-sheet=\"ramps\"><thead><tr><th>Ramp</th><th class=\"l\">Strip</th><th>Stands from</th><th>Until</th><th>Pieces</th>");
+    let per = |unit: &str| if is_amount(unit) { 1e3 } else { 1.0 };
+    let unit = |unit: &str| if is_amount(unit) { thousands(unit) } else { unit_words(unit) };
+    // Every strip stands till the next is dug but where there's none after it.
+    let left: Vec<usize> = (0..r.processes.len()).filter(|&k| r.strips.iter().any(|s| s.left[k] > 0.0)).collect();
+    for p in &r.processes {
+        let _ = write!(h, "<th>{} waiting, {}</th>", esc(&p.name), unit(&p.unit));
+    }
+    for &k in &left {
+        let _ = write!(h, "<th>{} left, {}</th>", esc(&r.processes[k].name), unit(&r.processes[k].unit));
+    }
+    h.push_str("</tr></thead><tbody>");
+    for s in &r.strips {
+        let until = if s.stays { "it stays".into() } else { on(s.until) };
+        let _ = write!(h, "<tr><td>{}</td><td class=\"l\">{}</td><td>{}</td><td>{until}</td><td>{}</td>", esc(&s.ramp), esc(&s.strip), on(s.from), s.pieces);
+        for (k, amount) in s.holds.iter().enumerate().chain(left.iter().map(|&k| (k, &s.left[k]))) {
+            let u = &r.processes[k].unit;
+            let _ = write!(h, "<td title=\"{}\">{}</td>", esc(&whole(*amount, u)), fixed(amount / per(u), if is_amount(u) && amount.abs() < 1e5 { 1 } else { 0 }));
+        }
+        h.push_str("</tr>");
+    }
+    h.push_str("</tbody></table></div>");
+    let mut said: Vec<String> = r.ramps.iter().filter_map(steepness_words).collect();
+    said.extend(Some(most_standing(v, r)).filter(|m| !m.is_empty()).map(|m| format!("The most waiting in ramps at a month's end: {}", list(&m))));
+    said.push(no_way_out_words(r.no_way_out));
+    let _ = write!(h, "<p class=\"mut\" id=\"ramps-said\">{}.</p></section>", esc(&said.join(". ")));
+}
+
+pub(crate) fn no_way_out_words(pieces: usize) -> String {
+    match pieces {
+        0 => "Every piece is dug with a way out for trucks".into(),
+        1 => "1 piece is dug with no way out for trucks".into(),
+        n => format!("{} pieces are dug with no way out for trucks", fixed(n as f64, 0)),
+    }
+}
+
 /// The pit as the app drew it on each of the report's days.
 fn pictures(h: &mut String, v: &ScheduleReportView, taken: &PicturesTaken) {
     let Ok(each) = taken.of(&v.pictures) else { return };
@@ -587,7 +640,7 @@ fn cases(h: &mut String, c: &ReportCases) {
     type Of = fn(&CaseMeasures) -> Option<f64>;
     let (waste, coal) = (c.waste.as_deref().unwrap_or(""), c.coal.as_deref().unwrap_or(""));
     let costed = |of: Of| c.rows.iter().filter_map(|r| r.measures.as_ref()).any(|m| of(m).is_some());
-    let figures: [(&str, &str, bool, Of); 8] = [
+    let figures: [(&str, &str, bool, Of); 11] = [
         ("Waste", waste, c.waste.is_some(), |m| m.waste),
         ("Coal", coal, c.coal.is_some(), |m| m.coal),
         ("Product", "t", c.blended, |m| m.product),
@@ -596,6 +649,9 @@ fn cases(h: &mut String, c: &ReportCases) {
         ("Cost", "$", costed(|m| m.cost), |m| m.cost),
         ("Cost a BCM", "$/BCM", costed(|m| m.a_bcm), |m| m.a_bcm),
         ("Waited for trucks", "h", true, |m| Some(m.waited)),
+        ("Coal waiting in ramps", coal, c.ramped && c.coal.is_some(), |m| Some(m.in_ramps)),
+        ("Coal left under the last ramps", coal, c.ramped && c.coal.is_some(), |m| Some(m.left)),
+        ("Pieces dug with no way out", "", c.ramped, |m| m.no_way_out),
     ];
     let base = c.rows[0].measures.as_ref();
     let figures: Vec<_> = figures.into_iter().filter(|(name, _, there, of)| *there && (*name != "Waited for trucks" || c.rows.iter().filter_map(|r| r.measures.as_ref()).any(|m| of(m).is_some_and(|v| v > 0.0)))).collect();
@@ -611,20 +667,21 @@ fn cases(h: &mut String, c: &ReportCases) {
     h.push_str("<th class=\"l\">What it changes</th></tr></thead><tbody>");
     for (k, r) in c.rows.iter().enumerate() {
         let _ = write!(h, "<tr><td>{}</td><td>{}{}</td>", esc(&r.name), r.finish.as_deref().map_or("–".into(), day), later(r, k == 0));
-        for (_, unit, _, of) in &figures {
+        for (name, unit, _, of) in &figures {
             let Some(v) = r.measures.as_ref().and_then(of) else {
                 h.push_str("<td>–</td>");
                 continue;
             };
             let per = if is_amount(unit) { 1e3 } else { 1.0 };
-            let places = if unit.is_empty() || *unit == "$/BCM" { 2 } else if is_amount(unit) && v.abs() < 1e5 { 1 } else { 0 };
+            let places = if *name == "Pieces dug with no way out" { 0 } else if unit.is_empty() || *unit == "$/BCM" { 2 } else if is_amount(unit) && v.abs() < 1e5 { 1 } else { 0 };
             let apart = base.and_then(of).filter(|_| k > 0).map(|b| fixed((v - b) / per, places)).filter(|w| w.chars().any(|c| c.is_ascii_digit() && c != '0'));
             let apart = apart.map(|w| format!("<span>{}</span>", if let Some(w) = w.strip_prefix('-') { format!("−{w}") } else { format!("+{w}") })).unwrap_or_default();
             let _ = write!(h, "<td title=\"{}\">{}{apart}</td>", esc(&whole(v, unit)), fixed(v / per, places));
         }
         let _ = write!(h, "<td class=\"wrap\">{}</td></tr>", esc(&case_said(r, k == 0)));
     }
-    let _ = write!(h, "</tbody></table></div><p class=\"mut\">Tonnes, BCM and what they make are of {}. A small figure is how far from the scenario as it is.</p></section>", months_words(c));
+    let of_ramps = if c.ramped && c.coal.is_some() { " Coal waiting in ramps is the most at any month's end, and that left under the last ones is the whole run's." } else { "" };
+    let _ = write!(h, "</tbody></table></div><p class=\"mut\">Tonnes, BCM and what they make are of {}.{of_ramps} A small figure is how far from the scenario as it is.</p></section>", months_words(c));
 }
 
 /// How many days later than the scenario as it is, or sooner; nothing where it ends the same day to an hour.

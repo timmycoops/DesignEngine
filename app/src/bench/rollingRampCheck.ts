@@ -6,7 +6,7 @@
 // `--rolling-ramps time:<project.zdp>[|the line]`: a ramp line put on any project, on the pit and in Release logic, timed.
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
-import { newProject, openProject, projectSummary, type ProjectSummary, runCommand, scheduleRelease, scheduleResults, scheduleSetup, setLayerVisible, tableModel, writePicture } from '../bridge';
+import { newProject, openProject, projectSummary, type ProjectSummary, runCommand, scheduleCases, scheduleRelease, scheduleResults, scheduleSetup, setLayerVisible, tableModel, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { goToHour } from '../workspace/scheduleDate';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
@@ -317,6 +317,48 @@ export async function checkRollingRamps(viewport: Viewport, asked: string, log: 
   })();
   click('[data-slot="show-ramps"]');
   expect('and Show takes them off', await until(() => !caption()));
+
+  // ---- Options side by side (RR3) ----
+  // By hand: from block k down 5 benches, everything behind it stands too, 5 pieces a block, so a strip leaves 10 + 5(k - 1).
+  click('[data-slot="scenario-tab"][data-part="dependencies"]');
+  await until(() => q('[data-slot="dependency-text"] .cm-content') && said(), 20_000);
+  const last = editor().state.doc.length;
+  editor().dispatch({ selection: { anchor: last } });
+  editor().focus();
+  const other = () => all('[data-slot="dependency-act"]').find((b) => b.textContent?.trim() === 'Try other first blocks…');
+  expect('the ramp line offers its other first blocks', await until(other), all('[data-slot="dependency-act"]').map((b) => b.textContent));
+  other()?.click();
+  const starts = () => all('[data-slot="ramp-start"]').map((r) => `${r.dataset.block} ${r.dataset.can} ${r.dataset.pieces}`);
+  expect('each first block is tried, and what it leaves standing', await until(() => q('[data-slot="ramp-cases"]')?.dataset.state === 'shown', 20_000) && JSON.stringify(starts().slice(0, 4)) === JSON.stringify(['B1 no 40', 'B2 yes 60', 'B3 yes 80', 'B4 yes 100']) && q('[data-slot="ramp-cases"]')?.dataset.on === '3', starts());
+  expect('those that run out of blocks say so', all('[data-slot="ramp-start"][data-can="no"]').slice(1).every((r) => (r.lastElementChild?.textContent ?? '').length > 5) && starts().length === 8, all('[data-slot="ramp-start"]').map((r) => r.lastElementChild?.textContent));
+  await picture('9-options');
+  made = await changes();
+  all<HTMLButtonElement>('[data-slot="ramp-cases-way"] button').find((b) => b.textContent?.trim() === 'Both')?.click();
+  await until(() => starts().length > 8);
+  const both = Number(q('[data-slot="ramp-cases"]')?.dataset.on);
+  expect('and the other way along the strip', both === 7, starts());
+  click('[data-slot="ramp-cases-make"]');
+  expect('a case is made for each', await until(() => all('[data-slot="cases-list-row"]').length === both + 1, 20_000), all('[data-slot="cases-list-row"]').map((r) => r.dataset.case));
+  results.changes_to_make = (await changes()) - made;
+  await until(() => !q<HTMLButtonElement>('[data-slot="cases-run"]')?.disabled);
+  click('[data-slot="cases-run"]');
+  await until(() => q('[data-slot="cases-page"]')?.dataset.toRun === '0', 60_000);
+  const cases = await scheduleCases(id);
+  // The last strip's coal under its ramp: the bottom bench of the blocks behind the ramp's foot, 70,000 t each.
+  const left = (name: string) => cases.cases.find((c) => c.name === name)?.run?.measures?.left;
+  const lefts = [cases.base?.measures?.left, ...['B2', 'B3', 'B4'].map((b) => left(`Ramp 1 from ${b}`)), left('Ramp 1 from B8, the other way')];
+  expect('what is left under the last ramp is as worked out by hand', JSON.stringify(lefts) === JSON.stringify([280_000, 350_000, 420_000, 490_000, 280_000]), lefts);
+  const shownLeft = () => all('[data-slot="cases-row"] [data-measure="left"]').map((c) => Number(c.dataset.value));
+  expect('and shown a case', await until(() => shownLeft()[0] === 280_000 && shownLeft().includes(490_000)), shownLeft());
+  click('[data-slot="cases-list-row"][data-case="Ramp 1 from B2"]');
+  expect("a case has its ramps strip by strip", await until(() => all('[data-slot="ramps-card"] [data-slot="ramp-strip"]').length === STRIPS), q('[data-slot="ramps-card"]')?.textContent);
+  expect('and it is said that they leave different coal', !!q('[data-slot="cases-left-note"]'));
+  await picture('10-cases');
+  all<HTMLButtonElement>('[data-slot="cases-sheets"] button').find((b) => b.textContent?.trim() === 'Compare')?.click();
+  await until(() => q('[data-slot="compare"]')?.dataset.state === 'done', 60_000);
+  expect('Compare has both runs of each strip', await until(() => q('[data-slot="ramps-card"] tbody tr')?.children.length === 5), q('[data-slot="ramps-card"]')?.textContent);
+  expect('and says the case leaves 70,000 t more', /leaves 70,000 t more coal/.test(q('[data-slot="compare-lead"]')?.dataset.lead ?? ''), q('[data-slot="compare-lead"]')?.dataset.lead);
+  await picture('11-compare');
   expect('the check still passes', (await scheduleSetup(id)).check.every((l) => l.ok || !l.refuses));
   return { ...results, failed };
 }

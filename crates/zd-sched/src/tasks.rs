@@ -327,7 +327,7 @@ pub fn plan_tasks_with(table: &Table, processes: &[Process], rules: &[Rule]) -> 
 }
 
 /// A leaf's words in what a rule keeps within (levels, fields or groupings), joined: the key that keeps its links inside.
-fn within_words(table: &Table, levels: &[String], by_level: &[Vec<String>], rule: &Rule) -> Result<Vec<String>, String> {
+pub(crate) fn within_words(table: &Table, levels: &[String], by_level: &[Vec<String>], rule: &Rule) -> Result<Vec<String>, String> {
     let mut each: Vec<Vec<String>> = Vec::new();
     for name in &rule.within {
         match levels.iter().position(|l| l.eq_ignore_ascii_case(name)) {
@@ -414,36 +414,42 @@ impl Placed {
     }
 }
 
+/// A rolling ramp's line ready to work out: the leaves of its pits, those it keeps and the order its strips are dug in.
+pub(crate) fn asked_ramp<'r>(lv: &Levels<'_>, rules: &'r [Rule], i: usize, sets: &Sets, within: Vec<String>) -> Result<Asked<'r>, String> {
+    let rule = &rules[i];
+    // With no seam level the last one is the block (0111), so benches named Bench would be read as the ramp's blocks.
+    if lv.levels[lv.block].eq_ignore_ascii_case("bench") {
+        return Err(format!("{}: {}: the table's {} is read as its blocks and its {} as its strips. Rename the level {} to Horizon, so it's read down the stack", rule_said(rule), rule.name, lv.levels[lv.block], lv.levels[lv.strip], lv.levels[lv.block]));
+    }
+    let set = set_of(rule, sets)?;
+    let in_set = |mut keep: Vec<bool>| {
+        if let Some(s) = set {
+            keep.iter_mut().zip(&s.leaves).for_each(|(k, l)| *k &= l);
+        }
+        keep
+    };
+    let keep = in_set(fitting(lv, &rule.when, rule, "where")?);
+    // The strips after the last one kept are the pit's own, so its pits are by all its words but the strips'.
+    let pits: BTreeMap<String, String> = rule.when.iter().filter(|(k, _)| lv.level(k) != Some(lv.strip) && !k.eq_ignore_ascii_case("range")).map(|(k, v)| (k.clone(), v.clone())).collect();
+    if let Some(k) = pits.keys().find(|k| lv.level(k).is_some_and(|k| k > lv.strip)) {
+        return Err(format!("{}: {}: a rolling ramp is for whole strips, so where names pits and strips, not a {k}", rule_said(rule), rule.name));
+    }
+    let pits = in_set(lv.keeps(&pits));
+    // The strips go in its own order, else the one the strips of its pits are dug in.
+    let order = std::iter::once(rule)
+        .chain(rules.iter().filter(|r| r.on && r.kind == RuleKind::AcrossStrips && (r.set.is_empty() || r.set.eq_ignore_ascii_case(&rule.set))))
+        .map(|r| &r.order)
+        .find(|o| **o != Order::Forward)
+        .unwrap_or(&Order::Forward);
+    Ok(Asked { rule: i, of: rule, pits, keep, within, order })
+}
+
 /// What the rolling ramps switched on leave standing, and what waits for what (0142), worked out before any task is made.
 #[allow(clippy::too_many_arguments)]
 fn roll_ramps(lv: &Levels<'_>, rules: &[Rule], sets: &Sets, within: &dyn Fn(&Rule) -> Result<Vec<String>, String>, processes: &[Process], quantities: &[Vec<Option<f64>>], order_rows: &[usize], ground: Option<&StripGround>) -> Result<(Ramps, Vec<Rolls>), String> {
     let mut asked: Vec<Asked<'_>> = Vec::new();
     for (i, rule) in rules.iter().enumerate().filter(|(_, r)| r.on && r.kind == RuleKind::RollingRamp) {
-        // With no seam level the last one is the block (0111), so benches named Bench would be read as the ramp's blocks.
-        if lv.levels[lv.block].eq_ignore_ascii_case("bench") {
-            return Err(format!("{}: {}: the table's {} is read as its blocks and its {} as its strips. Rename the level {} to Horizon, so it's read down the stack", rule_said(rule), rule.name, lv.levels[lv.block], lv.levels[lv.strip], lv.levels[lv.block]));
-        }
-        let set = set_of(rule, sets)?;
-        let in_set = |mut keep: Vec<bool>| {
-            if let Some(s) = set {
-                keep.iter_mut().zip(&s.leaves).for_each(|(k, l)| *k &= l);
-            }
-            keep
-        };
-        let keep = in_set(fitting(lv, &rule.when, rule, "where")?);
-        // The strips after the last one kept are the pit's own, so its pits are by all its words but the strips'.
-        let pits: BTreeMap<String, String> = rule.when.iter().filter(|(k, _)| lv.level(k) != Some(lv.strip) && !k.eq_ignore_ascii_case("range")).map(|(k, v)| (k.clone(), v.clone())).collect();
-        if let Some(k) = pits.keys().find(|k| lv.level(k).is_some_and(|k| k > lv.strip)) {
-            return Err(format!("{}: {}: a rolling ramp is for whole strips, so where names pits and strips, not a {k}", rule_said(rule), rule.name));
-        }
-        let pits = in_set(lv.keeps(&pits));
-        // The strips go in its own order, else the one the strips of its pits are dug in.
-        let order = std::iter::once(rule)
-            .chain(rules.iter().filter(|r| r.on && r.kind == RuleKind::AcrossStrips && (r.set.is_empty() || r.set.eq_ignore_ascii_case(&rule.set))))
-            .map(|r| &r.order)
-            .find(|o| **o != Order::Forward)
-            .unwrap_or(&Order::Forward);
-        asked.push(Asked { rule: i, of: rule, pits, keep, within: within(rule)?, order });
+        asked.push(asked_ramp(lv, rules, i, sets, within(rule)?)?);
     }
     if asked.is_empty() {
         return Ok((Ramps::default(), Vec::new()));
@@ -451,6 +457,7 @@ fn roll_ramps(lv: &Levels<'_>, rules: &[Rule], sets: &Sets, within: &dyn Fn(&Rul
     let has = |r: usize, digs: bool| processes.iter().zip(quantities).any(|(p, q)| (p.digs || !digs) && q[r].is_some_and(|q| q > 0.0));
     let digs: Vec<bool> = (0..lv.at.len()).map(|r| has(r, true)).collect();
     let (mut ramps, rolls) = crate::ramps::work_out(lv, &asked, &digs, order_rows, ground).map_err(|(i, e)| format!("{}: {}: {e}", rule_said(&rules[i]), rules[i].name))?;
+    ramps.amounts = (0..digs.len()).filter(|&r| ramps.held[r]).flat_map(|r| quantities.iter().enumerate().filter_map(move |(p, q)| Some((r as u32, p as u32, q[r].filter(|q| *q > 0.0)?)))).collect();
     ramps.left = (0..processes.len()).map(|p| (p, (0..digs.len()).filter(|&r| ramps.stays[r]).filter_map(|r| quantities[p][r]).sum())).filter(|x: &(usize, f64)| x.1 > 0.0).collect();
     Ok((ramps, rolls))
 }

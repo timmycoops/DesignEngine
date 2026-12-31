@@ -28,6 +28,9 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   piece that stays has no task. A ramp's links are ties, as `before`'s are. A way out is looked for, never enforced.
   `schedule_ramps.rs` gives the pit what's standing and the ways out at a step or date; the view asks for the ground once and the way out as its clock moves
   (`ScheduleRamps.tsx`, `wayOut.ts`, whose buffers are filled again, never made anew).
+  Options are cases (RR3): a change to a ramp's `down` moves it by whole blocks or to a first block, its shape kept, or gives a whole way down
+  (`ramp_starts.rs`, `schedule_case_ramps.rs`). A run's ramp figures are worked out once a run and kept; a case that leaves more under its last
+  ramp digs less, so never show its finish without the coal it leaves.
 - **What is above what** goes by the table's order where the pit has the seam named somewhere, else by the Names table's
   order top down (`names.rs`), else the table's.
 - **Sets and shared names** (`sets.rs`, `names.rs`) are parts of the scenario, as its groups are. A rule's `set` keeps it

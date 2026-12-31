@@ -23,6 +23,7 @@ use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LA
 use super::schedule_blend::blended_by;
 use super::schedule_case_made::as_if_run;
 use super::schedule_case_picks::{ChangeSaid, Saying, ready_to_use};
+use super::schedule_case_ramps::{CASE_RAMPS_TABLE, RampFigures, dug_by, kept_ramps, ramp_figures, ramps_table};
 use super::schedule_case_product::{CaseProduct, add_product, is_blended, product_marks};
 use super::schedule_case_rows::{CaseChange, CaseRows, LeverRows, Trial, TrialLookup, cases_from_table, change, levers_from_table};
 use super::schedule_case_swaps::{USE, made_in_order, used_object, whole_part};
@@ -66,7 +67,7 @@ pub enum CaseKind {
 }
 
 impl CaseKind {
-    fn word(self) -> &'static str {
+    pub(super) fn word(self) -> &'static str {
         match self {
             CaseKind::Base => "base",
             CaseKind::Case => "case",
@@ -113,6 +114,8 @@ pub struct CaseFigures {
     /// What each cost with a rate came to in each month, $ (0139); or why its costs can't be worked out.
     pub costs: Vec<CaseSeries>,
     pub not_costed: Option<String>,
+    /// What its rolling ramps came to (0142); none where it has none.
+    pub ramps: Option<RampFigures>,
 }
 
 /// A run: what it's of, its changes in words, and what it came to or why it couldn't be run.
@@ -184,7 +187,7 @@ impl<'a> Tried<'a> {
         for k in made_in_order(changes) {
             let c = &changes[k];
             let which = if c.change.trim().is_empty() { String::new() } else { format!("{}: ", c.change.trim()) };
-            said[k] = change(&mut trial, self.project, &self.rest, c).and_then(|said| ready_to_use(self.held, &trial, c).map(|()| said)).map_err(|e| format!("{which}{e}"))?;
+            said[k] = change(self.held, &mut trial, self.project, &self.rest, c).and_then(|said| ready_to_use(self.held, &trial, c).map(|()| said)).map_err(|e| format!("{which}{e}"))?;
         }
         Ok((trial, said))
     }
@@ -282,6 +285,7 @@ impl<'a> Tried<'a> {
             not_blended: None,
             costs: Vec::new(),
             not_costed: None,
+            ramps: if plan.ramps.any() { ramp_figures(plan, &dug_by(plan, &ran.done.events), &edges.ends) } else { None },
             months: edges.labels,
             from: edges.from,
             done,
@@ -486,7 +490,8 @@ impl Command for RunCases {
             params: vec![Field::new("again", FieldType::Text, "true runs every one again; otherwise one with nothing changed since keeps its figures")],
             outputs: vec![
                 Field::object("runs", ObjectKind::Table, "A row a run: the case or lever, its changes, when it ends, tasks not done, hours waited for trucks, or why it couldn't be run"),
-                Field::object("months", ObjectKind::Table, "A row a run a month: what each process did, its reporting fields and the hours waited for trucks"),
+                Field::object("months", ObjectKind::Table, "A row a run a month: what each process did, its reporting fields, the hours waited for trucks and what's standing in rolling ramps at its end"),
+                Field::object("ramps", ObjectKind::Table, "Where any has a rolling ramp, a row a strip of each run's: when it stands from and until, what's waiting in it and what stays for good"),
             ],
         }
     }
@@ -542,7 +547,9 @@ impl Command for RunCases {
 
         let earlier = result_tables(inputs.objects(), &o.name);
         let layer = if s.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { s.layer.clone() };
-        let changes = [(CASE_RUNS_TABLE, runs_table(&runs)), (CASE_MONTHS_TABLE, months_table(&runs))].into_iter().map(|(what, table)| {
+        // The ramps' table is there from the first run with any, and then says what the last had.
+        let ramped = runs.iter().filter_map(|r| r.figures.as_ref()).any(|f| f.ramps.is_some()) || earlier.iter().any(|r| r.what == CASE_RAMPS_TABLE);
+        let changes = [(CASE_RUNS_TABLE, runs_table(&runs)), (CASE_MONTHS_TABLE, months_table(&runs))].into_iter().chain(ramped.then(|| (CASE_RAMPS_TABLE, ramps_table(&runs)))).map(|(what, table)| {
             let text = |w: &str| AttrValue::Text(w.to_string());
             let attributes: Attributes = [(SCHEDULE_ATTRIBUTE, text(&o.name)), (SCHEDULE_TABLE_ATTRIBUTE, text(what)), (CASES_READ_ATTRIBUTE, text(&read))].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
             let (attributes, body) = (owned_by(o.id, attributes), Body::Table(Arc::new(table)));
@@ -625,6 +632,9 @@ fn days_later(f: &CaseFigures, base: &CaseFigures) -> Option<f64> {
 const RUN_WORDS: [&str; 10] = ["Kind", "Name", "Changes", "Refused", "Start", "Finish", "Made of", BLEND_ANSWER, NOT_BLENDED, "Not costed"];
 /// What the months table calls a cost's column, before its name.
 const COST: &str = "Cost\\";
+/// And what's standing in ramps at a month's end, before its process.
+const IN_RAMPS: &str = "In ramps\\";
+const NO_WAY_OUT: &str = "No way out";
 
 /// The runs as a table, a row each.
 fn runs_table(runs: &[CaseRun]) -> Table {
@@ -654,6 +664,9 @@ fn runs_table(runs: &[CaseRun]) -> Table {
     if runs.iter().filter_map(|r| r.figures.as_ref()).any(|f| f.not_costed.is_some()) {
         columns.push(text(not_costed, &|r| r.figures.as_ref().and_then(|f| f.not_costed.clone()).unwrap_or_default()));
     }
+    if runs.iter().filter_map(|r| r.figures.as_ref()).any(|f| f.ramps.is_some()) {
+        columns.push(TableColumn::number(NO_WAY_OUT, "", runs.iter().map(|r| r.figures.as_ref()?.ramps.as_ref().map(|x| x.no_way_out as f64)).collect()));
+    }
     Table { columns, inputs: vec![TableIn::ByHand], ..Table::default() }
 }
 
@@ -665,7 +678,8 @@ fn months_table(runs: &[CaseRun]) -> Table {
     let mut columns = vec![text("Kind", &|r| r.0.kind.word().into()), text("Name", &|r| r.0.name.clone()), text("Month", &|r| r.1.months[r.2].clone()), text("From", &|r| r.1.from[r.2].clone())];
     type Of = fn(&CaseFigures) -> &[CaseSeries];
     let product: Of = |f| f.product.as_ref().map_or(&[], |p| &p.made);
-    for (prefix, of) in [("Done\\", (|f| &f.done) as Of), ("Field\\", |f| &f.fields), (PRODUCT, product), (COST, |f| &f.costs)] {
+    let in_ramps: Of = |f| f.ramps.as_ref().map_or(&[], |r| &r.waiting);
+    for (prefix, of) in [("Done\\", (|f| &f.done) as Of), ("Field\\", |f| &f.fields), (PRODUCT, product), (COST, |f| &f.costs), (IN_RAMPS, in_ramps)] {
         let mut names: Vec<(&str, &str)> = Vec::new();
         for s in with.iter().flat_map(|(_, f)| of(f)) {
             if !names.iter().any(|(n, _)| *n == s.name) {
@@ -704,8 +718,11 @@ fn kept_runs(project: &Project, name: &str) -> Option<(String, Vec<CaseRun>)> {
         })
         .collect()
     };
+    let ramps = table(CASE_RAMPS_TABLE);
+    let no_way_out = runs.column(NO_WAY_OUT).and_then(|c| if let ColumnValues::Number(v) = &c.values { Some(v) } else { None });
     let worth = months.column(WORTH).and_then(|c| if let ColumnValues::Number(v) = &c.values { Some(v) } else { None });
     let out = (0..runs.rows()).filter_map(|r| {
+        let kind = CaseKind::from_word(&kinds[r])?;
         let rows: Vec<usize> = (0..months.rows()).filter(|&m| month_kinds[m] == kinds[r] && month_names[m] == names[r]).collect();
         let figures = refused[r].is_empty().then(|| CaseFigures {
             start: start[r].clone(),
@@ -723,8 +740,9 @@ fn kept_runs(project: &Project, name: &str) -> Option<(String, Vec<CaseRun>)> {
             not_blended: Some(not_blended[r].clone()).filter(|w| !w.is_empty()),
             costs: series(COST, &rows),
             not_costed: Some(not_costed[r].clone()).filter(|w| !w.is_empty()),
+            ramps: no_way_out.and_then(|v| v[r]).zip(ramps.as_ref()).map(|(n, (_, t))| RampFigures { waiting: series(IN_RAMPS, &rows), no_way_out: n as usize, ..kept_ramps(t, kind, &names[r]) }),
         });
-        Some(CaseRun { kind: CaseKind::from_word(&kinds[r])?, name: names[r].clone(), said: said[r].lines().map(String::from).collect(), refused: Some(refused[r].clone()).filter(|w| !w.is_empty()), figures, mark: mark[r].clone() })
+        Some(CaseRun { kind, name: names[r].clone(), said: said[r].lines().map(String::from).collect(), refused: Some(refused[r].clone()).filter(|w| !w.is_empty()), figures, mark: mark[r].clone() })
     });
     Some((marks.clone(), out.collect()))
 }
@@ -743,6 +761,11 @@ pub struct CaseMeasures {
     pub worth: Option<f64>,
     pub cost: Option<f64>,
     pub a_bcm: Option<f64>,
+    /// The most coal standing in rolling ramps at a month's end, and the coal left under the last ones, in the whole run; and
+    /// the pieces dug with no way out, where it has a ramp.
+    pub in_ramps: f64,
+    pub left: f64,
+    pub no_way_out: Option<f64>,
 }
 
 /// A run as the Cases page shows it.
@@ -797,8 +820,9 @@ pub struct ScheduleCasesView {
     /// Whether its cases are blended, so are judged by their product too; and whether that has prices.
     pub blended: bool,
     pub priced: bool,
-    /// Whether any run has costs.
+    /// Whether any run has costs, and whether any has a rolling ramp.
     pub costed: bool,
+    pub ramped: bool,
 }
 
 impl CaseFigures {
@@ -838,9 +862,11 @@ pub(super) fn coal_and_waste<'a>(project: &Project, s: &Schedule, done: impl Int
 pub(super) fn measures(f: &CaseFigures, base: &CaseFigures, coal: &[String], waste: &[String]) -> CaseMeasures {
     let early = |of: &[String]| (!of.is_empty()).then(|| f.done.iter().filter(|s| of.contains(&s.name)).flat_map(|s| s.months.iter().take(EARLY_MONTHS)).flatten().sum::<f64>());
     let (waste_of, cost) = (waste, early_cost(f));
+    let ramps = f.ramps.as_ref();
+    let (in_ramps, left) = ramps.map_or((0.0, 0.0), |r| (r.most_waiting(coal), r.left_of(coal)));
     let (coal, waste) = (early(coal), early(waste));
     let worth = f.product.as_ref().filter(|p| !p.worth.is_empty()).map(|p| p.worth.iter().take(EARLY_MONTHS).flatten().sum());
-    CaseMeasures { later: days_later(f, base), coal, waste, ratio: coal.zip(waste).filter(|(c, _)| *c > 0.0).map(|(c, w)| w / c), waited: f.waited, product: early_product(f), worth, cost, a_bcm: cost.zip(waste_bcm(f, waste_of)).filter(|(_, w)| *w > 0.0).map(|(c, w)| c / w) }
+    CaseMeasures { later: days_later(f, base), coal, waste, ratio: coal.zip(waste).filter(|(c, _)| *c > 0.0).map(|(c, w)| w / c), waited: f.waited, product: early_product(f), worth, cost, a_bcm: cost.zip(waste_bcm(f, waste_of)).filter(|(_, w)| *w > 0.0).map(|(c, w)| c / w), in_ramps, left, no_way_out: ramps.map(|r| r.no_way_out as f64) }
 }
 
 /// The waste of a run's first twelve months in BCM, whatever its processes count it in; none where one isn't a volume.
@@ -896,6 +922,7 @@ fn cases_view(held: &SetupCache, project: &Project, id: ObjectId, saying: bool) 
         blended: is_blended(project, s),
         priced: s.prices.and_then(|id| project.object(id)).is_some_and(|o| matches!(&o.body, Body::Table(t) if t.rows() > 0)),
         costed: costed(&kept),
+        ramped: kept.iter().filter_map(|r| r.figures.as_ref()).any(|f| f.ramps.is_some()),
         cases,
         levers,
         changed,
@@ -915,7 +942,7 @@ fn costed(runs: &[CaseRun]) -> bool {
 /// A blend is solved to its own rounding, so under a millionth of what's made, of what it's worth or of what it costs, is not at all.
 fn ranked(levers: &[LeverView], base: &CaseMeasures) -> BTreeMap<&'static str, Vec<String>> {
     type Of = fn(&CaseMeasures) -> Option<f64>;
-    let measures: [(&str, Of); 9] = [("later", |m| m.later), ("coal", |m| m.coal), ("waste", |m| m.waste), ("ratio", |m| m.ratio), ("waited", |m| Some(m.waited)), ("product", |m| m.product), ("worth", |m| m.worth), ("cost", |m| m.cost), ("a_bcm", |m| m.a_bcm)];
+    let measures: [(&str, Of); 12] = [("later", |m| m.later), ("coal", |m| m.coal), ("waste", |m| m.waste), ("ratio", |m| m.ratio), ("waited", |m| Some(m.waited)), ("product", |m| m.product), ("worth", |m| m.worth), ("cost", |m| m.cost), ("a_bcm", |m| m.a_bcm), ("in_ramps", |m| Some(m.in_ramps)), ("left", |m| Some(m.left)), ("no_way_out", |m| m.no_way_out)];
     let by = |name: &str, of: Of| {
         let least = if ["product", "worth", "cost", "a_bcm"].contains(&name) { of(base).map_or(0.0, |b| b.abs() * 1e-6) } else { 0.0 };
         let moves = |l: &LeverView| [&l.low, &l.high].into_iter().flatten().filter_map(|r| of(r.measures.as_ref()?).zip(of(base))).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
