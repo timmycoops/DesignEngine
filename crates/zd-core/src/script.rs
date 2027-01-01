@@ -286,10 +286,10 @@ pub fn rows_in(source: &str) -> Vec<RowsRead> {
     // Names that hold rows, `r = rows(within="strip")`, and the dots read with the call before them.
     let mut held: Vec<(&str, usize)> = Vec::new();
     let mut with_it = std::collections::HashSet::new();
-    for i in 0..p.len() {
+    for (i, &line) in lines.iter().enumerate() {
         if name(i) == Some("rows") && is(i + 1, '(') && !(i > 0 && is(i - 1, '.')) {
             let (args, end) = arguments(&p, i + 1);
-            let mut r = RowsRead { line: lines[i], ..Default::default() };
+            let mut r = RowsRead { line, ..Default::default() };
             for (k, a) in &args {
                 match *k {
                     Some("of") => match named(a) {
@@ -322,8 +322,8 @@ pub fn rows_in(source: &str) -> Vec<RowsRead> {
         } else if method(i) && !with_it.contains(&i) {
             let from = i.checked_sub(1).and_then(name).and_then(|n| held.iter().rev().find(|(h, _)| *h == n)).map(|(_, at)| &out[*at]);
             let mut r = match from {
-                Some(f) => RowsRead { line: lines[i], of: f.of.clone(), either: f.either, ..Default::default() },
-                None => RowsRead { line: lines[i], either: true, ..Default::default() },
+                Some(f) => RowsRead { line, of: f.of.clone(), either: f.either, ..Default::default() },
+                None => RowsRead { line, either: true, ..Default::default() },
             };
             read(&mut r, i);
             out.push(r);
