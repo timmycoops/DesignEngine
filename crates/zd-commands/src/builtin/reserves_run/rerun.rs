@@ -253,10 +253,10 @@ pub(crate) fn onto_own_copies(project: &zd_core::Project, table: ObjectId, p: &m
 
 /// Whether a dataflow or parameter table gives what it gave at an earlier revision: the same but for its name and folder,
 /// or a parameter table split since into parts, all still read, that give every column as it did (0157), and a dataflow
-/// the same but for reading those parts.
+/// the same but for reading those parts, or ones put on that give nothing new.
 /// `copies` are the table's own copies, each to the original a run before them read.
 fn reads_the_same(project: &zd_core::Project, then: &Object, o: &Object, now: &std::collections::BTreeSet<ObjectId>, copies: &BTreeMap<ObjectId, ObjectId>) -> bool {
-    use super::super::parameters_split::{read_differently, split_root, unsplit};
+    use super::super::parameters_split::{read_differently, split_root};
     match (&then.body, &o.body) {
         (Body::ParameterTable(then), Body::ParameterTable(_)) => {
             let root = split_root(project, o.id);
@@ -268,18 +268,35 @@ fn reads_the_same(project: &zd_core::Project, then: &Object, o: &Object, now: &s
                 .collect();
             read_differently(then, &parts).is_empty()
         }
-        (Body::Dataflow(then), Body::Dataflow(now)) => {
-            then == now || {
-                let mut was = (**now).clone();
-                was.parameters = unsplit(project, &now.parameters);
-                was == **then || {
-                    zd_core::recipe::repoint_dataflow(&mut was, copies);
-                    was == **then
-                }
-            }
-        }
+        (Body::Dataflow(before), Body::Dataflow(after)) => before == after || added_to(project, then, o, copies).is_some_and(|a| a.is_empty()),
         _ => false,
     }
+}
+
+/// The parameters a dataflow reads now that it didn't, where that's all that's changed in it but its parts of a split:
+/// those that give something the ones before them don't (0157). None where something else changed too.
+fn added_to(project: &zd_core::Project, then: &Object, o: &Object, copies: &BTreeMap<ObjectId, ObjectId>) -> Option<Vec<ObjectId>> {
+    use super::super::{parameters_new::added_since, parameters_split::unsplit};
+    let (Body::Dataflow(then), Body::Dataflow(now)) = (&then.body, &o.body) else { return None };
+    let mut was = (**now).clone();
+    was.parameters = unsplit(project, &now.parameters);
+    let only_added = |was: &Dataflow| {
+        let mut kept = was.clone();
+        kept.parameters.retain(|id| then.parameters.contains(id));
+        (kept == **then).then(|| added_since(project, &then.parameters, &was.parameters))
+    };
+    only_added(&was).or_else(|| {
+        zd_core::recipe::repoint_dataflow(&mut was, copies);
+        only_added(&was)
+    })
+}
+
+/// What's said of a dataflow or anything else a run read at `then` and is changed since: its name, or where all a dataflow
+/// does is read parameters put on since, theirs (0157).
+fn what_changed(project: &zd_core::Project, then: Option<&Arc<Object>>, o: &Object, copies: &BTreeMap<ObjectId, ObjectId>) -> Vec<ReadSince> {
+    let added = then.and_then(|then| added_to(project, then, o, copies)).unwrap_or_default();
+    let names: Vec<String> = added.iter().filter_map(|&id| project.object(id)).map(|o| o.name.clone()).collect();
+    if names.is_empty() { vec![ReadSince::Other(o.name.clone())] } else { names.into_iter().map(ReadSince::Other).collect() }
 }
 
 /// What a table's run read that has changed or gone since, judged against what the table reads now (0111 and 0112): a
@@ -311,7 +328,7 @@ pub(crate) fn read_since(project: &zd_core::Project, log: &[crate::LogEntry], re
             Some(o) if recipe(o) && project.revision(input.id, input.revision).is_some_and(|then| reads_the_same(project, then, o, &now, &originals)) => {}
             Some(o) if matches!(o.body, Body::Solid(_)) => out.push(ReadSince::Block(o.name.clone())),
             Some(o) if o.revision == input.revision + 1 && owning(o) => {}
-            Some(o) => out.push(ReadSince::Other(o.name.clone())),
+            Some(o) => out.extend(what_changed(project, project.revision(input.id, input.revision), o, &originals)),
             None => out.push(ReadSince::Gone),
         }
     }
@@ -349,12 +366,12 @@ pub(crate) fn read_since(project: &zd_core::Project, log: &[crate::LogEntry], re
         };
         for o in now.iter().filter(|id| !read.contains(id)).filter_map(|id| project.object(*id)) {
             // Its own copy renamed, put in a folder or split since (0157) gives what the original it was run on gave.
-            let same = || {
+            let then = || {
                 let input = originals.get(&o.id).and_then(|from| record.inputs.iter().find(|i| i.id == *from));
-                input.and_then(|i| project.revision(i.id, i.revision)).is_some_and(|then| reads_the_same(project, then, o, &now, &originals))
+                input.and_then(|i| project.revision(i.id, i.revision))
             };
-            if copy_of_read(o) && !owning(o) && since(o) && !same() {
-                out.push(ReadSince::Other(o.name.clone()));
+            if copy_of_read(o) && !owning(o) && since(o) && !then().is_some_and(|then| reads_the_same(project, then, o, &now, &originals)) {
+                out.extend(what_changed(project, then(), o, &originals));
             }
         }
     }

@@ -592,7 +592,7 @@ function FieldMatches({ preview, onMatch }: { preview: AddPreview; onMatch: (nam
  * its dataflows; the one picked opens beside the list. One that came from the library is brought up to date row by row
  * (decision 6).
  */
-export function OwnObjects({ table, own, shown, onShow }: { table: string; own: OwnObject[]; shown: string | null; onShow: (id: string) => void }) {
+export function OwnObjects({ table, own, shown, onShow, head }: { table: string; own: OwnObject[]; shown: string | null; onShow: (id: string) => void; /** Above the list, in sight as it scrolls. */ head?: ReactNode }) {
   const { runRecord } = useWorkspace();
   const library = useLibraryFile();
   const [updating, setUpdating] = useState<string | null>(null);
@@ -655,6 +655,7 @@ export function OwnObjects({ table, own, shown, onShow }: { table: string; own: 
   );
   return (
     <div ref={box} className="grid max-h-56 w-full shrink-0 grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] content-start overflow-auto border-b border-border p-1 text-xs @2xl:block @2xl:max-h-none @2xl:w-56 @2xl:border-r @2xl:border-b-0" data-slot="own-objects" data-table={table}>
+      {head && <div className="sticky top-0 z-10 col-span-full bg-card pb-1">{head}</div>}
       {parameters.map(({ folder, items }) =>
         folder === '' ? (
           items.map((o) => line(o, false))

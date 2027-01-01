@@ -21,9 +21,10 @@ import { type Attributes, type When, whenWords } from '@/filters';
 import { useWorkspace } from '@/workspace/context';
 import { cn } from 'cn';
 import { addColumn, addRowsFor, cellEdited, columnEdited, copyText, deleteColumn, deleteRows, editColumn, fromGrid, type Grid, gridEdited, moveColumn, moveRow, parseClipboard, paste, RANGE, rangeWords, setCell, toGrid, withTable } from './parametersGrid';
-import { paramLabel, takenBy } from './parameterRows';
+import { paramLabel, tableOwning, takenBy } from './parameterRows';
 import { ParameterRange } from './ParameterRange';
 import { ParameterSplit } from './ParameterSplit';
+import { freeName } from './newCase';
 import { revisionsOf } from './objectsOnce';
 import { withRanges } from './ranges';
 
@@ -246,9 +247,15 @@ export function ParameterEditor({ object, onMade, openCell, onRun, running = fal
     if (run) onRun?.();
   };
   const copyAsNew = async () => {
-    const reply = await runRecord('parameters.save', { name: `${object.name} copy`, content: checked.table });
-    const made = reply.record?.outputs[0]?.id;
-    if (made) onMade(made);
+    // The copy belongs to the table this one does, in the same folder, so it's listed beside it.
+    const objects = summary?.objects ?? [];
+    const table = tableOwning(object, objects);
+    const folder = String(object.attributes.folder ?? '');
+    const name = freeName(`${object.name} copy`, objects.filter((o) => o.kind === 'parameter_table').map((o) => o.name));
+    const reply = await runRecord('parameters.save', { name, content: checked.table, ...(table ? { belongs_to: table } : {}), ...(folder ? { folder } : {}) });
+    const made = reply.record?.outputs.find((o) => o.change === 'created')?.id;
+    if (!made) return setSaid(refused(reply.error ?? 'not copied'));
+    onMade(made);
   };
   const discard = () => {
     const g = toGrid(saved);
@@ -436,7 +443,7 @@ export function ParameterEditor({ object, onMade, openCell, onRun, running = fal
               <PanelButton row variant="ghost" onClick={copyRows} title="Copy the rows picked, or all of them, with the headings, to paste into Excel">
                 <Copy className="size-3.5" /> Copy
               </PanelButton>
-              <PanelButton row variant="ghost" disabled={blocked} onClick={() => void copyAsNew()} title="Save this as a new parameter, as it stands">
+              <PanelButton row variant="ghost" disabled={blocked} onClick={() => void copyAsNew()} title="Save this as a new parameter of the same table, as it stands" data-slot="parameter-copy">
                 <CopyPlus className="size-3.5" /> Copy as new
               </PanelButton>
               <PanelButton row variant="ghost" disabled={edited || saved.columns.length < 2} onClick={() => setSplitting(true)} title={edited ? 'Save or discard the edits first' : 'Make this table into parameters of their own columns, every block keeping its values'} data-slot="parameter-split-open">

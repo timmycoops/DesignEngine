@@ -697,7 +697,7 @@ impl Command for CopyTable {
             return Err(CommandError::Invalid(format!("a table is named {name} already")));
         }
         let new = ObjectId::new();
-        let refs = recipe::recipe_of(project, table);
+        let refs = with_owned(project, object.id, recipe::recipe_of(project, table));
         let mut ids = BTreeMap::new();
         // The copy's recipe is named for it, so the project's objects are named for the copy before it exists.
         let stand_in = Object { id: object.id, revision: object.revision, name: name.to_string(), layer: object.layer, provenance: object.provenance, attributes: object.attributes.clone(), body: object.body.clone() };
@@ -1082,11 +1082,19 @@ pub struct OwnObject {
     pub folder: Option<String>,
 }
 
+/// A table's recipe with the parameters that belong to it and nothing reads yet (decision 0157): a new one on a table with
+/// no dataflow, or one taken off its list.
+fn with_owned(project: &Project, table: ObjectId, mut refs: RecipeRefs) -> RecipeRefs {
+    let unread: Vec<ObjectId> = project.objects().filter(|o| matches!(o.body, Body::ParameterTable(_)) && recipe::owner_of(&o.attributes) == Some(table) && !refs.tables.contains(&o.id)).map(|o| o.id).collect();
+    refs.tables.extend(unread);
+    refs
+}
+
 /// A table's recipe objects, its own first, each with its library note.
 pub fn table_recipe(project: &Project, table: ObjectId) -> Result<Vec<OwnObject>, String> {
     let o = project.object(table).ok_or("no such table")?;
     let Body::Table(t) = &o.body else { return Err(format!("{} isn't a table", o.name)) };
-    let refs = recipe::recipe_of(project, t);
+    let refs = with_owned(project, table, recipe::recipe_of(project, t));
     Ok(refs
         .all()
         .filter_map(|id| project.object(id))
