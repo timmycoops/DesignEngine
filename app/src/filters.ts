@@ -2,6 +2,7 @@
  * The filter, as the engine reads it (decision 0088; `zd-core` filters): attribute names, each with a comma list of the
  * values it may hold, typed as `strip: 1-5; seam: U, M`. An item is a word, a number, a range (`1-5`), a comparison
  * (`<0.3`, `>=120`) or `*` for any; `!` before one is a value it may not hold. Names and words match with their case aside.
+ * A range of words, as positions are written (decision 0119), holds the words numbered between its ends: `B04-B09`.
  * Shared by the bench rules, the filter box (`FilterInput`) and the tables, so each reads a filter the same way. Kept free
  * of React, so the tests can run it.
  */
@@ -35,6 +36,31 @@ export function comparison(item: string): [string, number] | null {
 /** A value as it reads in a name or a filter: whole numbers without a decimal point. */
 export const word = (v: AttrValue) => (typeof v === 'number' ? String(v) : String(v).trim());
 
+/** A word split into its prefix and the number at its end: `B01` is `['B', 1]`. */
+function wordNumber(w: string): [string, number] | null {
+  const m = /^([\s\S]*?)([0-9]+)$/.exec(w);
+  const n = m ? Number(m[2]) : NaN;
+  return m && Number.isSafeInteger(n) ? [m[1], n] : null;
+}
+
+/** A range of words such as `B04-B09` or `B4-9`: the prefix its ends share and their numbers, lowest first. `U-M` is none. */
+export function wordRange(item: string): [string, number, number] | null {
+  const at = item.indexOf('-');
+  if (at < 0) return null;
+  const [a, b] = [wordNumber(item.slice(0, at).trim()), wordNumber(item.slice(at + 1).trim())];
+  if (!a || !b || a[0] === '' || (b[0] !== '' && b[0].toLowerCase() !== a[0].toLowerCase())) return null;
+  return [a[0], Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+}
+
+/**
+ * Whether a word is in a range of words, as the engine's `word_in_range`: `B04-B09` (or `B4-9`) holds `B05` and `B7`, one
+ * prefix with a number counting from one end to the other, case aside.
+ */
+function wordInRange(item: string, w: string): boolean {
+  const [r, own] = [wordRange(item), wordNumber(w.trim())];
+  return r !== null && own !== null && own[0].toLowerCase() === r[0].toLowerCase() && r[1] <= own[1] && own[1] <= r[2];
+}
+
 const numberOf = (value: AttrValue) => (typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : null);
 
 function itemFits(item: string, value: AttrValue): boolean {
@@ -51,8 +77,9 @@ function itemFits(item: string, value: AttrValue): boolean {
     const x = Number(item);
     if (item !== '' && Number.isFinite(x)) return Math.abs(x - n) <= 1e-9 * Math.max(Math.abs(x), 1);
   }
-  // A comparison never fits a word.
-  return !compared && word(value).toLowerCase() === item.toLowerCase();
+  // A comparison never fits a word. A word with a hyphen in it is still itself: a made group's name `B1-B5` fits `B1-B5`.
+  const w = word(value);
+  return !compared && (w.toLowerCase() === item.toLowerCase() || wordInRange(item, w));
 }
 
 /** A list's items, trimmed, blanks dropped. */
@@ -289,12 +316,12 @@ export function accept(text: string, suggestions: Suggestions, suggestion: Sugge
   return { text: next, caret: suggestions.from + suggestion.insert.length };
 }
 
-/** Whether a list is only values to tick: words and numbers, no range, comparison, `*` or `!`. */
-export const isTicked = (list: string) => items(list).every((i) => i !== '*' && !i.startsWith('!') && !comparison(i) && !range(i));
+/** Whether a list is only values to tick: words and numbers, no range (of numbers or of words), comparison, `*` or `!`. */
+export const isTicked = (list: string) => items(list).every((i) => i !== '*' && !i.startsWith('!') && !comparison(i) && !range(i) && !wordRange(i));
 
 /**
  * The filter with a value of an attribute ticked on or off. A list of ticked values gains or loses it. A list that's more
- * than ticks (a range, a comparison, a not) becomes the ticks of the values it keeps now, that one on or off, so what was
+ * than ticks (a range, a range of words, a comparison, a not) becomes the ticks of the values it keeps now, that one on or off, so what was
  * kept stays kept; `values` are what the rows hold. Unticking the last leaves the attribute out: anything.
  */
 export function tick(when: When, key: string, value: string, on: boolean, values: readonly string[]): When {
