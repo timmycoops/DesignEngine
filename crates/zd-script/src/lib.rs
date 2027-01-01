@@ -21,6 +21,9 @@ mod checks;
 mod dates;
 mod looked_rows;
 mod lookups;
+mod other_rows;
+#[cfg(test)]
+mod other_rows_tests;
 mod tables;
 
 use std::cell::RefCell;
@@ -37,7 +40,9 @@ use starlark::PrintHandler;
 
 pub use alloc::{Allocated, AllocationInput, Ends, MoveMade, NeighbourBlock, SplitMade};
 pub use handles::{Event, Placed};
+pub use check::did_you_mean;
 pub use lookups::{LookedUp, Lookups, RowsTable};
+pub use other_rows::{Here, RowSets, TableRows};
 pub use tables::{TableWork, add_up_from_words};
 
 /// How to write a formula, for the formula panel and for an AI asked to write one (decision 0077, 7d and 7e).
@@ -102,13 +107,14 @@ pub struct Declared {
     pub lookups: Arc<Lookups>,
 }
 
-/// What a script's run carries for the functions that need it: the tables it looks up, the trace's log, and a table
-/// script's tables.
+/// What a script's run carries for the functions that need it: the tables it looks up, the trace's log, a table
+/// script's tables, and the row of its table a calculated column is on.
 #[derive(starlark::any::ProvidesStaticType)]
 pub(crate) struct ScriptRun {
     pub lookups: Arc<Lookups>,
     pub log: Option<handles::Log>,
     pub tables: Option<tables::TableRun>,
+    pub rows: RefCell<Option<(Arc<RowSets>, Here)>>,
 }
 
 impl Declared {
@@ -161,6 +167,8 @@ pub struct ColumnInput {
     pub sections: Vec<Values>,
     pub rom_coals: Vec<Values>,
     pub column: Values,
+    /// Where the units are a table's rows, the table and which each is, for `rows(…)` (decision 0151).
+    pub rows: Option<TableRows>,
 }
 
 /// What a formula set on a unit, in the order it set them (the last of a field's is its value), and what it printed.
@@ -231,6 +239,7 @@ fn globals() -> Globals {
         .with(lookups::lookup_globals)
         .with(lookups::curve_globals)
         .with(lookups::graded_globals)
+        .with(other_rows::rows_globals)
         .build()
 }
 
@@ -472,6 +481,9 @@ impl Formula {
     }
 
     fn call<'v>(&self, eval: &mut Evaluator<'v, '_, '_>, f: Value<'v>, column: &ColumnInput, u: usize, log: Option<handles::Log>) -> Result<(Sets, Vec<Placed>), Problem> {
+        if let (Some(run), Some(t)) = (lookups::lookups_of(eval), &column.rows) {
+            *run.rows.borrow_mut() = Some((t.sets.clone(), t.here[u].clone()));
+        }
         let heap = eval.heap();
         let unit = heap.alloc(self.unit_handle(column, u, log.clone()));
         let result = if self.takes_p {
@@ -497,7 +509,7 @@ impl Formula {
             // SAFETY: the formula's function was frozen when it compiled; handing this module's frozen heap a reference
             // to the heap it lives on keeps it alive for as long as the module, which outlives every call made here.
             let f = unsafe { self.function.owned_frozen_value(module.frozen_heap()) }.to_value();
-            let context = ScriptRun { lookups: self.declared.lookups.clone(), log: None, tables: None };
+            let context = ScriptRun { lookups: self.declared.lookups.clone(), log: None, tables: None, rows: RefCell::default() };
             let mut eval = Evaluator::new(&module);
             eval.set_max_tick_count(steps).expect("a limit above zero, set once on a new evaluator");
             eval.set_print_handler(&said);
@@ -536,7 +548,7 @@ impl Formula {
         let said = Said::default();
         let mut sets = Vec::new();
         let loader = ProjectLoader::new(&self.declared.libraries, &self.globals);
-        let context = ScriptRun { lookups: self.declared.lookups.clone(), log: Some(log.clone()), tables: None };
+        let context = ScriptRun { lookups: self.declared.lookups.clone(), log: Some(log.clone()), tables: None, rows: RefCell::default() };
         let stopped = Module::with_temp_heap(|module| -> Option<Problem> {
             let mut eval = Evaluator::new(&module);
             bounded(&mut eval, STEPS_A_UNIT);
@@ -685,7 +697,7 @@ impl Allocation {
             // SAFETY: as `Formula::run`: the function was frozen when it compiled, and this module's frozen heap keeps a
             // reference to the heap it lives on for as long as the module, which outlives the call made here.
             let f = unsafe { self.function.owned_frozen_value(module.frozen_heap()) }.to_value();
-            let context = ScriptRun { lookups: self.declared.lookups.clone(), log: None, tables: None };
+            let context = ScriptRun { lookups: self.declared.lookups.clone(), log: None, tables: None, rows: RefCell::default() };
             let mut eval = Evaluator::new(&module);
             bounded(&mut eval, STEPS_A_UNIT * units);
             eval.set_print_handler(&said);
@@ -704,7 +716,7 @@ impl Allocation {
         let units = input.parameters.len().max(input.blocks.len()) as u64;
         let run = self.begin(input, Some(log.clone()));
         let loader = ProjectLoader::new(&self.declared.libraries, &self.globals);
-        let context = ScriptRun { lookups: self.declared.lookups.clone(), log: Some(log.clone()), tables: None };
+        let context = ScriptRun { lookups: self.declared.lookups.clone(), log: Some(log.clone()), tables: None, rows: RefCell::default() };
         let stopped = Module::with_temp_heap(|module| -> Option<Problem> {
             let mut eval = Evaluator::new(&module);
             bounded(&mut eval, STEPS_A_UNIT * units);
@@ -812,7 +824,7 @@ impl TableScript {
     /// Runs the script on its table. What it gives back must be a table; anything it stops on is said with its line.
     pub fn run(&self, input: TableInput) -> Result<TableRan, Problem> {
         let notes: tables::Notes = Arc::default();
-        let context = ScriptRun { lookups: input.lookups.clone(), log: None, tables: Some(tables::TableRun { work: input.work.clone(), tables: input.tables, read: Mutex::default(), notes: notes.clone(), checks: Mutex::default() }) };
+        let context = ScriptRun { lookups: input.lookups.clone(), log: None, tables: Some(tables::TableRun { work: input.work.clone(), tables: input.tables, read: Mutex::default(), notes: notes.clone(), checks: Mutex::default() }), rows: RefCell::default() };
         let said = Said::default();
         let mut table = Module::with_temp_heap(|module| -> Result<zd_core::Table, Problem> {
             // SAFETY: as `Formula::run`: the function was frozen when it compiled, and this module's frozen heap keeps a

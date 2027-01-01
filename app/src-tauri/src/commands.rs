@@ -2971,6 +2971,8 @@ pub fn script_help() -> serde_json::Value {
         "tableGlobals": list(h::TABLE_GLOBALS),
         "library": list(h::LIBRARY_CALLS),
         "unitParts": list(h::UNIT_PARTS),
+        "rowGlobals": list(h::ROW_GLOBALS),
+        "rows": list(h::ROWS_CALLS),
         "column": list(h::COLUMN_CALLS),
         "allocationUnit": list(h::ALLOCATION_UNIT),
         "starlark": list(h::STARLARK),

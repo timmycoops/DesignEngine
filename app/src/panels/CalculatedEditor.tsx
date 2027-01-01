@@ -5,24 +5,24 @@ import { Choice, Field, refused, type Said, SaidLine, ScriptEditor, Select, Text
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { isOneLine, shownFormula } from './calcFormula';
+import { type FormulaExample, isOneLine, rowsExamples, shownFormula } from './calcFormula';
 import { formulaNames, useLookupTables, useProjectScripts } from './scriptNames';
 import { CopyForAi } from './CopyForAi';
 
-type By = 'from_inputs' | 'sum' | 'max' | 'min' | 'weighted_by' | 'nothing';
+type By = 'from_inputs' | 'sum' | 'max' | 'min' | 'weighted_by' | 'last' | 'nothing';
 
 /** The editor's choice for a column's rule: the largest or smallest of one the same for all of it. */
 const byOf = (rule: FieldRule | undefined): By => {
   if (!rule) return 'from_inputs';
-  if (rule.by === 'same') return rule.total === 'nothing' ? 'nothing' : rule.total === 'smallest' ? 'min' : 'max';
+  if (rule.by === 'same') return rule.total === 'nothing' ? 'nothing' : rule.total === 'last' ? 'last' : rule.total === 'smallest' ? 'min' : 'max';
   if (rule.by === 'approximate') return 'weighted_by';
   if (rule.by === 'ratio' || rule.by === 'block') return 'from_inputs';
   return rule.by;
 };
-const BYS: readonly By[] = ['from_inputs', 'sum', 'max', 'min', 'weighted_by', 'nothing'];
-const BY_LABELS: Record<By, string> = { from_inputs: 'From its inputs', sum: 'Sum', max: 'Largest', min: 'Smallest', weighted_by: 'Weighted by', nothing: 'Nothing' };
-/** Words don't add up: a group shows one its rows all share, the formula on its own inputs, or nothing. */
-const WORD_BYS: readonly By[] = ['max', 'from_inputs', 'nothing'];
+const BYS: readonly By[] = ['from_inputs', 'sum', 'max', 'min', 'weighted_by', 'last', 'nothing'];
+const BY_LABELS: Record<By, string> = { from_inputs: 'From its inputs', sum: 'Sum', max: 'Largest', min: 'Smallest', weighted_by: 'Weighted by', last: 'Last row', nothing: 'Nothing' };
+/** Words don't add up: a group shows one its rows all share, the formula on its own inputs, its last row's, or nothing. */
+const WORD_BYS: readonly By[] = ['max', 'from_inputs', 'last', 'nothing'];
 const WORD_LABELS: Record<By, string> = { ...BY_LABELS, max: 'Where all the same' };
 
 /**
@@ -34,6 +34,7 @@ const WORD_LABELS: Record<By, string> = { ...BY_LABELS, max: 'Where all the same
 export function CalculatedEditor({
   table,
   numbers,
+  levels = [],
   editing,
   picked,
   onClose,
@@ -42,6 +43,8 @@ export function CalculatedEditor({
   table: string | null;
   /** The table's number columns, for Weighted by, and its formulas that are summed. */
   numbers: string[];
+  /** Its levels, top down, for the formulas to start from. */
+  levels?: readonly string[];
   /** The column changed, or none for a new one. */
   editing: CalculatedColumn | null;
   /** The row or group to work it through on, and its words; on the Objects table, the solid. */
@@ -70,7 +73,7 @@ export function CalculatedEditor({
   }, []);
 
   const rule: FieldRule =
-    by === 'weighted_by' ? { by, field: weight } : by === 'max' ? { by: 'same', total: 'largest' } : by === 'min' ? { by: 'same', total: 'smallest' } : by === 'nothing' ? { by: 'same', total: 'nothing' } : { by };
+    by === 'weighted_by' ? { by, field: weight } : by === 'max' ? { by: 'same', total: 'largest' } : by === 'min' ? { by: 'same', total: 'smallest' } : by === 'last' || by === 'nothing' ? { by: 'same', total: by } : { by };
   const column: CalculatedColumn = useMemo(() => ({ name: name.trim(), unit: words ? '' : unit.trim(), script, words, rule, parameters }), [name, unit, script, words, by, weight, parameters]);
   const replaces = editing && editing.name !== column.name ? editing.name : null;
   // Checked as it's typed: each problem on its line.
@@ -124,6 +127,13 @@ export function CalculatedEditor({
     onClose();
   };
 
+  const examples = useMemo(() => rowsExamples(numbers.filter((n) => n !== column.name), levels), [numbers.join('|'), levels.join('|'), column.name]);
+  const startFrom = (e: FormulaExample) => {
+    setScript(e.script);
+    setWords(false);
+    setBy(e.by);
+  };
+
   const problems = check?.problems ?? [];
   // A formula typed as one line runs as the second of the one it's written out as.
   const down = isOneLine(script) ? 1 : 0;
@@ -139,7 +149,7 @@ export function CalculatedEditor({
           {words ? <span className="text-muted-foreground" data-slot="calculated-words">words or a date</span> : <TextInput className="w-20" value={unit} label="Its unit" placeholder="m3/t" onChange={(value) => setUnit(value)} />}
         </Field>
         <Field label="A group">
-          <Choice value={by} options={words ? WORD_BYS : BYS} labels={words ? WORD_LABELS : BY_LABELS} onChange={setBy} label="What a strip, a pit or any group shows: worked again on the group's own inputs (a ratio's way), each row's value summed, the largest, the smallest, averaged by a column, or nothing" />
+          <Choice value={by} options={words ? WORD_BYS : BYS} labels={words ? WORD_LABELS : BY_LABELS} onChange={setBy} label="What a strip, a pit or any group shows: worked again on the group's own inputs (a ratio's way), each row's value summed, the largest, the smallest, averaged by a column, its last row in the table's own order, or nothing" />
         </Field>
         {by === 'weighted_by' && (
           <Select value={weight} aria-label="The column it's weighted by" onChange={(e) => setWeight(e.target.value)}>
@@ -158,6 +168,16 @@ export function CalculatedEditor({
         </span>
       </div>
       <ScriptEditor value={script} onChange={setScript} problems={problems} ran={ran} label="The calculated column's formula" className="max-h-56 min-h-28" names={{ ...formulaNames(check?.names, scripts), tables: lookupTables, row: 'row' }} />
+      {examples.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1" data-slot="calculated-examples">
+          <span className="text-muted-foreground">Other rows, start from</span>
+          {examples.map((e) => (
+            <Button key={e.label} variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => startFrom(e)} title={`${e.what}: ${e.script}`}>
+              {e.label}
+            </Button>
+          ))}
+        </div>
+      )}
       {problems.length > 0 && (
         <div className="text-destructive" data-slot="calculated-problems">
           {problems.map((p, i) => (

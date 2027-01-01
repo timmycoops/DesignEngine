@@ -53,6 +53,7 @@ fn column() -> ColumnInput {
         sections: vec![values([("volume", n(1500.0)), ("thickness", n(3.0))])],
         rom_coals: vec![values([("volume", n(1500.0)), ("mad", n(3.2))])],
         column: values([("volume", n(1800.0))]),
+        rows: None,
     }
 }
 
@@ -423,6 +424,7 @@ fn a_million_units_through_a_formula() {
                 sections: vec![],
                 rom_coals: vec![],
                 column: values([]),
+                rows: None,
             }
         })
         .collect();

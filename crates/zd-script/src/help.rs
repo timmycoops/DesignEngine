@@ -66,6 +66,25 @@ pub const LIBRARY_CALLS: &[Call] = &[
     call("between", "lookup(\"Dragline factors\", \"dragline\", method=m, zone_thickness=between(t))", "a key of lookup or interpolate read between the two row values either side, weighted by how near; outside them refused"),
 ];
 
+/// What a calculated column's formula has besides the library: other rows (decision 0151).
+pub const ROW_GLOBALS: &[Call] = &[call(
+    "rows",
+    "rows(by=\"margin down\", upto=True).total(\"margin\")",
+    "other rows of the table, every one unless told: within=\"strip\" those in this row's strip (a list for several levels), where=\"ash: <18\" those a filter keeps, by=\"ash up\" their order (the table's own left out), upto=True every one so far and this, last=4 so many back with this, next=4 so many after; of=\"Blocks\" another table's",
+)];
+
+/// What's read of the rows `rows(…)` picks.
+pub const ROWS_CALLS: &[Call] = &[
+    call("total", "rows(within=\"strip\").total(\"coal\")", "a column added up over them; 0 where there are none"),
+    call("average", "rows(where=\"ash: <18\").average(\"ash\", by=\"coal\")", "a column averaged, by another's numbers with by="),
+    call("most", "rows(within=\"strip\").most(\"coal_out\")", "the largest number, or the last word in order: the latest date"),
+    call("least", "rows(within=\"strip\").least(\"ash\")", "the smallest number, or the first word in order: the earliest date"),
+    call("first", "rows(by=\"coal_out up\").first(\"block\")", "a column on the first of them"),
+    call("last", "rows(upto=True).last(\"coal_out\")", "a column on the last of them"),
+    call("count", "rows(where=\"ash: >20\").count()", "how many there are"),
+    call("place", "rows(by=\"ash up\").place()", "this row's place among them, from 1; None where it isn't one of them"),
+];
+
 /// What a formula's unit holds besides its fields (decision 0077): read only, each a set of values.
 pub const UNIT_PARTS: &[Call] = &[
     call("section", "unit.section.volume", "its working section's fields added up; None outside a section"),
@@ -170,6 +189,20 @@ mod tests {
         assert_eq!(ran.said, [offered.join(",")]);
         // The table script's own functions are there to call.
         assert!(TableScript::compile("def run(t):\n    return [table, new_table] and t\n", Default::default()).is_ok());
+    }
+
+    /// What's offered on rows is exactly what they have, and `rows` is there to call.
+    #[test]
+    fn the_calls_offered_on_rows_are_the_rows_own() {
+        let declared = Declared { fields: vec![FieldDecl::text("x")], ..Default::default() };
+        let f = Formula::compile(&format!("def formula(row):\n    row.x = \",\".join(sorted(dir({}())))\n", ROW_GLOBALS[0].name), declared).unwrap();
+        let t = zd_core::Table::default();
+        let rows = crate::TableRows { sets: Arc::new(crate::RowSets::new(Arc::new(t), vec![0], Vec::new(), Vec::new())), here: vec![crate::Here::Row(0)] };
+        let unit = UnitInput { fields: values([]), block: values([]), parameters: values([]), section: None, rom_coal: None };
+        let ran = f.run(&ColumnInput { units: vec![unit], rows: Some(rows), ..Default::default() }, &[0]).unwrap();
+        let mut offered: Vec<&str> = ROWS_CALLS.iter().map(|c| c.name).collect();
+        offered.sort_unstable();
+        assert_eq!(ran[0].get("x"), Some(&ScriptValue::Text(offered.join(","))));
     }
 
     /// Every library function and Starlark word offered is one a formula can call.

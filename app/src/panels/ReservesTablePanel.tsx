@@ -1387,6 +1387,7 @@ export function ReservesTable({
               key={calcOpen.editing?.name ?? '+'}
               table={table.id}
               numbers={(grid?.every ?? []).filter((c) => !c.text && (c.kind !== 'calculated' || c.rule?.by === 'sum')).map((c) => c.name)}
+              levels={grid?.levels ?? []}
               editing={calcOpen.editing}
               picked={pickedRow}
               onClose={() => setCalcOpen(null)}

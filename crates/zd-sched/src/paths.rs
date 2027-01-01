@@ -803,7 +803,7 @@ impl Reach {
                     return Err(format!("paths row {}: groups by names {name}, which isn't a number field of the table", r.row));
                 }
                 let rule = optional(table, &by.of).and_then(|c| c.rule.as_ref());
-                if by.per.is_none() && !rule.is_some_and(|r| !matches!(r, FieldRule::FromInputs | FieldRule::Same(SameTotal::Nothing | SameTotal::Words))) {
+                if by.per.is_none() && !rule.is_some_and(|r| !matches!(r, FieldRule::FromInputs | FieldRule::Same(SameTotal::Nothing | SameTotal::Words | SameTotal::Last))) {
                     return Err(format!("paths row {}: groups by {}: the field has no rule to total a piece by. Write it as one field over another, like waste / coal", r.row, by.of));
                 }
             }

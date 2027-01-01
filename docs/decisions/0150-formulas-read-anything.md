@@ -61,4 +61,4 @@ for each block 0.35 s, and a margin with the three formulas it reads 0.95 s.
 - A table can't be grouped or filtered by a formula's words yet.
 - Dataflow formulas, table scripts and object scripts still look up parameter tables only.
 - A column's unit isn't worked out from what it reads.
-- Showing a group's last row waits for TC2, which gives rows an order.
+- Showing a group's last row came with TC2, which gives rows an order (0151).

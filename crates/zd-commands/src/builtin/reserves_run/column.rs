@@ -574,7 +574,7 @@ pub(super) fn formula_input(run: &ColumnRun<'_>, step: &DataflowStep, declared: 
         })
         .collect();
     let which = formula_fits(run, step);
-    (ColumnInput { units, sections, rom_coals, column: Arc::new(numbers(&run.column.balance())) }, which)
+    (ColumnInput { units, sections, rom_coals, column: Arc::new(numbers(&run.column.balance())), rows: None }, which)
 }
 
 /// The units a formula step's filter takes, top down: matched on each unit's labels and its block's attributes.

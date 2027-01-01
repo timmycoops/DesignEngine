@@ -25,7 +25,7 @@ taking the words its rows bring. Then a line a field, in order: its name, a colo
 - its unit, as written: `t`, `m³`, `%`, `MJ/kg`
 - its basis: `in situ`, `air dried`, `as received` or `dry`
 - how it adds up: `adds`; `weighted by <field>` (or `weighted by <field> × <factor field>`); `approximate by <field>` \
-for one that doesn't blend linearly (CSN, HGI); `same` (or `same largest`, `same smallest`, `same words`); \
+for one that doesn't blend linearly (CSN, HGI); `same` (or `same largest`, `same smallest`, `same words`, `same last` for the last row's); \
 `ratio of <field> per <field>`; `worked out again` for a calculated field
 - what fills it: `the input`, `typed in`, `a step`, or `a formula` for a calculated field (made in its formula editor)
 - `was <old name>` where it's renamed

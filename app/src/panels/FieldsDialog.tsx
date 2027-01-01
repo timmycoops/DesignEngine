@@ -22,8 +22,8 @@ const BY_WORDS: Record<By, string> = {
 /** How a by-block field totals over blocks (decision 0129), in the engine's order. */
 const BLOCK_TOTALS = ['stacked', 'footprint', 'own', 'by_area'] as const;
 const BASES: readonly Basis[] = ['in_situ', 'air_dried', 'as_received', 'dry'];
-const TOTALS = ['largest', 'smallest', 'words', 'nothing'] as const;
-const TOTAL_WORDS: Record<(typeof TOTALS)[number], string> = { largest: 'the largest', smallest: 'the smallest', words: 'the words', nothing: 'nothing' };
+const TOTALS = ['largest', 'smallest', 'words', 'last', 'nothing'] as const;
+const TOTAL_WORDS: Record<(typeof TOTALS)[number], string> = { largest: 'the largest', smallest: 'the smallest', words: 'the words', last: 'the last row', nothing: 'nothing' };
 
 /** What a person changed on one field: left out, as it was. `basis` null takes it off. */
 interface Edit {

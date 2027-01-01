@@ -22,6 +22,9 @@ export interface ScriptCalls {
   library: ScriptCallInfo[];
   unitParts: ScriptCallInfo[];
   starlark: ScriptCallInfo[];
+  /** A calculated column's `rows(…)`, and what's read of the rows it picks (decision 0151). */
+  rowGlobals?: ScriptCallInfo[];
+  rows?: ScriptCallInfo[];
   column?: ScriptCallInfo[];
   allocationUnit?: ScriptCallInfo[];
 }
@@ -68,6 +71,44 @@ function handles(doc: string, kind: ScriptNames['kind']): { handle: string | nul
 const call = (c: ScriptCallInfo, type: string): Completion => ({ label: c.name, type, detail: type === 'method' || type === 'property' ? '' : 'function', info: `${c.signature}\n\n${c.what}` });
 const named = (n: ScriptName, type: string, detail?: string): Completion => ({ label: n.name, type, detail: detail ?? n.unit ?? '' });
 
+/** The words `rows(…)` takes. */
+const ROWS_KEYS: readonly [string, string][] = [
+  ['within=', 'in the same strip, block …'],
+  ['where=', 'those a filter keeps'],
+  ['by=', 'their order, up or down'],
+  ['upto=True', 'every one so far'],
+  ['last=', 'so many back'],
+  ['next=', 'so many after'],
+  ['of=', 'another table'],
+];
+
+/** What fits inside `rows(…)` or after it, for a calculated column (decision 0151); null where the cursor is in neither. */
+function rowsCompletions(n: ScriptNames, before: string, pos: number): CompletionResult | null {
+  // What's read of them: `rows(…).tot`, then the column in its quotes.
+  let m = /\brows\([^()]*\)\s*\.(\w*)$/.exec(before);
+  if (m) return { from: pos - m[1].length, options: (n.calls?.rows ?? []).map((c) => call(c, 'method')), validFor: /^\w*$/ };
+  const other = (args: string) => (n.tables ?? []).find((t) => t.name === /\bof\s*=\s*"([^"]*)"/.exec(args)?.[1]);
+  /** The numbers and words of the rows read: another table's where it's named, else the row's own. */
+  const columns = (args: string): ScriptName[] => other(args)?.columns ?? [...(n.fields ?? []), ...(n.labels ?? []).map((l) => ({ name: l, unit: 'words' }))];
+  const offer = (typed: string, of: ScriptName[], after = ['']) => ({ from: pos - typed.length, options: of.flatMap((c) => after.map((a) => ({ ...named({ name: inString(c.name), unit: c.unit }, 'property'), label: inString(c.name) + a }))), validFor: /^[^"]*$/ });
+  m = /\brows\(([^()]*)\)\s*\.\w+\(\s*(?:"[^"]*"\s*,\s*by\s*=\s*)?"([^"]*)$/.exec(before);
+  if (m) return offer(m[2], columns(m[1]));
+  m = /\brows\(([^()]*)$/.exec(before);
+  if (!m) return null;
+  const args = m[1];
+  const typed = /\b(of|within|where|by)\s*=\s*(?:\[[^\]]*)?"([^"]*)$/.exec(args);
+  if (typed) {
+    if (typed[1] === 'of') return { from: pos - typed[2].length, options: (n.tables ?? []).filter((t) => t.rows).map((t) => ({ label: t.name, type: 'namespace', detail: 'table' })), validFor: /^[^"]*$/ };
+    if (typed[1] === 'within') return offer(typed[2], (n.labels ?? []).map((l) => ({ name: l, unit: 'words' })));
+    if (typed[1] === 'by') return offer(typed[2], columns(args), [' down', ' up']);
+    // A filter's next name, after its `;`; what it may hold is the planner's to type.
+    const part = typed[2].slice(typed[2].lastIndexOf(';') + 1).trimStart();
+    return part.includes(':') ? { from: pos, options: [] } : offer(part, columns(args), [': ']);
+  }
+  const key = /(?:^|,)\s*(\w*)$/.exec(args);
+  return key ? { from: pos - key[1].length, options: ROWS_KEYS.filter(([k]) => !new RegExp(`\\b${k.split('=')[0]}\\s*=`).test(args)).map(([label, detail]) => ({ label, type: 'keyword', detail })), validFor: /^\w*=?$/ } : null;
+}
+
 /** The completion source: what fits where the cursor is. */
 export function scriptCompletions(names: () => ScriptNames) {
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
@@ -78,6 +119,8 @@ export function scriptCompletions(names: () => ScriptNames) {
     const { handle, p } = written.handle === null && n.row ? { handle: n.row, p: 'p' } : written;
     const calls = n.calls;
 
+    const other = n.row ? rowsCompletions(n, before, ctx.pos) : null;
+    if (other) return other;
     // lookup("…"): the project's parameter tables; then the table's columns; then the keys it filters on.
     let m = /(?:lookup|interpolate)\(\s*"([^"]*)$/.exec(before);
     if (m) return { from: ctx.pos - m[1].length, options: (n.tables ?? []).map((t) => ({ label: t.name, type: 'namespace', detail: t.rows ? 'table' : 'parameter table', info: `columns: ${t.columns.map((c) => c.name).join(', ') || 'none'}\n${t.rows ? 'matched on' : 'filters'}: ${t.filters.join(', ') || 'none'}` })), validFor: /^[^"]*$/ };
@@ -159,6 +202,7 @@ export function scriptCompletions(names: () => ScriptNames) {
     const own = await localCompletionSource(ctx);
     const options: Completion[] = [
       ...(calls?.library ?? []).map((c) => call(c, 'function')),
+      ...(n.row ? (calls?.rowGlobals ?? []).map((c) => call(c, 'function')) : []),
       ...(n.kind === 'table' ? (calls?.tableGlobals ?? []).map((c) => call(c, 'function')) : []),
       ...(calls?.starlark ?? []).map((c) => call(c, 'function')),
       ...(own?.options ?? []),
@@ -190,8 +234,10 @@ export function scriptHover(names: () => ScriptNames) {
           ? [...(calls.column ?? []), ...(calls.allocationUnit ?? [])]
         : n.kind === 'formula' && new RegExp(`\\b${handle}\\.$`).test(line.text.slice(0, start))
           ? calls.unitParts
-          : []
-      : [...calls.library, ...(n.kind === 'table' ? calls.tableGlobals : []), ...calls.starlark];
+          : n.row && /\)\s*\.$/.test(line.text.slice(0, start))
+            ? (calls.rows ?? [])
+            : []
+      : [...calls.library, ...(n.row ? (calls.rowGlobals ?? []) : []), ...(n.kind === 'table' ? calls.tableGlobals : []), ...calls.starlark];
     const found = pool.find((c) => c.name === word);
     if (!found) return null;
     return {

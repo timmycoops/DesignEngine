@@ -187,6 +187,7 @@ fn test_result(t: &zd_core::FormulaTest, formula: &Formula) -> Result<(), String
             sections: Vec::new(),
             rom_coals: if rom_coal.is_some() { vec![map(&t.rom_coal)] } else { Vec::new() },
             column: map(&t.unit),
+            rows: None,
         };
         let out = match (formula.run(&input, &[0]), &t.stops) {
             (Err(p), Some(words)) if p.message.to_lowercase().contains(&words.to_lowercase()) => return Ok(()),

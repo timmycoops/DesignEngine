@@ -7,12 +7,12 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use zd_core::{AttrValue, Attributes, ColumnValues, ParamValue, ParameterTable, Table, filter_fits};
 
 use crate::lookups::{keys_words, script_value};
-use crate::{ScriptValue, dates};
+use crate::{RowSets, ScriptValue, dates};
 
 /// The columns a date is looked for in, in order, where the formula doesn't say which.
 const DATED: [&str; 3] = ["from", "date", "start"];
@@ -24,8 +24,12 @@ type Index = Arc<HashMap<Vec<String>, Vec<u32>>>;
 /// A table of rows a formula looks up, every column it reads there already worked out.
 pub struct RowsTable {
     table: Arc<Table>,
+    /// Those of its columns formulas gave.
+    worked: Vec<String>,
     /// An index a set of columns.
     by: Mutex<Vec<(Vec<usize>, Index)>>,
+    /// Its rows as `rows(of=…)` reads them, made the first time it does.
+    sets: OnceLock<Arc<RowSets>>,
 }
 
 impl fmt::Debug for RowsTable {
@@ -35,7 +39,7 @@ impl fmt::Debug for RowsTable {
 }
 
 /// A cell as it's matched: its word, case and the spaces round it aside, or its number as it's written.
-fn cell(values: &ColumnValues, row: usize) -> Option<String> {
+pub(crate) fn cell(values: &ColumnValues, row: usize) -> Option<String> {
     match values {
         ColumnValues::Text(v) => v[row].as_deref().map(str::trim).filter(|w| !w.is_empty()).map(str::to_lowercase),
         ColumnValues::Number(v) => v[row].map(number_word),
@@ -95,8 +99,17 @@ fn asked(keys: &Attributes, on: Option<&On>) -> String {
 }
 
 impl RowsTable {
-    pub fn new(table: Arc<Table>) -> Self {
-        RowsTable { table, by: Mutex::default() }
+    /// A table with its columns formulas gave, by name.
+    pub fn new(table: Arc<Table>, worked: Vec<String>) -> Self {
+        RowsTable { table, worked, by: Mutex::default(), sets: OnceLock::new() }
+    }
+
+    pub(crate) fn sets(&self) -> Arc<RowSets> {
+        let made = || {
+            let not_here = self.table.calculated.iter().map(|c| c.name.clone()).filter(|n| self.table.column(n).is_none()).collect();
+            Arc::new(RowSets::new(self.table.clone(), self.table.own_order(), self.worked.clone(), not_here))
+        };
+        self.sets.get_or_init(made).clone()
     }
 
     fn names(&self) -> Vec<&str> {
@@ -219,7 +232,7 @@ mod tests {
         let costs = Table { columns: vec![TableColumn::text("strip", w(&["1", "2", "2"])), TableColumn::text("digger", w(&["EX1", "EX1", "DL1"])), TableColumn::number("cost", "$/t", n(&[31.0, 28.0, 19.0]))], ..Default::default() }.with_levels_from_words();
         let prices = Table { columns: vec![TableColumn::text("product", w(&["thermal", "thermal", "coking"])), TableColumn::text("from", w(&["", "2027-06-01", ""])), TableColumn::number("price", "$/t", n(&[104.0, 94.0, 210.0]))], ..Default::default() };
         let rules = ParameterTable::from_csv("when product,when from,price ($/t)\nthermal,,104\nthermal,2027-06-01,94\n,,80\n").unwrap();
-        let rows = |t| LookedUp::Rows(Arc::new(RowsTable::new(Arc::new(t))));
+        let rows = |t| LookedUp::Rows(Arc::new(RowsTable::new(Arc::new(t), Vec::new())));
         Arc::new(Lookups { own: Vec::new(), named: vec![("Costs".into(), rows(costs)), ("Prices".into(), rows(prices)), ("Price rules".into(), LookedUp::Parameters(Arc::new(rules)))] })
     }
 
