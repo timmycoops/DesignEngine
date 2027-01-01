@@ -90,6 +90,8 @@ fn totals_are_their_formulas(sheet: &ReportSheet) {
             RowMade::Over { of: a, per, times } => (sum(of(per)) != 0.0).then(|| times * sum(of(a)) / sum(of(per))),
             RowMade::Weighted { by } => (sum(of(by)) != 0.0).then(|| r.values.iter().zip(&of(by).values).map(|(v, w)| v.unwrap_or(0.0) * w.unwrap()).sum::<f64>() / sum(of(by))),
             RowMade::Alone => None,
+            // A measure's total is its formula's on the whole run: no sum of these makes it.
+            RowMade::Measured => r.total,
         };
         assert_eq!(r.total.is_some(), want.is_some(), "{r:?}");
         near(r.total.unwrap_or(0.0), want.unwrap_or(0.0), 1e-9 * want.unwrap_or(0.0).abs());

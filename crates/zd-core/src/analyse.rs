@@ -100,6 +100,9 @@ pub struct TableChart {
     /// histogram.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub along: Option<String>,
+    /// Or along the months, quarters or years a scenario's last run dug its rows in (decision 0156), in place of `along`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<ByPeriod>,
     /// The width of a step along a number field (a line) or of a bin (a histogram); a histogram without one takes 20
     /// even bins over the values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,6 +129,13 @@ impl TableChart {
             ChartKind::Scatter => need(2, "two fields, across then up")?,
             ChartKind::Line if self.fields.is_empty() => return Err("a line takes one field or more".into()),
             ChartKind::Line => {}
+        }
+        if self.period.is_some() {
+            return match self.kind {
+                ChartKind::Scatter | ChartKind::Histogram => Err(format!("a {} isn't drawn by when its rows were dug: bars and a line are", self.kind.words())),
+                _ if self.along.is_some() || self.step.is_some() => Err("a chart goes along when its rows were dug or along a field, not both".into()),
+                _ => Ok(()),
+            };
         }
         if matches!(self.kind, ChartKind::Bars | ChartKind::Line) && self.along.as_deref().is_none_or(|a| a.trim().is_empty()) {
             return Err(format!("{} go along a level or a field: say which", self.kind.words()));

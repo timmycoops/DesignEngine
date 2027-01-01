@@ -25,6 +25,8 @@ export interface Draft {
   kind: ChartKind;
   fields: string[];
   along: string;
+  /** Along the periods a scenario's run dug the rows in (0156), in place of `along`. */
+  period: ByPeriod | null;
   by: string;
   step: string;
   countRows: boolean;
@@ -38,7 +40,7 @@ export interface Draft {
 export function newDraft(lists: Pick<AnalyseLists, 'fields' | 'words'>, levels: string[] = [], node: string[] = []): Draft {
   const field = pivotField(lists.fields);
   const { down, across } = levels.length > 0 ? pivotLevels(levels, node) : { down: '', across: lists.words[0] ?? '' };
-  return { name: '', kind: 'bars', fields: field ? [field] : [], along: across || down, by: across ? down : '', step: '', countRows: false, when: {} };
+  return { name: '', kind: 'bars', fields: field ? [field] : [], along: across || down, period: null, by: across ? down : '', step: '', countRows: false, when: {} };
 }
 
 /** A saved chart in the form. */
@@ -48,6 +50,7 @@ export function draftOf(chart: TableChart): Draft {
     kind: chart.kind,
     fields: [...chart.fields],
     along: chart.along ?? '',
+    period: chart.period ?? null,
     by: chart.by ?? '',
     step: chart.step == null ? '' : String(chart.step),
     countRows: !!chart.count_rows,
@@ -83,9 +86,10 @@ export function chartOf(draft: Draft, id = UNSAVED): { chart: TableChart } | { w
   const { least, most } = fieldsTaken(draft.kind);
   const fields = draft.fields.filter(Boolean).slice(0, most);
   if (fields.length < least) return { wait: draft.kind === 'scatter' ? 'Pick a field across and a field up' : 'Pick a field to chart' };
-  if (goesAlong(draft.kind) && !draft.along) return { wait: draft.kind === 'bars' ? 'Pick what the bars go along' : 'Pick what the line goes along' };
+  const period = goesAlong(draft.kind) ? draft.period : null;
+  if (goesAlong(draft.kind) && !draft.along && !period) return { wait: draft.kind === 'bars' ? 'Pick what the bars go along' : 'Pick what the line goes along' };
   let step: number | undefined;
-  if (draft.step.trim()) {
+  if (draft.step.trim() && !period) {
     step = Number(draft.step.trim());
     if (!Number.isFinite(step) || step <= 0) return { wait: 'A bin or step width is a number above 0' };
   }
@@ -96,7 +100,8 @@ export function chartOf(draft: Draft, id = UNSAVED): { chart: TableChart } | { w
     kind: draft.kind,
     when: Object.keys(draft.when).length > 0 ? draft.when : undefined,
     fields,
-    along: goesAlong(draft.kind) ? draft.along : undefined,
+    along: goesAlong(draft.kind) && !period ? draft.along : undefined,
+    period: period ?? undefined,
     step: usesStep ? step : undefined,
     by: splitsBy(draft.kind) && draft.by ? draft.by : undefined,
     count_rows: draft.kind === 'histogram' ? draft.countRows : undefined,
@@ -117,6 +122,7 @@ export function saveChartParams(table: string, draft: Draft, chart?: string): Re
     when: c.when ?? {},
     fields: c.fields,
     ...(c.along ? { along: c.along } : {}),
+    ...(c.period ? { period: c.period } : {}),
     ...(c.step != null ? { step: c.step } : {}),
     ...(c.by ? { by: c.by } : {}),
     count_rows: !!c.count_rows,
@@ -183,6 +189,8 @@ export function drawing(view: ChartView, look: ChartLook): { option: Record<stri
     grid: room(8, { right: 16, top: 28, bottom: 28, containLabel: true }),
   };
   const legend = (names: string[]) => (names.length > 1 ? { legend: { top: 0, textStyle: { color: look.words }, data: names } } : {});
+  // From the axis to the right, so a long name isn't cut off at the edge.
+  const title = { color: look.muted, fontSize: 12, align: 'left' };
   if (view.kind === 'scatter') {
     const [x, y] = view.series;
     const groups = view.colours && view.colours.length > 0 ? view.colours : [''];
@@ -201,7 +209,7 @@ export function drawing(view: ChartView, look: ChartLook): { option: Record<stri
         ...legend(groups.filter(Boolean)),
         tooltip: { trigger: 'item', valueFormatter: valueWords },
         xAxis: measureAxis(look, axisName(x?.name ?? '', x?.unit ?? ''), { nameGap: 24, scale: true, splitLine: { lineStyle: { color: look.line } } }),
-        yAxis: amountsAxis(look, { splitNumber: 5, name: axisName(y?.name ?? '', y?.unit ?? ''), scale: true }),
+        yAxis: amountsAxis(look, { splitNumber: 5, name: axisName(y?.name ?? '', y?.unit ?? ''), nameTextStyle: title, scale: true }),
         series: groups.map((g, i) => ({ type: 'scatter', name: g || (y?.name ?? ''), data: data[i], symbolSize: many ? 4 : 8, large: many, itemStyle: { opacity: 0.8 } })),
       },
     };
@@ -216,7 +224,7 @@ export function drawing(view: ChartView, look: ChartLook): { option: Record<stri
       ...legend(view.series.map((s) => s.name)),
       tooltip: { trigger: 'axis', axisPointer: { type: bar ? 'shadow' : 'line' }, valueFormatter: valueWords },
       xAxis: namesAxis(look, view.categories, { name: view.across, nameLocation: 'middle', nameGap: 24, nameTextStyle: { color: look.muted, fontSize: 12 } }),
-      yAxis: amountsAxis(look, { splitNumber: 5, name: view.series.length === 1 ? axisName(view.series[0].name, unit) : unit }),
+      yAxis: amountsAxis(look, { splitNumber: 5, name: view.series.length === 1 ? axisName(view.series[0].name, unit) : unit, nameTextStyle: title }),
       series: view.series.map((s) => ({
         type: bar ? 'bar' : 'line',
         name: s.name,

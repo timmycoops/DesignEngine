@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use zd_core::{Body, ByPeriod, ColumnValues, Every, FieldRule, ObjectId, Table, TableColumn};
 use zd_sched::PeriodKind;
+use zd_sched::periods::PeriodEdges;
 use zd_script::{NO_PLACE, NOT_DUG, RunTask, SplitTasks};
 
 use crate::calc_order::weights_of;
@@ -28,7 +29,8 @@ pub(crate) struct Periods<'a> {
     whole: &'a Table,
     pub scenario: ObjectId,
     name: String,
-    every: Every,
+    /// `months`, as what its groups are called together.
+    plural: &'static str,
     /// What the parts are grouped by: `Month`, or `Month dug` where the table has a column of that name.
     pub column: String,
     labels: Vec<String>,
@@ -112,15 +114,38 @@ fn is_output(table: &Table, log: &Table) -> bool {
     table.rows() == log.rows() && ["Process", "Unit", "Start hour"].into_iter().all(same)
 }
 
+/// What a run's rows are split at.
+pub(crate) enum SplitAt<'e> {
+    Every(Every),
+    /// Periods of a page's own, by when each starts in clock hours from the run's first midnight, and its name.
+    Edges(&'e PeriodEdges),
+}
+
 impl<'a> Periods<'a> {
     pub fn of(table: &'a Table, by: ByPeriod, lookup: ParameterLookup<'_>) -> Result<Periods<'a>, String> {
+        Periods::split_at(table, by.scenario, SplitAt::Every(by.every), lookup)
+    }
+
+    pub fn split_at(table: &'a Table, scenario_id: ObjectId, at: SplitAt<'_>, lookup: ParameterLookup<'_>) -> Result<Periods<'a>, String> {
         let project = lookup.project().ok_or("rows are split by when they were dug in a project, which has the scenario")?;
-        let scenario = lookup.held(by.scenario).ok_or("the scenario these rows are split by has since been deleted: pick another, or show them not by period")?;
+        let scenario = lookup.held(scenario_id).ok_or("the scenario these rows are split by has since been deleted: pick another, or show them not by period")?;
         let Body::Schedule(setup) = &scenario.body else { return Err(format!("{} isn't a scenario, so it has no run to split rows by", scenario.name)) };
         let name = scenario.name.clone();
-        let Some(output) = lookup.run_of(by.scenario) else { return Err(format!("{name} hasn't been run yet, so none of its blocks has a date: run it, then split by when they were dug")) };
+        let Some(output) = lookup.run_of(scenario_id) else { return Err(format!("{name} hasn't been run yet, so none of its blocks has a date: run it, then split by when they were dug")) };
         let Body::Table(log) = &output.body else { return Err(format!("{}, the last run of {name}, isn't a table", output.name)) };
-        let (labels, split) = crate::builtin::run_split(project, by.scenario, &output, log, period_kind(by.every))?;
+        let (title, plural, edges) = match at {
+            SplitAt::Every(every) => {
+                let plural = match every {
+                    Every::Month => "months",
+                    Every::Quarter => "quarters",
+                    Every::Year => "years",
+                };
+                (period_kind(every).title(), plural, crate::builtin::run_edges(&output, log, period_kind(every))?)
+            }
+            SplitAt::Edges(e) => ("Period", "periods", e.clone()),
+        };
+        let split = crate::builtin::run_split(project, scenario_id, &output, log, &edges.edges);
+        let labels = edges.labels;
 
         let set_up = crate::builtin::scenario_processes(project, setup);
         let process = |p: &String| {
@@ -134,7 +159,7 @@ impl<'a> Periods<'a> {
             processes = did.processes.iter().map(process).collect::<Vec<_>>();
             (tasks, on, said) = (did.tasks, OnRows::Each, None);
         } else {
-            let run = run_on_rows(table, by.scenario, &scenario, lookup)?.ok_or_else(|| format!("{name} hasn't been run yet"))?;
+            let run = run_on_rows(table, scenario_id, &scenario, lookup)?.ok_or_else(|| format!("{name} hasn't been run yet"))?;
             processes = run.did.processes.iter().map(process).collect::<Vec<_>>();
             quantities(table, &mut processes, &run.place_of, run.places, lookup);
             on = put(&run.did.tasks, &processes, run.place_of, run.places, &run.placed, &run.elsewhere);
@@ -143,24 +168,23 @@ impl<'a> Periods<'a> {
         if processes.iter().all(|p| !p.digs) {
             processes.iter_mut().for_each(|p| p.digs = true);
         }
-        let carried = crate::builtin::report_fields(project, by.scenario).unwrap_or_default().into_iter().map(|f| (f.field.trim().to_lowercase(), f.process.trim().to_lowercase())).collect();
-        let title = period_kind(by.every).title();
+        let carried = crate::builtin::report_fields(project, scenario_id).unwrap_or_default().into_iter().map(|f| (f.field.trim().to_lowercase(), f.process.trim().to_lowercase())).collect();
         let taken = |n: &str| table.columns.iter().map(|c| &c.name).chain(table.calculated.iter().map(|c| &c.name)).any(|c| c.eq_ignore_ascii_case(n));
         let column = if taken(title) { format!("{title} dug") } else { title.to_string() };
-        Ok(Periods { whole: table, scenario: by.scenario, name, every: by.every, column, labels, split: Arc::new(split), tasks, processes, carried, on, said })
-    }
-
-    /// `months`, as what its groups are called together.
-    pub fn plural(&self) -> &'static str {
-        match self.every {
-            Every::Month => "months",
-            Every::Quarter => "quarters",
-            Every::Year => "years",
-        }
+        Ok(Periods { whole: table, scenario: scenario_id, name, plural, column, labels, split: Arc::new(split), tasks, processes, carried, on, said })
     }
 
     fn label(&self, period: u32) -> &str {
         if period == NOT_DUG { NOT_DUG_SAID } else { &self.labels[period as usize] }
+    }
+
+    /// Each period in order, with the parts dug in it; what the run never dug is in none.
+    pub fn each(&self, parts: &Parts) -> Vec<(String, Vec<usize>)> {
+        let mut under: Vec<(String, Vec<usize>)> = self.labels.iter().map(|l| (l.clone(), Vec::new())).collect();
+        for (i, p) in parts.period.iter().enumerate().filter(|(_, p)| **p != NOT_DUG) {
+            under[*p as usize].1.push(i);
+        }
+        under
     }
 
     /// What shares a column out: the digging processes of that field, or any of it where none digs it; else the process
@@ -332,14 +356,14 @@ impl<'a> Periods<'a> {
         let hours: Vec<&str> = parts.by_hours.iter().map(String::as_str).filter(|n| shown(n)).collect();
         if let Some((first, rest)) = hours.split_first() {
             let more = if rest.is_empty() { String::new() } else { format!(" and {} more", rest.len()) };
-            out.push(format!("{first}{more}: shared over the {} by the hours worked on each block, since no process of {} digs {}. Name the process it goes with under {}'s Reporting fields", self.plural(), self.name, if rest.is_empty() { "it" } else { "them" }, self.name));
+            out.push(format!("{first}{more}: shared over the {} by the hours worked on each block, since no process of {} digs {}. Name the process it goes with under {}'s Reporting fields", self.plural, self.name, if rest.is_empty() { "it" } else { "them" }, self.name));
         }
         for (name, periods, whole) in totals {
             let off = periods - whole;
             let more = if off > 0.0 { "more" } else { "less" };
             out.push(format!(
                 "{name}: the {} add up to {} and the whole is {}, {} {more}. Its formula gives a part of a block something other than that part of the block's own",
-                self.plural(),
+                self.plural,
                 figure(*periods),
                 figure(*whole),
                 figure(off.abs())

@@ -142,6 +142,10 @@ pub struct ObjectSummary {
     /// A table's own layer (decision 0110): the solids it took in, the only ones it reads. Tables only.
     #[serde(skip_serializing_if = "Option::is_none")]
     own_layer: Option<zd_core::LayerId>,
+    /// The revision a table's values have stood since, where only new formulas have been put on it since (0152): a run on it
+    /// from then on isn't on an older table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unchanged_since: Option<u32>,
 }
 
 fn row(project: &Project, object: &Object, origin: [f64; 3]) -> ObjectSummary {
@@ -169,6 +173,7 @@ fn row(project: &Project, object: &Object, origin: [f64; 3]) -> ObjectSummary {
             Body::Table(t) => t.own_layer(),
             _ => None,
         },
+        unchanged_since: object.unchanged_since(),
     }
 }
 

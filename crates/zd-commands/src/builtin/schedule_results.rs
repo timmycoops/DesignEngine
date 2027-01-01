@@ -16,6 +16,7 @@ use zd_sched::{Timeline, UnitClock};
 use super::schedule::{OLDER_RESULT_TABLES, OUTPUT_TABLE, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, UNIT_CLOCKS_ATTRIBUTE};
 use super::schedule_held::SetupCache;
 use super::schedule_setup::ResultTableView;
+use crate::table_measures::{MeasuresDug, on_a_run};
 
 /// The tables a schedule's run wrote: its output, and any a run before S3 wrote (events, by month, by quarter, by
 /// year, by leaf) not yet brought up. `objects` are the project's, its solids left out or not.
@@ -58,6 +59,8 @@ pub struct ScheduleResultsView {
     pub reporting: Vec<ReportingView>,
     /// Why the scenario's reporting periods table can't be read, its default used meanwhile; none when it reads.
     pub reporting_said: Option<String>,
+    /// Whether the table it schedules has measures of its own (0156), shown in place of the strip ratio worked out here.
+    pub measured: bool,
     /// Whether the periods split a task by its units' clocks as the run counted them: false for an output from before
     /// clocks were kept whose setup no longer checks, split by clock hours.
     pub by_operating_hours: bool,
@@ -424,10 +427,15 @@ fn units_of(output: &zd_core::Object, log_units: &[String]) -> Vec<String> {
     units
 }
 
-/// A run's periods, and each of its tasks' share in each it was dug in, split at an edge as the Schedule pages split it
-/// (0153): what a table's rows are split by.
-pub(crate) fn run_split(project: &Project, id: ObjectId, output: &zd_core::Object, log: &Table, kind: zd_sched::PeriodKind) -> Result<(Vec<String>, zd_script::SplitTasks), String> {
+/// The periods of one length a run falls in, from its output.
+pub(crate) fn run_edges(output: &zd_core::Object, log: &Table, kind: zd_sched::PeriodKind) -> Result<PeriodEdges, String> {
     let start = first_day(log).ok_or_else(|| format!("{} doesn't say when its tasks start", output.name))?;
+    Ok(zd_sched::kind_edges(kind, &zd_sched::Timeline { start }, numbers(log, "Finish hour").into_iter().fold(0.0, f64::max)))
+}
+
+/// Each of a run's tasks' share in each period it was dug in, split at an edge as the Schedule pages split it (0153): what a
+/// table's rows are split by.
+pub(crate) fn run_split(project: &Project, id: ObjectId, output: &zd_core::Object, log: &Table, edges: &[f64]) -> zd_script::SplitTasks {
     let log_units = words(log, "Unit");
     let units = units_of(output, &log_units);
     let at: HashMap<&str, u32> = units.iter().enumerate().map(|(k, u)| (u.as_str(), k as u32)).collect();
@@ -436,15 +444,14 @@ pub(crate) fn run_split(project: &Project, id: ObjectId, output: &zd_core::Objec
     let (from, to, hours) = (numbers(log, "Start hour"), numbers(log, "Finish hour"), numbers(log, "Hours"));
     let trucks = KeptTrucks::of(output, log);
     let spans = TaskSpans { unit: &unit, process: &none, leaf: &none, start: &from, finish: &to, done: &hours, hours: &hours, trucks: trucks.as_ref().map(|t| t.tasks()) };
-    let edges = zd_sched::kind_edges(kind, &zd_sched::Timeline { start }, to.iter().copied().fold(0.0, f64::max));
     let mut split = zd_script::SplitTasks { from: Vec::with_capacity(log.rows() + 1), shares: Vec::with_capacity(log.rows()) };
-    zd_sched::periods::each_share(spans, &edges.edges, &unit_clocks(project, id, output, &units), |_| true, |task, period, share| {
+    zd_sched::periods::each_share(spans, edges, &unit_clocks(project, id, output, &units), |_| true, |task, period, share| {
         // The tasks come in their order.
         split.from.resize(task + 1, split.shares.len() as u32);
         split.shares.push((period as u32, share));
     });
     split.from.resize(log.rows() + 1, split.shares.len() as u32);
-    Ok((edges.labels, split))
+    split
 }
 
 /// A schedule's last run; none until it's run.
@@ -517,6 +524,37 @@ pub(crate) fn run_read<'a>(held: Option<&SetupCache>, project: &'a Project, id: 
     Ok(Some(RunRead { output, deadheads, levels, units, processes, tasks, hours, leaves, first, end, end_hour, clocks, trucks, reported, parts }))
 }
 
+/// The periods a page shows a run by, when the last of them ends, and whether that's before the run does: the rest is then
+/// cut off as one more and left out.
+fn page_edges(row: &ReportingRow, line: &Timeline, end: f64) -> (PeriodEdges, f64, bool) {
+    let p = zd_sched::periods::grain_edges(row, line, end);
+    let until = p.ends.last().map_or(end, |e| e.min(end));
+    (p, until, until < end)
+}
+
+/// The measures of the table a scenario schedules (0156), on what its last run dug in each period of one of its pages:
+/// `by month`, as [`PeriodsView::what`] has it. Empty where the table has none, or it hasn't been run.
+pub fn schedule_measures(project: &Project, id: ObjectId, what: &str) -> Result<MeasuresDug, String> {
+    let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
+    let grain = Grain::ALL.into_iter().find(|g| g.by() == what).ok_or_else(|| format!("a run isn't shown {what}"))?;
+    let Some((_, log)) = output_of(project, &o.name) else { return Ok(MeasuresDug::default()) };
+    let Some(start) = first_day(log) else { return Ok(MeasuresDug::default()) };
+    let end = numbers(log, "Finish hour").into_iter().fold(0.0, f64::max);
+    let row = reporting_rows(project, id).0.into_iter().find(|r| r.grain == grain).unwrap_or_else(|| zd_sched::periods::usual_row(grain));
+    let (mut p, until, stops) = page_edges(&row, &Timeline { start }, end);
+    let shown = p.edges.len();
+    if stops {
+        p.edges.push(until);
+        p.labels.push(String::new());
+    }
+    let dug = on_a_run(project, id, &p, |dug| {
+        let mut measures = dug.each();
+        measures.iter_mut().for_each(|m| m.each.truncate(shown));
+        MeasuresDug { measures, said: dug.said.clone() }
+    });
+    Ok(dug?.unwrap_or_default())
+}
+
 /// The Results tab's view of a schedule; none until it's run.
 pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<ScheduleResultsView>, String> {
     let Some(run) = run_read(None, project, id)? else { return Ok(None) };
@@ -532,14 +570,11 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         for grain in Grain::ALL {
             let ticked = rows.iter().find(|r| r.grain == grain);
             let row = ticked.copied().unwrap_or_else(|| zd_sched::periods::usual_row(grain));
-            let p = zd_sched::periods::grain_edges(&row, &line, run.end_hour);
+            let (p, until, stops) = page_edges(&row, &line, run.end_hour);
             reporting.push(ReportingView { period: grain.word(), length: row.length, to: row.to.map(Until::words).unwrap_or_default(), ticked: ticked.is_some(), count: p.edges.len() });
             if ticked.is_none() && grain.may_stop() {
                 continue;
             }
-            // Where they stop before the run does, the rest is cut off as one more and left out.
-            let until = p.ends.last().map_or(run.end_hour, |e| e.min(run.end_hour));
-            let stops = until < run.end_hour;
             let edges: Vec<f64> = p.edges.iter().copied().chain(stops.then_some(until)).collect();
             let (mut c, mut deadhead) = (run.cut_into(&edges), run.deadhead_hours(&edges));
             if stops {
@@ -579,6 +614,7 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         periods,
         reporting,
         reporting_said,
+        measured: crate::table_measures::has_measures(project, id),
         by_operating_hours,
         fields: reported.views,
         fields_said: reported.said,

@@ -43,7 +43,7 @@ fn a_formula_reads_others_and_any_table() {
 fn the_order_is_worked_out_and_a_formula_can_be_a_weight() {
     let mut t = pit();
     let calc = |name: &str, script: &str, rule: FieldRule| {
-        let c = CalculatedColumn { name: name.into(), unit: String::new(), script: script.into(), words: false, rule, parameters: vec![], scripts: vec![], lookups: vec![], lookup_names: vec![] };
+        let c = CalculatedColumn { name: name.into(), unit: String::new(), script: script.into(), words: false, rule, parameters: vec![], scripts: vec![], lookups: vec![], lookup_names: vec![], measure: false };
         bound(&zd_core::Project::default(), &c).unwrap()
     };
     // Written last first: d reads c, c reads b, b reads coal. Per strip (b = 0.9 coal) ash by b is ash by coal.

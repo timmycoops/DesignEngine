@@ -203,6 +203,8 @@ pub struct SaveChartParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub along: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<zd_core::ByPeriod>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
@@ -248,6 +250,7 @@ impl Command for SaveChart {
                 Field::new("when", FieldType::Text, "The rows it draws, in the filter's words; `range` names the table's ranges"),
                 Field::new("fields", FieldType::Texts, "The fields drawn: bars and histogram one, a line one or more, a scatter two (across, then up)"),
                 Field::new("along", FieldType::Text, "What bars or a line go along: a level or column of words, or for a line a field of numbers"),
+                Field::new("period", FieldType::Text, "Or along when a scenario's last run dug them: `scenario`, its id, and `every`, month, quarter or year"),
                 Field::new("step", FieldType::Number { unit: "" }, "The width of a step along a field of numbers, or of a histogram's bin"),
                 Field::new("by", FieldType::Text, "What bars are stacked by, or a scatter's points coloured by"),
                 Field::new("count_rows", FieldType::Bool, "A histogram counts rows rather than weighing each by the field's own weight"),
@@ -269,6 +272,7 @@ impl Command for SaveChart {
             when: kept_words(table, &p.when)?,
             fields: p.fields.iter().map(|f| f.trim().to_string()).filter(|f| !f.is_empty()).collect(),
             along: blank(&p.along),
+            period: p.period,
             step: p.step,
             by: blank(&p.by),
             count_rows: p.count_rows,

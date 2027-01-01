@@ -14,11 +14,13 @@ import { goToHour, setPeriodKind } from '@/workspace/scheduleDate';
 import { focusPart } from '@/workspace/scheduleSide';
 import { datesSaid, fmt, periodWords, timeWords, unitName } from './format';
 import { hiddenOf, hideKey, keepHidden, playLead } from './playSums';
+import { measureFigure } from './measureSums';
 import { PickedProperties } from './PropertiesPanel';
 import { deadheadsAt, dugBefore, dugShare, stripRatio, unitTasksAt } from './scheduleNow';
 import { fieldWords, PeriodBars, useScheduleDate } from './ScheduleResults';
 import { Words } from './ScheduleTrucks';
 import { wordsOf } from './truckSums';
+import { useMeasures } from './useMeasures';
 import { agrees, busy, hourWhen, PERIOD_WORDS, periodAt, shownAt, tickedKeys } from './schedulePeriods';
 
 const share = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)} %`);
@@ -37,6 +39,7 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
   const [hidden, setHidden] = useState(() => hiddenOf(view.id));
   useEffect(() => setHidden(hiddenOf(view.id)), [view.id]);
   const { periods, stopped } = shownAt(view, kind, hour);
+  const measures = useMeasures(view, periods?.what, of);
   if (!open) {
     return (
       <div className="flex w-7 shrink-0 flex-col items-center border-l border-border bg-card py-1" data-slot="schedule-reports" data-open="no">
@@ -61,7 +64,7 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
         <span className="font-semibold">Reports</span>
         <Choice value={(stopped ?? periods).what} options={tickedKeys(view)} labels={PERIOD_WORDS} onChange={setPeriodKind} label="The reports by each period ticked under Reports" />
-        <ShowMenu view={view} hidden={hidden} onShow={show} />
+        <ShowMenu view={view} measures={measures.measures.map((m) => m.name)} hidden={hidden} onShow={show} />
         <PanelButton variant="ghost" className="ml-auto size-6 p-0" title="Fold the reports away" onClick={() => setOpen(false)}>
           <ChevronRight className="size-4" />
         </PanelButton>
@@ -80,7 +83,7 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
               </p>
             )}
             <Picked view={view} of={of} hour={hour} />
-            <PeriodCard view={view} periods={periods} pick={pick} hidden={hidden} onTrace={(process) => setTrace({ what: periods.what, period: pick, process })} />
+            <PeriodCard view={view} periods={periods} measures={measures} pick={pick} hidden={hidden} onTrace={(process) => setTrace({ what: periods.what, period: pick, process })} />
             <ReportPart title={`A bar a ${PERIOD_WORDS[periods.what].toLowerCase()}`} note="click one to go to its start">
               <PeriodBars view={view} periods={periods} pick={pick} onPick={(k) => goToHour(periods.edges[k] ?? 0)} each={122} hidden={hidden} />
             </ReportPart>
@@ -93,9 +96,9 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
   );
 }
 
-/** What the panel shows: a tick a process and a reporting field, kept for this schedule; a field is added on Reporting. */
-function ShowMenu({ view, hidden, onShow }: { view: ScheduleResultsView; hidden: ReadonlySet<string>; onShow: (key: string, on: boolean) => void }) {
-  const item = (kind: 'process' | 'field', name: string) => (
+/** What the panel shows: a tick a process, a measure and a reporting field, kept for this schedule; a field is added on Reporting. */
+function ShowMenu({ view, measures, hidden, onShow }: { view: ScheduleResultsView; measures: string[]; hidden: ReadonlySet<string>; onShow: (key: string, on: boolean) => void }) {
+  const item = (kind: 'process' | 'field' | 'measure', name: string) => (
     <DropdownMenuCheckboxItem key={`${kind}-${name}`} checked={!hidden.has(hideKey(kind, name))} data-slot="play-show-item" data-name={name} onSelect={(e) => e.preventDefault()} onCheckedChange={(on) => onShow(hideKey(kind, name), on === true)}>
       {name}
     </DropdownMenuCheckboxItem>
@@ -110,6 +113,8 @@ function ShowMenu({ view, hidden, onShow }: { view: ScheduleResultsView; hidden:
       <DropdownMenuContent align="start">
         <DropdownMenuLabel>Processes</DropdownMenuLabel>
         {view.processes.map((p) => item('process', p.name))}
+        {measures.length > 0 && <DropdownMenuLabel>The table's measures</DropdownMenuLabel>}
+        {measures.map((m) => item('measure', m))}
         {view.fields.length > 0 && <DropdownMenuLabel>Reporting fields</DropdownMenuLabel>}
         {view.fields.map((f) => item('field', f.name))}
         <DropdownMenuSeparator />
@@ -130,12 +135,12 @@ function ReportPart({ title, note, children, slot }: { title: string; note?: str
   );
 }
 
-/** The period at the date: each process's figure with Trace, the strip ratio, and what was dug before it. */
-function PeriodCard({ view, periods, pick, hidden, onTrace }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; hidden: ReadonlySet<string>; onTrace: (process: string) => void }) {
+/** The period at the date: each process's figure with Trace, the table's measures or the strip ratio, and what was dug before it. */
+function PeriodCard({ view, periods, measures, pick, hidden, onTrace }: { view: ScheduleResultsView; periods: PeriodsView; measures: ReturnType<typeof useMeasures>; pick: number; hidden: ReadonlySet<string>; onTrace: (process: string) => void }) {
   const done = view.processes.map((_, k) => periods.done[k]?.[pick] ?? 0);
   const before = dugBefore(periods.done, pick);
-  const ratio = stripRatio(view.processes, done);
-  const ratioBefore = stripRatio(view.processes, before);
+  const ratio = measures.own ? null : stripRatio(view.processes, done);
+  const ratioBefore = measures.own ? null : stripRatio(view.processes, before);
   return (
     <ReportPart title={periodWords(periods.labels[pick])} note={`${timeWords(periods.from[pick])} to ${timeWords(periods.to[pick])}`} slot="schedule-period-card">
       <table className="w-full tabular-nums">
@@ -151,6 +156,15 @@ function PeriodCard({ view, periods, pick, hidden, onTrace }: { view: ScheduleRe
                   <Search className="inline size-3" /> Trace
                 </TextButton>
               </td>
+            </tr>
+          ))}
+          {measures.measures.map((m) => hidden.has(hideKey('measure', m.name)) ? null : (
+            <tr key={m.name} className="border-t border-border" data-slot="schedule-period-measure" data-name={m.name} data-value={m.each[pick] ?? ''} title="The table's own measure, on the totals of what was dug in it">
+              <td className="py-0.5">{m.name}</td>
+              <td className="text-right">
+                {measureFigure(m.each[pick])} {unitName(m.unit)}
+              </td>
+              <td />
             </tr>
           ))}
           {ratio && (
@@ -171,6 +185,12 @@ function PeriodCard({ view, periods, pick, hidden, onTrace }: { view: ScheduleRe
           ))}
         </tbody>
       </table>
+      {measures.said.length > 0 && (
+        <div className="text-warning" data-slot="schedule-measures-said" title={measures.said.join('\n')}>
+          {measures.said[0]}
+          {measures.said.length > 1 ? ` (and ${measures.said.length - 1} more)` : ''}
+        </div>
+      )}
       <div className="text-muted-foreground" data-slot="schedule-dug-before">
         Dug before {periodWords(periods.labels[pick])}: {view.processes.map((p, k) => `${p.name} ${fmt(before[k])} ${unitName(p.unit)}`).join(' · ')}
         {ratioBefore?.ratio != null && ` · strip ratio ${fmt(ratioBefore.ratio, 2)}`}

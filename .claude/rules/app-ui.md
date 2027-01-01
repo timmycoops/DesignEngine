@@ -56,7 +56,7 @@ changes the map here first, in its own decision.
   goes in. Everything else is a sheet docked on the right (`TableSheets.tsx`, one at a time, its edge dragged), never a
   dialog in front of the table: Levels, Fields, Parameters, Dataflow, What it makes (a plant's, `PlantSheet.tsx`, 0135, opened from
   its step on Dataflow), Inputs (set-up, decision 7), Checks (a check's
-  rows open under it), Ready for a schedule, Saved views, Ranges (`RangesView.tsx`, 0113, through `panels/ranges.ts`),
+  rows open under it), Ready for a schedule, Saved views, Ranges (`RangesView.tsx`, 0113, through `panels/ranges.ts`), Measures (`MeasuresSheet.tsx`, 0156),
   Compare with… and Report. A sheet asks the table to show something through `askGrid` (a saved view, a range's Show
   or Isolate), which brings Home forward. Right-click works on everything the table shows (decision 8): one
   `RightClickMenu` from the kit an area, the target read from `data-node`, `data-col`, `data-folder` and the like. Run

@@ -163,7 +163,7 @@ fn what_is_wrong_is_said_as_it_is_typed() {
     let (s, id) = planned();
     let t = table(&s, id);
     let said = |name: &str, script: &str| {
-        let c = CalculatedColumn { name: name.into(), unit: String::new(), script: script.into(), words: false, rule: FieldRule::AddsUp, parameters: vec![], scripts: vec![], lookups: vec![], lookup_names: vec![] };
+        let c = CalculatedColumn { name: name.into(), unit: String::new(), script: script.into(), words: false, rule: FieldRule::AddsUp, parameters: vec![], scripts: vec![], lookups: vec![], lookup_names: vec![], measure: false };
         check_typed(&t, &c, s.project()).problems.into_iter().map(|p| (p.line.unwrap_or(0), p.message)).collect::<Vec<_>>()
     };
     assert_eq!(said("x", r#"rows(by="margin down", upto=True).total("margin")"#), []);
@@ -257,7 +257,7 @@ fn timing_other_rows_on_a_large_mine() {
         let t = std::time::Instant::now();
         let g = grid(&s, id, &[name], false);
         let ms = t.elapsed().as_millis();
-        let c = CalculatedColumn { name: "tried".into(), unit: String::new(), script: script.into(), words: false, rule: FieldRule::AddsUp, parameters: vec![], scripts: vec![], lookups: vec![], lookup_names: vec![] };
+        let c = CalculatedColumn { name: "tried".into(), unit: String::new(), script: script.into(), words: false, rule: FieldRule::AddsUp, parameters: vec![], scripts: vec![], lookups: vec![], lookup_names: vec![], measure: false };
         let t = std::time::Instant::now();
         assert!(check_typed(&table(&s, id), &c, s.project()).problems.is_empty());
         println!("{name}: {n} rows by strip in {ms} ms, checked as it's typed in {} ms", t.elapsed().as_millis());

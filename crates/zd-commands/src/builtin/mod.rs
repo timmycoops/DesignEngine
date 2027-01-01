@@ -173,7 +173,7 @@ pub use table_csv_mapping::{ChainLevel, ColumnGuess, ColumnSeen, CsvCheck, CsvPr
 pub use schedule::{RunSchedule, RunScheduleParams, DUMPS_TABLE, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER, TRUCKS_RAN_ATTRIBUTE};
 pub(crate) use schedule::BLAST_LEAVES_ATTRIBUTE;
 pub(crate) use schedule_fields::{report_fields, scenario_processes};
-pub(crate) use schedule_results::{output_of, reporting_rows, run_split};
+pub(crate) use schedule_results::{output_of, reporting_rows, run_edges, run_split};
 pub(crate) use schedule_setup::ran_on;
 pub use schedule_blend_price::WORTH_TABLE;
 pub use schedule_blend::{BLEND_TABLES, BlendSchedule, BlendScheduleParams, BlendState, CAMPAIGNS_TABLE, RUN_TABLES, blend_table, blend_tables, schedule_blend_state};
@@ -185,7 +185,7 @@ pub use schedule_case_rows::CaseChange;
 pub use schedule_case_swaps::{CaseSwap, schedule_case_swaps};
 pub use schedule_case_compare::{CaseDifference, CaseStep, CasesCompared, schedule_compare_cases};
 pub use schedule_case_made::{MakeCaseScenario, MakeCaseScenarioParams, schedule_case_played};
-pub use schedule_cases::{CASE_MONTHS_TABLE, CASE_RUNS_TABLE, CaseFigures, CaseKind, CaseMeasures, CaseRun, CaseRunView, CaseSeries, CaseView, LeverView, RunCases, RunCasesParams, ScheduleCasesView, schedule_case_output, schedule_cases, schedule_try_changes};
+pub use schedule_cases::{CASE_MONTHS_TABLE, CASE_RUNS_TABLE, CaseFigures, CaseKind, CaseMeasure, CaseMeasures, CaseRun, CaseRunView, CaseSeries, CaseView, LeverView, OwnMeasure, RunCases, RunCasesParams, ScheduleCasesView, schedule_case_output, schedule_cases, schedule_try_changes};
 pub use schedule_steady::{FleetTriesView, FleetTryView, SteadyTrucks, SteadyTry, SteadyWithin, schedule_steady_trucks, schedule_try_fleet};
 pub use schedule_hauls::{HaulLegView, HaulPeriodsView, HaulRouteView, HaulsPageView, HaulsRunView, RoadView, schedule_haul_route, schedule_hauls_page};
 pub use schedule_haul_best::{HaulMoveView, HaulsBestView, HaulsSharedView, schedule_hauls_best};
@@ -214,7 +214,7 @@ pub use schedule_report::{Headline, LeftOut, PictureLook, PictureTaken, Pictures
 pub use schedule_report_cases::{ReportCase, ReportCases};
 pub use schedule_report_gantt::{GanttBar, GanttUnit, PictureAt, ReportGantt};
 pub use schedule_report_rows::{ReportRows, ReportSection};
-pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_results, schedule_solid_leaves, schedule_task, solid_leaves_of};
+pub use schedule_results::{PeriodsView, ProcessDoneView, ScheduleResultsView, SolidLeavesView, TaskWordsView, TasksView, UnitDoneView, schedule_measures, schedule_results, schedule_solid_leaves, schedule_task, solid_leaves_of};
 pub use schedule_named::{FieldSeries, NamedPartView, NamedPeriodsView, NamedScenarioView, PART_JOIN, PART_WORDS, PeriodSeries, named_periods, named_scenario, named_scenarios, part_key, part_named, scenario_named, scenario_table_names};
 pub use schedule_name_page::{NameColumnView, NamePlace, NameStacksView, NamesOnPitView, SetNames, SetNamesParams, SharedNameView, StackLevelView, StackWordView, StretchView, SuggestedView, schedule_name_stacks, schedule_names_on_pit};
 pub use schedule_names::{
