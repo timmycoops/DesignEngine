@@ -14,7 +14,6 @@ import { itemNow, onItem, onPickNode, openItem, pickedNodeNow, pickNode, poppedN
 import { ColourDot, ColourThisButton, useColourThis, useColumnColours } from './ColourThis';
 import { materialIn } from './colourSums';
 import { fmt, numbered, unitName } from './format';
-import { isSeamLevel } from './tableFields';
 import { TableGrid } from './TableGridView';
 import { UpdateRecords } from './UpdateRecords';
 import { CalculatedEditor } from './CalculatedEditor';
@@ -332,7 +331,7 @@ export function ReservesTable({
     let live = true;
     void reservesNodeOf(table.id, last).then((found) => {
       if (!live || !found) return;
-      const at = nodeForLeaf(breakdown.levels, found);
+      const at = nodeForLeaf(breakdown.levels, found, breakdown.seam);
       setNode(at.node);
       setOpen(at.open);
       setLeaf(found);
@@ -353,7 +352,7 @@ export function ReservesTable({
     setSaid(lacks ? warning(lacks) : null);
     if (!found) return;
     if (found.length === breakdown.levels.length) {
-      const at = nodeForLeaf(breakdown.levels, found);
+      const at = nodeForLeaf(breakdown.levels, found, breakdown.seam);
       setNode(at.node);
       setOpen(at.open);
       setLeaf(found);
@@ -493,10 +492,11 @@ export function ReservesTable({
 
   // The Dataflow tab follows the block shown here, or the seam or bench of it marked, with no press of Open its column.
   const levels = breakdown?.levels;
-  const followKey = table ? `${table.id}|${keyOf(node)}|${leaf ? keyOf(leaf) : ''}|${levels?.join('|') ?? ''}` : '';
+  const seamLevel = breakdown?.seam ?? null;
+  const followKey = table ? `${table.id}|${keyOf(node)}|${leaf ? keyOf(leaf) : ''}|${levels?.join('|') ?? ''}|${seamLevel ?? ''}` : '';
   useEffect(() => {
     if (!table || !levels) return;
-    const seam = levels.findIndex(isSeamLevel);
+    const seam = seamLevel === null ? -1 : levels.indexOf(seamLevel);
     if (seam > 0 && node.length >= seam) followInNotebook(table.id, leaf && startsWith(leaf, node) ? leaf : node);
   }, [followKey]);
 
@@ -706,7 +706,7 @@ export function ReservesTable({
   if (!table) return null;
 
   // A column is a block: the levels above the seam. A node at a block or below it opens its block's column.
-  const seamAt = breakdown ? breakdown.levels.findIndex(isSeamLevel) : -1;
+  const seamAt = breakdown?.seam ? breakdown.levels.indexOf(breakdown.seam) : -1;
   const canOpenColumn = seamAt > 0 && node.length >= seamAt;
   const columnNode = leaf && startsWith(leaf, node) ? leaf : node;
   const nodeHere = nodeAt(tree, node);
@@ -1612,7 +1612,7 @@ export function ReservesTable({
           </div>
           </RightClickMenu>
           {/* Analyse's chart and pivot, one page (decisions 0121 and 0149), in the table's place, the tree's pick setting what goes in. */}
-          {view === 'chart' && table && breakdown && <AnalyseChart table={table} levels={breakdown.levels} node={node} when={when} pick={pickWords} crumbs={pickedWords} />}
+          {view === 'chart' && table && breakdown && <AnalyseChart table={table} levels={breakdown.levels} seam={breakdown.seam} node={node} when={when} pick={pickWords} crumbs={pickedWords} />}
         </div>
       </div>
       </div>

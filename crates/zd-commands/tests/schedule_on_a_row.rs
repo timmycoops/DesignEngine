@@ -170,6 +170,29 @@ fn a_date_put_on_the_scheduled_table_doesnt_make_its_run_old_and_a_changed_value
     assert_eq!(grid(&s, t, &[], &["coal_out"]).said, ["Blocks has changed since LOM last ran: run LOM again to match them"]);
 }
 
+/// A chart, a view and a check saved, changed and taken off after a run read nothing a run reads (decision 0159): the run is
+/// still on the table as it is. A value changed among them makes it old, and a view saved after doesn't hide that.
+#[test]
+fn a_chart_a_view_or_a_check_saved_doesnt_make_its_run_old() {
+    let mut s = session();
+    let t = mine(&mut s);
+    run(&mut s, "LOM");
+    let old = |s: &Session| zd_commands::builtin::schedule_setup(s.project(), named(s, "LOM")).unwrap().check.iter().filter(|c| c.part == "table" && !c.ok).count();
+    let field = table(&s, t).columns.iter().find(|c| matches!(c.values, zd_core::ColumnValues::Number(_))).unwrap().name.clone();
+    s.run("table.save_chart", json!({ "table": t, "name": "By strip", "kind": "bars", "fields": [field], "along": "Strip" })).unwrap();
+    put(&mut s, t, "coal_out", r#"schedule("LOM", process="Coal dig").finish()"#, true).unwrap();
+    s.run("table.save_view", json!({ "table": t, "name": "Strips", "group": ["Strip"], "columns": [field] })).unwrap();
+    s.run("table.save_check", json!({ "table": t, "name": "All there", "kind": "no_rows", "when": { "Strip": "9" } })).unwrap_or_else(|e| panic!("{e}"));
+    for (what, name) in [("chart", "By strip"), ("view", "Strips"), ("check", "All there")] {
+        s.run(&format!("table.remove_{what}"), json!({ "table": t, what: name })).unwrap();
+    }
+    assert_eq!(old(&s), 0);
+    assert!(grid(&s, t, &[], &["coal_out"]).said.is_empty());
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block", "positions": ["B2", "B1"], "fixed": true }, { "name": "Seam" }] })).unwrap();
+    s.run("table.save_view", json!({ "table": t, "name": "Strips", "group": ["Strip"], "columns": [field] })).unwrap();
+    assert_eq!(old(&s), 1);
+}
+
 #[test]
 fn a_coarser_table_takes_its_leaves_a_finer_one_shares_and_one_with_no_level_is_refused() {
     let mut s = session();

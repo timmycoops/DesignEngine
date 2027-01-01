@@ -27,7 +27,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use zd_core::leaves::rows_fitting;
-use zd_core::{ColumnValues, Table, TableColumn, table_model::is_seam_level};
+use zd_core::{ColumnValues, Table, TableColumn};
 
 use crate::inputs::{optional, words};
 use crate::params::{Num, ParamRead, ParamRef, Params};
@@ -245,9 +245,8 @@ impl Groups {
 
 /// Each leaf's strip, its words down to the strip level joined, for counting made groups a strip.
 fn strip_words(table: &Table) -> Vec<String> {
-    let levels = table.level_names();
     let by_level = table.level_words();
-    let Ok((strip, _)) = strip_and_block(&levels) else { return vec![String::new(); table.rows()] };
+    let Ok((strip, _)) = strip_and_block(table) else { return vec![String::new(); table.rows()] };
     (0..table.rows()).map(|r| (0..=strip).map(|k| by_level[k][r].as_str()).collect::<Vec<_>>().join(" › ")).collect()
 }
 
@@ -269,7 +268,7 @@ impl Shape {
 
 fn shape(table: &Table) -> Result<Shape, String> {
     let levels = table.level_names();
-    let (strip, block) = strip_and_block(&levels)?;
+    let (strip, block) = strip_and_block(table)?;
     let by_level = table.level_words();
     // Each level's words once, in the level's order.
     let place = |k: usize| -> HashMap<&str, usize> {
@@ -591,7 +590,7 @@ fn walk(table: &Table, r: &GroupRow, shape: &Shape, places: &Places, params: &Pa
     let size_read = read_for(table, r, size_of, params)?;
     // The row's where above the stack: a block it leaves out breaks a run; one it keeps whose own leaves it leaves out
     // (a block with no U, for seam: U) is passed over.
-    let above: BTreeMap<String, String> = r.when.iter().filter(|(k, _)| !shape.levels_below.iter().any(|l| l.eq_ignore_ascii_case(k)) && !is_seam_level(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let above: BTreeMap<String, String> = r.when.iter().filter(|(k, _)| !shape.levels_below.iter().any(|l| l.eq_ignore_ascii_case(k)) && !table.is_seam(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
     let fits_above = if above.len() == r.when.len() { fits.to_vec() } else { keeps(table, fits.len(), &above, r.row, "where")? };
     let length_of = match &r.how {
         How::Length { field, .. } => {

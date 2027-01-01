@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
-use zd_core::{Body, ColumnValues, FieldRule, ObjectId, Project, Table, table_model::is_seam_level};
+use zd_core::{Body, ColumnValues, FieldRule, ObjectId, Project, Table};
 
 /// How many repeated or blank rows a line lists before saying how many more.
 const LISTED: usize = 10;
@@ -117,7 +117,7 @@ fn levels_line(t: &Table) -> ReadyCheck {
     if names.is_empty() {
         return line(ReadyLine::Levels, false, "no levels: name its levels on Build's Levels…, a strip level and a block level at least".into());
     }
-    let seam = names.iter().position(|l| is_seam_level(l));
+    let seam = t.seam_level();
     let block = match seam {
         Some(s) => s.checked_sub(1),
         None => Some(names.len() - 1),
@@ -131,7 +131,11 @@ fn levels_line(t: &Table) -> ReadyCheck {
     };
     let (strip, block) = (&names[b - 1], &names[b]);
     let order = if t.positions(block).is_some() { "by its positions" } else { "by name, in natural order (B2 before B10)" };
-    let below = seam.map_or(String::new(), |s| format!(", {} down the stack", names[s..].join(" › ")));
+    // With none, blocks aren't dug down a stack, which a seam level by another name needs said (decision 0159).
+    let below = match seam {
+        Some(s) => format!(", {} down the stack", names[s..].join(" › ")),
+        None => ". No level is the seam, so nothing is dug down a stack: where one is, mark it on Levels…".to_string(),
+    };
     line(ReadyLine::Levels, true, format!("{} › {block} along each {strip} {order}{below}", names[..b].join(" › ")))
 }
 

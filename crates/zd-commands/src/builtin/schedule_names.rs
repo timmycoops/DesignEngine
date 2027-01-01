@@ -740,7 +740,7 @@ impl Setup<'_> {
     pub(super) fn level_of_name(&mut self, inputs: &Inputs<'_>, name: &str) -> Result<Option<(String, bool)>, CommandError> {
         let Some(table) = self.table(inputs)? else { return Ok(None) };
         let levels = zd_core::leaves::levels(table);
-        let strip = zd_sched::tasks::strip_and_block(&levels).map_or(0, |x| x.0);
+        let strip = zd_sched::tasks::strip_and_block(table).map_or(0, |x| x.0);
         let names = self.part("names");
         let low = names.named("name", name).iter().flat_map(|&r| names.cell(r, "where").split(';')).filter_map(|w| levels.iter().position(|l| w.split_once(':').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(l)))).max();
         Ok(low.map(|k| (levels[k].clone(), k < strip)))

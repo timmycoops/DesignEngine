@@ -29,6 +29,9 @@ pub struct SchemaLevel {
     /// Whether its positions are the record (decision 0119); as it was unless given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixed: Option<bool>,
+    /// Whether it's the seam level (decision 0159); as it was unless given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam: Option<bool>,
     /// Its default word, where a solid with no word for the level is placed (decision 0129, workstream 3); as it was
     /// unless given, and none where given blank.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,6 +165,7 @@ pub fn apply_schema(table: &Table, p: &SchemaParams) -> Result<(Table, Vec<Strin
     }
     // 2. The levels, top down: each its column (made where new), positions kept unless given.
     if let Some(levels) = &p.levels {
+        let marked = levels.iter().any(|l| l.seam == Some(true));
         let wanted: Vec<TableLevel> = levels
             .iter()
             .map(|l| {
@@ -176,7 +180,8 @@ pub fn apply_schema(table: &Table, p: &SchemaParams) -> Result<(Table, Vec<Strin
                         None => format!("{name} has no default word"),
                     });
                 }
-                Ok(TableLevel { name, default, positions, fixed })
+                let seam = l.seam.or_else(|| was.and_then(|k| k.seam).filter(|_| !marked));
+                Ok(TableLevel { name, default, positions, fixed, seam })
             })
             .collect::<Result<_, String>>()?;
         if wanted.is_empty() && !t.levels.is_empty() {

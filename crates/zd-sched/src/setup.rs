@@ -295,7 +295,7 @@ fn unit_words(plan: &Plan, p: usize) -> String {
 /// levels or the words can't say them.
 pub fn where_tasks(table: &Table, plan: &Plan, tasks: &[usize]) -> Option<String> {
     let levels = table.level_names();
-    let (strip, block) = crate::tasks::strip_and_block(&levels).ok()?;
+    let (strip, block) = crate::tasks::strip_and_block(table).ok()?;
     let words = table.level_words();
     let mut blocks: Vec<Vec<String>> = Vec::new();
     let mut seen = std::collections::HashSet::new();

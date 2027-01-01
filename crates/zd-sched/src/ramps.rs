@@ -59,7 +59,7 @@ impl StripGround {
     /// Worked out from where each leaf's solids are: their middle in plan, their top and floor, and how far each
     /// reaches along the way given for it in plan. None where the table has no strips and blocks.
     pub fn new(table: &Table, middle: &[Option<[f64; 2]>], heights: &[Option<[f64; 2]>], reach: impl FnOnce(&[Option<[f64; 2]>]) -> Vec<Option<[f64; 2]>>) -> Option<StripGround> {
-        StripGround::along(table, strip_and_block(&table.level_names()).ok()?, middle, heights, reach)
+        StripGround::along(table, strip_and_block(table).ok()?, middle, heights, reach)
     }
 
     /// The same for a table whose strips and blocks are these levels.

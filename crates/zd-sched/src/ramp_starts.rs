@@ -129,7 +129,7 @@ fn with_line<T>(s: SetupTables<'_>, row: usize, then: impl FnOnce(&Line<'_>) -> 
     let with_groups = grouped(&s)?;
     let table = with_groups.as_ref().unwrap_or(s.table);
     let levels = table.level_names();
-    let at = strip_and_block(&levels)?;
+    let at = strip_and_block(table)?;
     let placed = Placed::of(table, &levels);
     let ground = s.strips.map(|g| &**g);
     let (pits, down) = {

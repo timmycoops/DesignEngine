@@ -41,7 +41,7 @@ impl Command for SetTableLevels {
             name: Self::NAME,
             summary: "Set a table's levels, top down, and each level's positions in order (strips 1 to 10, benches top down, a site's own order)",
             inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
-            params: vec![Field::new("levels", FieldType::Text, "The levels, top down: each {name, positions, fixed, default}; a word not listed is added at the end in order, a seam where the blocks have it, a default word kept unless given")],
+            params: vec![Field::new("levels", FieldType::Text, "The levels, top down: each {name, positions, fixed, default, seam}; a word not listed is added at the end in order, a seam where the blocks have it, a default word kept unless given. `seam` true marks the level a block's rows stack under, needed where it isn't named Seam or Horizon; kept unless given")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The table, its levels kept")],
         }
     }
@@ -54,8 +54,12 @@ impl Command for SetTableLevels {
         let mut next = table.clone();
         // A level's default word (decision 0129, workstream 3): as it was unless given, none where given blank.
         let mut levels = p.levels.clone();
+        // Which is the seam, the same (0159), till another is marked.
+        let marked = levels.iter().any(|l| l.seam == Some(true));
         for level in &mut levels {
-            let name = table.levels.iter().find(|k| k.name.eq_ignore_ascii_case(level.name.trim())).map_or_else(|| level.name.trim().to_string(), |k| k.name.clone());
+            let was = table.levels.iter().find(|k| k.name.eq_ignore_ascii_case(level.name.trim()));
+            level.seam = level.seam.or_else(|| was.and_then(|k| k.seam).filter(|_| !marked));
+            let name = was.map_or_else(|| level.name.trim().to_string(), |k| k.name.clone());
             level.default = super::table_schema::level_default(table, &name, level.default.as_deref()).map_err(CommandError::Invalid)?;
         }
         let set = next.set_levels(levels).map_err(CommandError::Invalid)?;
@@ -73,6 +77,9 @@ impl Command for SetTableLevels {
         }
         if !added.is_empty() {
             said.push_str(&format!("; {} position{} not listed added in order", added.len(), if added.len() == 1 { "" } else { "s" }));
+        }
+        if let Some(s) = next.seam_level().filter(|&i| next.levels[i].seam == Some(true)) {
+            said.push_str(&format!("; {} is the seam", next.levels[s].name));
         }
         let fixed: Vec<String> = next.levels.iter().filter(|l| l.fixed).map(|l| format!("{} ({})", l.name, l.positions.len())).collect();
         if !fixed.is_empty() {

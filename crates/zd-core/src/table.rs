@@ -360,12 +360,21 @@ pub struct Table {
     /// a table no run made.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub ends: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
-    /// Where nothing but new calculated columns has been put on it for a while (decision 0152): the revision its values
-    /// have stood since, and the revision this was written as. A run on any between read these same values, so putting a
+    /// Where nothing a run reads has changed on it for a while, only new calculated columns put on (decision 0152) or its
+    /// views, charts and checks saved (0159): the revision its values have stood since, and the revision this was written as. A run on any between read these same values, so putting a
     /// run's dates on the table it ran on doesn't make that run old. Says nothing on a table at any other revision, or on
     /// a copy, whose id isn't the one here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only_added_to: Option<(crate::ObjectId, u32, u32)>,
+}
+
+impl Table {
+    /// The table as the next revision of `object`, with nothing a run reads of it changed: a run on any revision its values
+    /// have stood since is still a run on it as it is.
+    pub fn reading_as(mut self, object: &crate::Object) -> Table {
+        self.only_added_to = Some((object.id, object.unchanged_since().unwrap_or(object.revision), object.revision + 1));
+        self
+    }
 }
 
 impl crate::Object {
@@ -374,7 +383,7 @@ impl crate::Object {
         revision == self.revision || self.unchanged_since().is_some_and(|from| (from..self.revision).contains(&revision))
     }
 
-    /// The revision a table's values have stood since, where only new calculated columns have been put on it since.
+    /// The revision a table's values have stood since, where nothing a run reads of it has changed since.
     pub fn unchanged_since(&self) -> Option<u32> {
         match &self.body {
             crate::Body::Table(t) => t.only_added_to.filter(|(id, _, now)| *id == self.id && *now == self.revision).map(|(_, from, _)| from),

@@ -396,7 +396,10 @@ impl Command for CalculateInTable {
         }
         t.check().map_err(CommandError::Invalid)?;
         // A new formula changes nothing the table had: a run on it as it was still read what it holds now (0152).
-        t.only_added_to = held.filter(|_| new).map(|o| (o.id, o.unchanged_since().unwrap_or(o.revision), o.revision + 1));
+        let t = match held.filter(|_| new) {
+            Some(o) => t.reading_as(o),
+            None => Table { only_added_to: None, ..t },
+        };
         let change = match held {
             Some(object) => Change::Revise { id: object.id, base: object.revision, name: None, layer: None, attributes: None, body: Some(Body::Table(Arc::new(t))) },
             None => Change::Create { name: crate::objects_own::OBJECTS_OWN.into(), layer: "tables".into(), attributes: zd_core::Attributes::new(), body: Body::Table(Arc::new(t)) },

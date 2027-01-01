@@ -123,10 +123,15 @@ impl Table {
         if let Some(c) = next.columns.iter_mut().find(|c| c.name == old) {
             c.name = new.to_string();
         }
+        // The seam stays the seam whatever it's called now (decision 0159).
+        let seam = next.seam_level();
         for l in &mut next.levels {
             if l.name == old {
                 l.name = new.to_string();
             }
+        }
+        if let Some(i) = seam.filter(|&i| next.seam_level() != Some(i)) {
+            next.levels[i].seam = Some(true);
         }
         for input in &mut next.inputs {
             if let Some(picks) = input.level_picks_mut() {
@@ -400,6 +405,16 @@ mod tests {
 
     /// Decision 0129, workstream 3: a level renamed is renamed everywhere the table names it, so a Refresh or a Run
     /// doesn't bring the old name back beside the new one.
+    #[test]
+    fn a_seam_level_renamed_is_still_the_seam() {
+        let mut t = Table { columns: vec![TableColumn::text("Strip", vec![Some("1".into())]), TableColumn::text("Seam", vec![Some("U".into())])], ..Table::default() };
+        t.set_levels(vec![TableLevel::new("Strip"), TableLevel::new("Seam")]).unwrap();
+        t.rename_column("Seam", "Ply").unwrap();
+        assert_eq!((t.seam_level(), t.levels[1].seam), (Some(1), Some(true)));
+        t.rename_column("Strip", "Panel").unwrap();
+        assert_eq!((t.seam_level(), t.levels[0].seam), (Some(1), None));
+    }
+
     #[test]
     fn a_rename_follows_into_a_csv_s_mapping_and_the_rows_a_row_dataflow_runs_on() {
         use crate::table_lists::{ColumnAs, CsvColumnAs, CsvIn, CsvMapping, RunStep, TableIn};

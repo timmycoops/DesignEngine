@@ -26,7 +26,7 @@ pub fn schedule_path_words(project: &Project, id: ObjectId) -> Result<PathWordsV
     let table = s.table.and_then(|t| project.object(t)).and_then(|t| if let Body::Table(t) = &t.body { Some(t) } else { None });
     let t = table.ok_or_else(|| format!("{} has no table to schedule yet", o.name))?;
     let levels = t.level_names();
-    let depth = zd_sched::tasks::strip_and_block(&levels).map_or(levels.len(), |(_, block)| block + 1);
+    let depth = zd_sched::tasks::strip_and_block(t).map_or(levels.len(), |(_, block)| block + 1);
     let words = t.level_words();
     let mut out = PathWordsView { words: vec![Vec::new(); levels.len()], levels, ..PathWordsView::default() };
     let mut place: Vec<HashMap<&str, u32>> = vec![HashMap::new(); words.len()];

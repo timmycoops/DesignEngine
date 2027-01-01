@@ -196,7 +196,9 @@ pub fn event_log(plan: &Plan, fleet: &Fleet, events: &[Event], line: &Timeline) 
     debug_assert!(columns.iter().all(|c| c.values.len() == n));
     // Its levels, written as every table's are (decision 0129, workstream 3): who did it, what it did and where, the
     // words columns before the first quantity. When it happened and why are fields: an event has one of each.
-    let levels = columns.iter().take_while(|c| !c.name.contains('\\')).map(|c| TableLevel::new(&c.name)).collect();
+    // The seam is the scheduled table's, whatever it's called (decision 0159).
+    let seam = |name: &str| plan.level_defs.iter().find(|l| l.name == name).and_then(|l| l.seam);
+    let levels = columns.iter().take_while(|c| !c.name.contains('\\')).map(|c| TableLevel { seam: seam(&c.name), ..TableLevel::new(&c.name) }).collect();
     let mut log = Table { columns, ..Table::default() };
     log.start_levels(levels);
     log

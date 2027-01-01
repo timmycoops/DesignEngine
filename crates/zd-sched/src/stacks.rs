@@ -12,7 +12,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use zd_core::table_model::is_seam_level;
 use zd_core::{ColumnValues, INPUT_COLUMN, Table};
 
 use crate::names::{Levels, NameRow, Names, shared_name_refused};
@@ -120,8 +119,8 @@ fn same_words(a: &BTreeSet<usize>, b: &BTreeSet<usize>) -> bool {
 }
 
 /// A level that's stacked: the seams and what's below the block, and the benches wherever they are.
-fn stacked(levels: &[String], block: usize, k: usize) -> bool {
-    k > block || is_seam_level(&levels[k]) || levels[k].eq_ignore_ascii_case("bench")
+fn stacked(table: &Table, levels: &[String], block: usize, k: usize) -> bool {
+    k > block || table.seam_level() == Some(k) || levels[k].eq_ignore_ascii_case("bench")
 }
 
 /// The leaves with coal: a tonnage that isn't of waste.
@@ -153,7 +152,7 @@ fn can_be_listed(word: &str) -> bool {
 /// and said, so the rest still draw. Refused where the table has no strip and block.
 pub fn stacks(table: &Table, rows: &[NameRow]) -> Result<Stacks, String> {
     let levels = table.level_names();
-    let (strip, block) = strip_and_block(&levels)?;
+    let (strip, block) = strip_and_block(table)?;
     let Placed { words, place, at } = Placed::of(table, &levels);
     let mut lv = Levels::new(table, &levels, (strip, block), &words, &place, &at);
     let mut rows: Vec<NameRow> = rows.to_vec();
@@ -172,7 +171,7 @@ pub fn stacks(table: &Table, rows: &[NameRow]) -> Result<Stacks, String> {
     let strip = levels.iter().position(|l| l.eq_ignore_ascii_case("strip")).unwrap_or(strip);
     let coal = coal_leaves(table);
     let of = Of { lv: &lv, strip, coal: &coal, rows: &rows };
-    let out = (strip + 1..levels.len()).filter(|&k| stacked(&levels, block, k)).map(|k| of.level(k, block)).collect();
+    let out = (strip + 1..levels.len()).filter(|&k| stacked(table, &levels, block, k)).map(|k| of.level(k, block)).collect();
     Ok(Stacks { names: lv.names.clone(), refused, levels: out })
 }
 
@@ -212,7 +211,7 @@ impl Of<'_> {
         let mut coal = vec![false; n];
         self.lv.at.iter().zip(self.coal).for_each(|(at, c)| coal[at[k]] |= c);
         // Seams want a name and the partings between them don't; every bench does.
-        let seams = is_seam_level(&self.levels()[k]) && coal.contains(&true);
+        let seams = self.lv.table.seam_level() == Some(k) && coal.contains(&true);
         let wants: Vec<bool> = coal.iter().map(|c| *c || !seams).collect();
         let mut stretches = self.stretches(k, block, &wants);
         let sets: Vec<BTreeSet<usize>> = stretches.iter().map(|s| self.lv_words(s, k, &wants)).collect();
@@ -237,7 +236,7 @@ impl Of<'_> {
     /// The stretches of each pit, in the table's order.
     fn stretches(&self, k: usize, block: usize, wants: &[bool]) -> Vec<Stretch> {
         // A block here is what the level is stacked down: a bench above the seams isn't one of its own.
-        let above: Vec<usize> = (0..k).filter(|&j| j <= self.strip || !stacked(self.levels(), block, j)).collect();
+        let above: Vec<usize> = (0..k).filter(|&j| j <= self.strip || !stacked(self.lv.table, self.levels(), block, j)).collect();
         let mut pits: BTreeMap<Vec<usize>, BTreeMap<Vec<usize>, Vec<usize>>> = BTreeMap::new();
         for (r, at) in self.lv.at.iter().enumerate() {
             pits.entry(at[..self.strip].to_vec()).or_default().entry(above.iter().map(|&j| at[j]).collect()).or_default().push(r);
@@ -486,7 +485,7 @@ impl Of<'_> {
     /// The table's columns of words that could name a level: from two words to sixty, each once at most down a block, and
     /// more than one down some.
     fn columns(&self, k: usize, block: usize, wants: &[bool]) -> Vec<NameColumn> {
-        let above: Vec<usize> = (0..k).filter(|&j| j <= self.strip || !stacked(self.levels(), block, j)).collect();
+        let above: Vec<usize> = (0..k).filter(|&j| j <= self.strip || !stacked(self.lv.table, self.levels(), block, j)).collect();
         let mut rows: Vec<usize> = (0..self.lv.at.len()).collect();
         let key = |r: usize| (above.iter().map(|&j| self.lv.at[r][j]).collect::<Vec<_>>(), self.lv.at[r][k]);
         rows.sort_by_cached_key(|&r| key(r));

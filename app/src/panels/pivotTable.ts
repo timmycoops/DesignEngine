@@ -1,7 +1,6 @@
 import type { ChartField, Pivot, TableChart } from '../bridge';
 import { bigWords, capital, fmt, unitName } from './format.ts';
 import { decimals, fieldLabel, nodeName } from './reservesTable.ts';
-import { isSeamLevel } from './tableFields.ts';
 import type { Said } from './truckSums.ts';
 
 /**
@@ -14,10 +13,10 @@ import type { Said } from './truckSums.ts';
  * The levels it opens on under a node: seams down and strips across where the table has them below the pick, the way a
  * planner reads a pit; else the deepest level down and the first across, of the levels the pick leaves open.
  */
-export function pivotLevels(levels: string[], node: string[]): { down: string; across: string } {
+export function pivotLevels(levels: string[], node: string[], seam: string | null = null): { down: string; across: string } {
   const open = levels.slice(Math.min(node.length, levels.length));
   const from = open.length >= 2 ? open : levels;
-  const down = from.find(isSeamLevel) ?? from[from.length - 1] ?? '';
+  const down = from.find((l) => l === seam) ?? from[from.length - 1] ?? '';
   const across = from.includes('strip') && down !== 'strip' ? 'strip' : (from.find((l) => l !== down) ?? '');
   return { down, across };
 }

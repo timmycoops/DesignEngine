@@ -24,7 +24,7 @@ import {
   sideBySide,
   sideBySideTsv,
 } from './levelWords';
-import { isBenchLevel as isBench, isSeamLevel as isSeam, moved } from './tableFields';
+import { isBenchLevel as isBench, moved, seamAmong, withSeam } from './tableFields';
 
 const TH = 'sticky top-0 border-b border-border bg-muted px-2 py-1 text-left font-medium text-muted-foreground';
 const TD = 'border-b border-border/40 px-2 py-1';
@@ -87,6 +87,8 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
   };
   const level = levels[Math.min(at, levels.length - 1)] as TableLevel | undefined;
   const list = level?.positions ?? [];
+  // What a block's rows stack under, by its mark or its name (decision 0159).
+  const seamAt = seamAmong(levels);
   const rowsOf = (w: string) => (level ? (known(level.name, w, 'rows_at') as number | undefined) : undefined);
   const firstOf = (w: string) => (level ? (known(level.name, w, 'first_at') as number | null | undefined) : undefined);
   const isNew = (w: string) => !!level && (view?.new_positions ?? []).some(([l, x]) => l === level.name && x === w);
@@ -127,6 +129,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
         { label: 'Move up', act: () => (update(moved(levels, i, i - 1)), setAt(i - 1)), off: i === 0 && 'The top level' },
         { label: 'Move down', act: () => (update(moved(levels, i, i + 1)), setAt(i + 1)), off: i === levels.length - 1 && 'The bottom level' },
         { label: l.fixed ? 'Make it Open' : 'Make it Fixed', act: () => update(setFixed(levels, i, !l.fixed)), tip: 'Open takes the words its rows bring; Fixed keeps its list as the record, rows off it said' },
+        { label: i === seamAt ? 'Not the seam' : 'Make it the seam', act: () => update(withSeam(levels, i === seamAt ? -1 : i)), tip: 'The level a block’s rows stack under, top down: what a schedule digs down the stack by' },
         'line',
         { label: 'Take it out of the levels', act: () => (update(levels.filter((_, k) => k !== i)), pick(0)), off: levels.length === 1 && 'A table keeps one level' },
       ],
@@ -297,6 +300,11 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                         <span className="w-4 shrink-0 text-right text-muted-foreground tabular-nums">{i + 1}</span>
                         <span className="font-semibold">{l.name}</span>
                         <span className={cn('shrink-0 rounded border px-1 text-xs', l.fixed ? 'border-primary/50 text-primary' : 'border-border text-muted-foreground')}>{l.fixed ? 'Fixed' : 'Open'}</span>
+                        {i === seamAt && (
+                          <span className="shrink-0 rounded border border-border px-1 text-xs text-muted-foreground" title="A block’s rows stack under this level, top down" data-slot="levels-seam-mark">
+                            Seam
+                          </span>
+                        )}
                         {l.default ? (
                           <span className="shrink-0 text-muted-foreground" title={`A solid with no word for ${l.name} is placed in ${l.default}`}>
                             else {l.default}
@@ -321,6 +329,19 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                   })}
                 </div>
               </RightClickMenu>
+              {levels.length > 0 && (
+                <label className="flex items-center gap-2" title="A schedule digs each block from its top seam down, by this level's order">
+                  <span className="shrink-0 text-muted-foreground">Seams are in</span>
+                  <Select aria-label="The level that is the seam" value={levels[seamAt]?.name ?? ''} onChange={(e) => update(withSeam(levels, levels.findIndex((l) => l.name === e.target.value)))} data-slot="levels-seam">
+                    <option value="">No level: nothing is dug down a stack</option>
+                    {levels.map((l) => (
+                      <option key={l.name} value={l.name}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              )}
               <div className="flex flex-wrap items-center gap-1" data-slot="levels-add">
                 <TextInput className="min-w-0 flex-1" value={typed} onChange={setTyped} label="A level's name" placeholder="+ A level: Strip, Block, Seam" onKeyDown={(e) => e.key === 'Enter' && addLevelTyped()} />
                 <PanelButton row disabled={!typed.trim()} onClick={addLevelTyped} data-slot="levels-add-typed">
@@ -361,7 +382,7 @@ export function LevelsDialog({ table, name, onClose, docked = false, more }: { t
                       </TextButton>
                     ))}
                     {isBench(level.name) && <TextButton onClick={() => order('bench')}>Top down</TextButton>}
-                    {isSeam(level.name) && (view?.horizons.length ?? 0) > 0 && <TextButton onClick={() => order('model')}>From the seam model</TextButton>}
+                    {levels[seamAt] === level && (view?.horizons.length ?? 0) > 0 && <TextButton onClick={() => order('model')}>From the seam model</TextButton>}
                   </span>
                   {/* Its default word (decision 0129): where a solid with no word for the level is placed. On a reserves
                       table the dataflow places the blocks, so it's the dataflow's, shown here and changed there. */}

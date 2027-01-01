@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::NaiveDate;
-use zd_core::{Basis, ColumnValues, Table, TableLevel, table_model::is_seam_level};
+use zd_core::{Basis, ColumnValues, Table, TableLevel};
 
 use crate::before::{Gaps, Ground, Seats, Tie, Word, matched, sorted, tied, word_of};
 use crate::deps::{Lag, Order, Rule, RuleKind, default_rules};
@@ -231,13 +231,14 @@ pub struct Naming {
     pub ground: Option<Arc<StripGround>>,
 }
 
-/// The strip and block levels as Ready for a schedule reads them.
-pub fn strip_and_block(levels: &[String]) -> Result<(usize, usize), String> {
+/// The strip and block levels as Ready for a schedule reads them: the two just above the seam, whichever level the table
+/// says that is.
+pub fn strip_and_block(table: &Table) -> Result<(usize, usize), String> {
+    let levels = table.level_names();
     if levels.is_empty() {
         return Err("the table has no levels: name a strip level and a block level at least".into());
     }
-    let seam = levels.iter().position(|l| is_seam_level(l));
-    let block = match seam {
+    let block = match table.seam_level() {
         Some(s) => s.checked_sub(1),
         None => Some(levels.len() - 1),
     };
@@ -478,7 +479,7 @@ fn plan_or_loop(table: &Table, processes: &[Process], rules: &[Rule], groups: &G
         &grouped
     };
     let levels = table.level_names();
-    let (strip, block) = strip_and_block(&levels)?;
+    let (strip, block) = strip_and_block(table)?;
     let rows = table.rows();
     let by_level = table.level_words();
     let Placed { words, place, at } = Placed::of(table, &levels);

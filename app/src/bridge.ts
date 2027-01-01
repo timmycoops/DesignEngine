@@ -2747,6 +2747,8 @@ export interface BreakdownField {
 
 export interface Breakdown {
   levels: string[];
+  /** The one of them that's the seam, by its mark or its name (decision 0159). */
+  seam: string | null;
   node: string[];
   columns: BreakdownColumn[];
   fields: BreakdownField[];
@@ -3300,6 +3302,8 @@ export interface TableLevel {
   fixed?: boolean;
   /** Its default word (decision 0129): where a solid with no word for the level is placed. Kept unless given; '' for none. */
   default?: string;
+  /** Marked as the level a block's rows stack under, or as not it (decision 0159); unmarked, one named Seam or Horizon is. */
+  seam?: boolean;
 }
 
 /** A word rows hold for a Fixed level that isn't on its list ("" for none), and the rows, counted from 0 (0119). */

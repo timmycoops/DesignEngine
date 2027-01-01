@@ -1,6 +1,5 @@
 import type { Breakdown, BreakdownField } from '../bridge';
 import { bigWords, kt } from './format.ts';
-import { isSeamLevel } from './tableFields.ts';
 import type { Said } from './truckSums.ts';
 
 // As `fmt` in format.ts, kept here so the tests run this file on its own.
@@ -180,8 +179,8 @@ export function breakdownCsv(b: Breakdown): string {
 }
 
 /** Where a picked solid's leaf is shown: its block (the level above the seam) with that seam opened. */
-export function nodeForLeaf(levels: string[], leaf: string[]): { node: string[]; open: string[][] } {
-  const seam = levels.findIndex(isSeamLevel);
+export function nodeForLeaf(levels: string[], leaf: string[], seamLevel: string | null): { node: string[]; open: string[][] } {
+  const seam = seamLevel === null ? -1 : levels.indexOf(seamLevel);
   const at = seam > 0 ? seam : Math.max(leaf.length - 1, 0);
   return { node: leaf.slice(0, at), open: [leaf.slice(0, at + 1)] };
 }

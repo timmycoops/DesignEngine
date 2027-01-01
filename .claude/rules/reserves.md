@@ -75,6 +75,8 @@ Decisions: 0065 to 0075 and 0077 (workflows, reserves dataflow, working sections
   by its in situ ash), then minimum separable parting, minimum product-to-waste ratio as a section builds, and minimum
   mining thickness (partings in) last; the ROM ash cut-off after dilution (`docs/decisions/0073-working-sections.md`).
   Loss and dilution material carries its own density and quality. Edge loss is supported.
+- A table's seam level is `Table::seam_level`, a level marked as it or else one named Seam or Horizon; never test the name
+  (`docs/decisions/0159-the-seam-and-what-is-passed-over.md`).
 - Overburden and interburden attach to the next seam below, with explicit rules for masked or missing seams.
 - Output one record per pit / strip / block / bench / seam / material with volume, tonnes, qualities,
   areas, dip and centroid. Block names are unique. Coal is reported in tonnes, waste in BCM.

@@ -19,7 +19,7 @@ test('a new chart is bars of the first field that adds up, along the first level
   assert.equal(d.along, 'strip');
   assert.equal(d.by, '', 'no levels given: along alone');
   assert.equal(d.name, '');
-  const levelled = newDraft(lists, ['pit', 'strip', 'block', 'seam'], ['Pit']);
+  const levelled = newDraft(lists, ['pit', 'strip', 'block', 'seam'], ['Pit'], 'seam');
   assert.deepEqual([levelled.along, levelled.by], ['strip', 'seam'], 'along the strips, stacked by seam');
 });
 
