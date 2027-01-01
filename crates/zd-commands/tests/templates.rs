@@ -345,6 +345,75 @@ fn the_library_s_newer_one_is_taken_and_changes_made_here_are_kept() {
     assert!(dug(&other, "Base").iter().any(|d| d[0] == "EX1" && d[3] == "2027-07-11 00:00"), "{:?}", dug(&other, "Base"));
 }
 
+/// A parameter's rows for a range (0157), and a view of one, go by the range's name in the template and by this table's id for it
+/// here: haulage at 2 $/t, 3 $/t in Far (the south pit), is 96,000 x 2 + 192,000 x 3 = $768,000. A table with a Far of its own, the
+/// north pit, keeps it, and the template's rows still read the template's. A row that comes in an update names this table's too.
+#[test]
+fn a_parameter_s_rows_for_a_range_read_it_on_the_table_they_re_added_to() {
+    let lib = Lib::new("ranges");
+    let mut s = session();
+    let a = import(&mut s, "Blocks", "Pit,Strip,Block,waste (bcm),coal (t)\nNorth,S1,B1,480000,96000\nSouth,S1,B1,240000,192000\n");
+    s.run("table.levels", json!({ "table": a, "levels": [{ "name": "Pit" }, { "name": "Strip" }, { "name": "Block" }] })).unwrap();
+    s.run("range.save", json!({ "table": a, "name": "Far", "words": { "Pit": "South" } })).unwrap();
+    // One of the table's own, so its rows keep the range by id.
+    let own = |s: &mut Session, name: &str, near: f64, far: f64| {
+        let id = s.run("parameters.save", json!({ "name": name, "csv": "when range,rate ($/t)\n,1\n" })).unwrap().outputs[0].id;
+        s.run("object.set_attributes", json!({ "cells": [{ "object": id, "attribute": "owner", "value": a.to_string() }] })).unwrap();
+        s.run("parameters.save", json!({ "table": id, "name": name, "csv": format!("when range,rate ($/t)\nFar,{far}\n,{near}\n") })).unwrap();
+        id
+    };
+    let row_range = |s: &Session, id: ObjectId| {
+        let Body::ParameterTable(t) = &s.project().object(id).unwrap().body else { panic!("a parameter table") };
+        t.rows[0].when["range"].clone()
+    };
+    let range = |s: &Session, t: ObjectId, name: &str| table(s, t).ranges.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("no range {name}")).id.to_string();
+    let formula = |s: &mut Session, t: ObjectId, name: &str, of: &str| {
+        let script = format!(r#"row.coal * lookup("{of}", "rate", row)"#);
+        s.run("table.calculate", json!({ "table": t, "column": { "name": name, "unit": "$", "script": script, "rule": { "by": "sum" } } })).unwrap();
+        s.run("table.calculate", json!({ "table": t, "column": { "name": format!("{name}_all"), "script": format!("row.{name}"), "rule": { "by": "from_inputs" }, "measure": true } })).unwrap();
+    };
+    let haul = own(&mut s, "Haulage", 2.0, 3.0);
+    assert_eq!(row_range(&s, haul), range(&s, a, "Far"), "kept by id");
+    formula(&mut s, a, "haul", "Haulage");
+    near(whole(&s, a, "haul_all"), 768_000.0, "on the first table");
+    s.run("table.save_view", json!({ "table": a, "name": "Far blocks", "when": { "range": "Far" } })).unwrap();
+    library_save(s.project(), &lib.path(), a, None, "Haul", "").unwrap();
+    let t = lib.template("Haul");
+    let zd_core::recipe::HeldBody::ParameterTable(held) = &t.held[0].what else { panic!("a parameter table") };
+    assert_eq!(held.rows[0].when["range"], "Far", "by name in the library");
+
+    let blocks = "Area,Strip,Block,Waste (bcm),ROM coal (t)\nNorth,S1,B1,480000,96000\nSouth,S1,B1,240000,192000\n";
+    let site = |s: &mut Session, far: Option<&str>| {
+        let t = import(s, "Reserves", blocks);
+        s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Area" }, { "name": "Strip" }, { "name": "Block" }] })).unwrap();
+        if let Some(area) = far {
+            s.run("range.save", json!({ "table": t, "name": "Far", "words": { "Area": area } })).unwrap();
+        }
+        let notes = said(&add(s, t, &lib, "Haul", json!({ "Pit": "Area", "coal": "ROM coal" }), json!([])));
+        (t, notes)
+    };
+    let made = |s: &Session, like: &str| s.project().objects().find(|o| o.name.starts_with(like) && matches!(o.body, Body::ParameterTable(_))).unwrap().id;
+    let view = |s: &Session, t: ObjectId| table(s, t).views[0].when["range"].clone();
+    let (mut plain, mut taken) = (session(), session());
+    let (b, notes) = site(&mut plain, None);
+    assert!(!notes.contains("there's no range"), "{notes}");
+    near(whole(&plain, b, "haul_all"), 768_000.0, "on a table with no ranges");
+    assert_eq!((row_range(&plain, made(&plain, "Haulage")), view(&plain, b)), (range(&plain, b, "Far"), range(&plain, b, "Far")));
+    let (c, notes) = site(&mut taken, Some("North"));
+    assert!(notes.contains("the table has another range Far: the template's is Far (2)"), "{notes}");
+    near(whole(&taken, c, "haul_all"), 768_000.0, "its own Far is the other pit");
+    assert_eq!((row_range(&taken, made(&taken, "Haulage")), view(&taken, c)), (range(&taken, c, "Far (2)"), range(&taken, c, "Far (2)")));
+
+    // The next revision reads another, by range too: 96,000 x 1 + 192,000 x 4 = $864,000.
+    own(&mut s, "Rehandle", 1.0, 4.0);
+    formula(&mut s, a, "rehandle", "Rehandle");
+    library_save(s.project(), &lib.path(), a, None, "Haul", "").unwrap();
+    let record = plain.run("library.update", json!({ "object": b, "library": lib.path() })).unwrap();
+    assert!(!said(&record).contains("there's no range"), "{}", said(&record));
+    assert_eq!(row_range(&plain, made(&plain, "Rehandle")), range(&plain, b, "Far"));
+    near(whole(&plain, b, "rehandle_all"), 864_000.0, "after the update");
+}
+
 /// Saved again from the second table, whose scenario is another with the same name: a third table's own is brought up, not added
 /// beside. A scenario taken out here stays out.
 #[test]

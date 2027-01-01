@@ -10,7 +10,7 @@ use zd_core::recipe::{self, FieldNeeded, Held, HeldAs, HeldBody, LIBRARY_ITEM, L
 use zd_core::{AttrValue, Attributes, Body, CalculatedColumn, Change, ColumnKind, ColumnValues, Object, ObjectId, ObjectKind, ParameterTable, Project, Respell, RunStep, Table, TableColumn, TableIn, loads_in, lookups_in, scenarios_in};
 use zd_sched::ParamRef;
 
-use super::recipe::{add_range, flow_changes, flow_of, fold_made, map_keys, map_words, owned, unique_name, unused_name};
+use super::recipe::{flow_changes, flow_of, fold_made, map_keys, map_words, owned, owner_ranges, unique_name, unused_name};
 use super::schedule::SCHEDULE_TABLE_ATTRIBUTE;
 use super::schedule_named::{part_key, part_words};
 use super::schedule_setup::{owned_by, part_of, set_part};
@@ -107,6 +107,7 @@ fn read_by_name<'a>(project: &'a Project, name: &str) -> Option<&'a Arc<Object>>
 struct Gather<'a> {
     project: &'a Project,
     table: ObjectId,
+    ranges: &'a [zd_core::Range],
     /// What the template has already: the dataflow's tables and scripts, and the scenarios and their own tables.
     has: BTreeSet<ObjectId>,
     held: Vec<Held>,
@@ -132,7 +133,7 @@ impl Gather<'_> {
         let own = recipe::owner_of(&o.attributes) == Some(self.table);
         let not_kept = |why: &str| format!("{reader} reads {}, {why}: it isn't kept, and a project's own of that name is read where it has one", o.name);
         match &o.body {
-            Body::ParameterTable(t) => self.hold(o, if own { HeldAs::Own } else { HeldAs::ByName }, HeldBody::ParameterTable((**t).clone())),
+            Body::ParameterTable(t) => self.hold(o, if own { HeldAs::Own } else { HeldAs::ByName }, HeldBody::ParameterTable(t.with_range_names(ranges_of(self.project, o, self.ranges)))),
             Body::Script(s) => {
                 self.hold(o, HeldAs::ByName, HeldBody::Script((**s).clone()));
                 for name in loads_in(&s.source) {
@@ -166,6 +167,11 @@ impl Gather<'_> {
     }
 }
 
+/// The ranges a parameter table's rows name: those of the table it belongs to, else of the one that reads it.
+fn ranges_of<'a>(project: &'a Project, o: &Object, reader: &'a [zd_core::Range]) -> &'a [zd_core::Range] {
+    if recipe::owner_of(&o.attributes).is_some() { owner_ranges(project, o) } else { reader }
+}
+
 /// The ids a library flow names, its add-ons' with them.
 fn ids_named(flow: &LibraryFlow) -> Vec<ObjectId> {
     flow.names.keys().copied().chain(flow.add_ons.iter().flat_map(ids_named)).collect()
@@ -174,7 +180,7 @@ fn ids_named(flow: &LibraryFlow) -> Vec<ObjectId> {
 /// A table's template, and what of it isn't kept, in words.
 pub(super) fn template_of(project: &Project, o: &Object, t: &Table) -> Result<(Template, Vec<String>), String> {
     let to_names = |when: &BTreeMap<String, String>| zd_core::ranges::to_names(&t.ranges, when);
-    let mut g = Gather { project, table: o.id, has: BTreeSet::new(), held: Vec::new(), called: BTreeMap::new(), left: Vec::new() };
+    let mut g = Gather { project, table: o.id, ranges: &t.ranges, has: BTreeSet::new(), held: Vec::new(), called: BTreeMap::new(), left: Vec::new() };
     let mut out = Template { levels: t.level_names(), from: Some((o.id, o.name.clone())), ..Template::default() };
     if let Some(setup) = t.setup() {
         let flow = flow_of(project, setup.dataflow)?;
@@ -183,7 +189,7 @@ pub(super) fn template_of(project: &Project, o: &Object, t: &Table) -> Result<(T
             if let Some(x) = project.object(id)
                 && let Body::ParameterTable(pt) = &x.body
             {
-                out.tables.push(NamedTable { id: Some(id), name: base_name(&x.name).to_string(), table: (**pt).clone() });
+                out.tables.push(NamedTable { id: Some(id), name: base_name(&x.name).to_string(), table: pt.with_range_names(ranges_of(project, x, &t.ranges)) });
                 g.has.insert(id);
             }
         }
@@ -558,22 +564,31 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
             scenario_names.push((name, tables));
         }
     }
-    // Its ranges first, so what filters by one finds it (0113): one the table has the same is the table's own.
+    // Its ranges first, so what filters by one finds it (0113): one the table has the same is the table's own. `theirs` is the
+    // ranges by the names the template has for them, so its rows and filters read its own where the table has another so named.
+    let mut theirs = next.ranges.clone();
     for r in &t.ranges {
-        let (words, _) = map_words(&next.ranges, &r.words, map);
+        let (words, left) = map_words(&theirs, &r.words, map);
         if next.ranges.iter().any(|have| have.name.eq_ignore_ascii_case(&r.name) && have.words == words && have.nodes == r.nodes) {
             continue;
         }
-        let (name, left) = add_range(&mut next.ranges, r, map);
+        let name = unused_name(next.ranges.iter().map(|x| x.name.as_str()), &r.name);
         said.extend(left.into_iter().map(|l| format!("range {name}: {l}")));
-        if name != r.name && takes(TemplatePart::Scenarios) {
-            said.push(format!("the table has another range {}, which its scenarios read: the template's is {name}", r.name));
+        if name != r.name {
+            said.push(format!("the table has another range {}: the template's is {name}", r.name));
+            if takes(TemplatePart::Scenarios) && !t.scenarios.is_empty() {
+                said.push(format!("its scenarios' tables that name range {} read the table's own", r.name));
+            }
         }
+        let range = zd_core::Range { id: ObjectId::new(), name, words, nodes: r.nodes.clone() };
+        theirs.retain(|x| !x.name.eq_ignore_ascii_case(&r.name));
+        theirs.push(zd_core::Range { name: r.name.clone(), ..range.clone() });
+        next.ranges.push(range);
     }
     if takes(TemplatePart::Dataflow)
         && let Some(flow) = &t.flow
     {
-        let (id, add_ons) = flow_changes(project, flow, object.id, item, map, &next.ranges, &mut chosen, &mut changes, &mut said, &mut ids);
+        let (id, add_ons) = flow_changes(project, flow, object.id, item, map, &theirs, &mut chosen, &mut changes, &mut said, &mut ids);
         let add_ons = fold_made(&mut changes, id, &add_ons, &mut said);
         let mut list = Vec::new();
         for x in &t.tables {
@@ -582,7 +597,7 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
                 list.push(*made);
                 continue;
             }
-            let made = own_table(project, object.id, &x.name, &x.table, map, &mark, &mut chosen, &mut changes, &mut said);
+            let made = own_table(project, object.id, &x.name, &x.table, map, &theirs, &mark, &mut chosen, &mut changes, &mut said);
             ids.extend(x.id.map(|old| (old, made)));
             list.push(made);
         }
@@ -610,7 +625,7 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
                 let same_kind = |o: &&&Arc<Object>| matches!((&o.body, what), (Body::ParameterTable(_), HeldBody::ParameterTable(_)) | (Body::Table(_), HeldBody::Table(_)) | (Body::Script(_), HeldBody::Script(_)));
                 if let Some(o) = here.iter().find(same_kind) {
                     let differs = match (&o.body, what) {
-                        (Body::ParameterTable(a), HeldBody::ParameterTable(b)) => a.as_ref() != b,
+                        (Body::ParameterTable(a), HeldBody::ParameterTable(b)) => a.with_range_names(ranges_of(project, o, &table.ranges)) != *b,
                         (Body::Table(a), HeldBody::Table(b)) => a.columns != b.columns,
                         (Body::Script(a), HeldBody::Script(b)) => a.as_ref() != b,
                         _ => false,
@@ -627,8 +642,7 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
                 mark(&mut attributes);
                 match what {
                     HeldBody::ParameterTable(x) => {
-                        let (mapped, left) = map_keys(x, map);
-                        said.extend(left_out(called, &left));
+                        let mapped = placed_rows(called, x, map, &theirs, &mut said);
                         keyed_here.insert(called.clone());
                         changes.push(Change::CreateAs { id, name: called.clone(), layer: "tables".into(), attributes, body: Body::ParameterTable(Arc::new(mapped)) });
                     }
@@ -651,7 +665,7 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
                 made_tables.push((id, name, (**x).clone(), attributes));
             }
             Some((_, HeldBody::ParameterTable(x))) => {
-                let id = own_table(project, object.id, base_name(called), x, map, &mark, &mut chosen, &mut changes, &mut said);
+                let id = own_table(project, object.id, base_name(called), x, map, &theirs, &mark, &mut chosen, &mut changes, &mut said);
                 ids.insert(old, id);
                 keyed_here.insert(called.clone());
             }
@@ -666,7 +680,7 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
                         Some(o) => o.id,
                         None => {
                             keyed_here.insert(called.clone());
-                            own_table(project, object.id, &x.name, &x.table, map, &mark, &mut chosen, &mut changes, &mut said)
+                            own_table(project, object.id, &x.name, &x.table, map, &theirs, &mark, &mut chosen, &mut changes, &mut said)
                         }
                     };
                     ids.insert(old, id);
@@ -721,7 +735,7 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
         add_formulas(&mut next, t, &names, &ids, &mut added, &mut said);
     }
     if takes(TemplatePart::Analysis) {
-        add_analysis(project, &mut next, t, map, &names, &ids, &mut added, &mut said);
+        add_analysis(project, &mut next, t, map, &theirs, &names, &ids, &mut added, &mut said);
     }
     let mut here_before = Vec::new();
     for (s, (name, tables)) in t.scenarios.iter().zip(scenario_names) {
@@ -768,11 +782,19 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
     Ok(Placed { table: next, changes, added, said, map: map.clone(), ids, scenarios: here_before })
 }
 
-/// A parameter table made for the table, its keys mapped.
-#[allow(clippy::too_many_arguments)]
-fn own_table(project: &Project, owner: ObjectId, name: &str, x: &ParameterTable, map: &BTreeMap<String, Option<String>>, mark: &dyn Fn(&mut Attributes), chosen: &mut BTreeSet<String>, changes: &mut Vec<Change>, said: &mut Vec<String>) -> ObjectId {
+/// A parameter table's rows put on a table: their keys mapped, and the ranges they name found by name and kept by id (0157).
+fn placed_rows(name: &str, x: &ParameterTable, map: &BTreeMap<String, Option<String>>, ranges: &[zd_core::Range], said: &mut Vec<String>) -> ParameterTable {
     let (mapped, left) = map_keys(x, map);
     said.extend(left_out(name, &left));
+    let (mapped, unknown) = mapped.with_range_ids(ranges);
+    said.extend(unknown.into_iter().map(|u| format!("{name}: {u}")));
+    mapped
+}
+
+/// A parameter table made for the table, its keys mapped.
+#[allow(clippy::too_many_arguments)]
+fn own_table(project: &Project, owner: ObjectId, name: &str, x: &ParameterTable, map: &BTreeMap<String, Option<String>>, ranges: &[zd_core::Range], mark: &dyn Fn(&mut Attributes), chosen: &mut BTreeSet<String>, changes: &mut Vec<Change>, said: &mut Vec<String>) -> ObjectId {
+    let mapped = placed_rows(name, x, map, ranges, said);
     let id = ObjectId::new();
     let mut attributes = owned(&Attributes::new(), owner);
     mark(&mut attributes);
@@ -825,9 +847,9 @@ fn add_formulas(next: &mut Table, t: &Template, names: &Names<'_>, ids: &BTreeMa
 
 /// The template's views, charts and checks put on the table, their words finding its ranges by name (0117).
 #[allow(clippy::too_many_arguments)]
-fn add_analysis(project: &Project, next: &mut Table, t: &Template, map: &BTreeMap<String, Option<String>>, names: &Names<'_>, ids: &BTreeMap<ObjectId, ObjectId>, added: &mut Vec<String>, said: &mut Vec<String>) {
+fn add_analysis(project: &Project, next: &mut Table, t: &Template, map: &BTreeMap<String, Option<String>>, theirs: &[zd_core::Range], names: &Names<'_>, ids: &BTreeMap<ObjectId, ObjectId>, added: &mut Vec<String>, said: &mut Vec<String>) {
     for v in &t.views {
-        let (when, left) = map_words(&next.ranges, &v.when, map);
+        let (when, left) = map_words(theirs, &v.when, map);
         let name = unused_name(next.views.iter().map(|x| x.name.as_str()), &v.name);
         said.extend(left.into_iter().map(|l| format!("view {name}: {l}")));
         let mut v = zd_core::TableView { id: ObjectId::new(), name, when, ..v.clone() };
@@ -836,7 +858,7 @@ fn add_analysis(project: &Project, next: &mut Table, t: &Template, map: &BTreeMa
     }
     let mut charts = 0;
     for c in &t.charts {
-        let (when, left) = map_words(&next.ranges, &c.when, map);
+        let (when, left) = map_words(theirs, &c.when, map);
         let name = unused_name(next.charts.iter().map(|x| x.name.as_str()), &c.name);
         let period = match c.period {
             Some(p) => match ids.get(&p.scenario) {
@@ -855,7 +877,7 @@ fn add_analysis(project: &Project, next: &mut Table, t: &Template, map: &BTreeMa
         charts += 1;
     }
     for c in &t.checks {
-        let (when, left) = map_words(&next.ranges, &c.when, map);
+        let (when, left) = map_words(theirs, &c.when, map);
         let name = unused_name(next.checks.iter().map(|x| x.name.as_str()), &c.name);
         said.extend(left.into_iter().map(|l| format!("check {name}: {l}")));
         let (against, other) = crate::table_checks::placed_against(project, c.against.as_ref());
@@ -1023,6 +1045,16 @@ pub(super) fn newer(project: &Project, object: &Object, table: &Table, on: &Temp
     (next.views, next.charts, next.checks) = (here.views, here.charts, here.checks);
     // Its scenarios made here before, a table at a time; one new to the template was made by putting it on.
     let mut changes = l.changes;
+    // A parameter table it made names the ranges as they'd be on a bare table: this table's own in their place.
+    for c in &mut changes {
+        if let Change::CreateAs { name, body: Body::ParameterTable(x), .. } = c
+            && x.names_a_range()
+        {
+            let (rows, unknown) = x.with_range_names(&l.table.ranges).with_range_ids(&ranges);
+            said.extend(unknown.into_iter().map(|u| format!("{name}: {u}")));
+            *x = Arc::new(rows);
+        }
+    }
     for (id, s) in &l.scenarios {
         let Some(o) = project.object(*id) else { continue };
         let Body::Schedule(now) = &o.body else { continue };

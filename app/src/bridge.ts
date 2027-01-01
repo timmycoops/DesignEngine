@@ -3442,6 +3442,10 @@ export interface OwnObject {
   library_item: string | null;
   library_revision: number | null;
   owned: boolean;
+  /** A parameter's rows and columns, and the folder it's kept in (decision 0157). */
+  rows: number | null;
+  columns: number | null;
+  folder: string | null;
 }
 /** A library file's items, the latest of each; an empty list for a file not made yet. */
 export const libraryItems = (library: string) => invoke<LibraryItem[]>('library_items', { library });
@@ -4055,9 +4059,35 @@ export interface ParametersPicked {
   tables: [string, string][];
   dataflow: string | null;
   picked: Picked | null;
+  /** The picked solid's place in words: `Strip 5, block B2, seam L`. */
+  place: string | null;
 }
 
-export const parametersPicked = (table: string, solid: string | null) => invoke<ParametersPicked>('parameters_picked', { table, solid });
+/** As saved, or with this table as edited in place of the saved one. */
+export const parametersPicked = (table: string, solid: string | null, content: ParameterTable | null = null) => invoke<ParametersPicked>('parameters_picked', { table, solid, content });
+
+/** Each row of a parameter with the blocks it's for, and whether it touches the range asked about (decision 0157). */
+export interface ParameterRows {
+  /** The table its rows are counted on; none where none reads it. */
+  table: string | null;
+  table_id: string | null;
+  /** What's counted: `block`, or `row` where the table has no blocks. */
+  counted: string;
+  /** None where a row filters by something the table has no column for, such as a piece's material. */
+  blocks: (number | null)[];
+  touches: boolean[];
+  said: string[];
+}
+export const parametersRows = (table: string, content: ParameterTable, looked: Record<string, string>) => invoke<ParameterRows>('parameters_rows', { table, content, looked });
+/** Picked solids as the ranges a new row is for, in words: `strip: 4-6; seam: L`. */
+export const parametersRangeOf = (table: string, solids: string[]) => invoke<string[]>('parameters_range_of', { table, solids });
+
+/** How a parameter table could be split (decision 0157), and the columns something reads by its name, with what. */
+export interface SplitSuggestion {
+  parts: { name: string; columns: string[] }[];
+  by_name: Record<string, string[]>;
+}
+export const parametersSplitSuggestion = (table: string) => invoke<SplitSuggestion>('parameters_split_suggestion', { table });
 
 /** What reads a parameter table (Table setup plan, decision 4): each reader and how, each column and who reads it. */
 export interface ReadBy {

@@ -8,7 +8,7 @@
 // a template, put on a table with other names and brought up to its next revision (decision 0158). With `--pictures <folder>`, the window at each
 // stage. Prints counts and names only.
 import type { DockviewApi } from 'dockview-react';
-import { openProject, type ProjectSummary, projectSummary, runCommand, saveProject, scheduleResults, tableGrid, tableRecipe, tableTabs, undoMark, writePicture } from '../bridge';
+import { objectDetails, openProject, projectSummary, type ProjectSummary, reservesSolids, runCommand, saveProject, scheduleResults, tableGrid, tableRecipe, tableTabs, undo, undoMark, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { libraryFile, setLibraryFile } from '../workspace/libraryFile';
 import { tabOf, tablesDock } from '../panels/tableTabs';
@@ -73,7 +73,7 @@ const formButton = async (tab: 'setup' | 'analyse' | 'share', slot: string) => {
   return until(() => q(`[data-slot="${slot}"]`), 10_000);
 };
 
-export async function checkLibrary(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null) {
+export async function checkLibrary(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, select: (ids: string[]) => void, viewport: Viewport | null = null) {
   const picture = viewport
     ? async (name: string) => {
         await wait(600);
@@ -88,14 +88,14 @@ export async function checkLibrary(path: string, log: (line: string) => void, sh
   const was = libraryFile();
   setLibraryFile(library);
   try {
-    return await driven(path, log, show, api, picture);
+    return await driven(path, log, show, api, select, picture);
   } finally {
     // The machine's own library file put back: the setting is the app's, kept on the machine, not the check's.
     setLibraryFile(was);
   }
 }
 
-async function driven(path: string, log: (line: string) => void, show: Show, api: DockviewApi, picture: ((name: string) => Promise<void>) | null) {
+async function driven(path: string, log: (line: string) => void, show: Show, api: DockviewApi, select: (ids: string[]) => void, picture: ((name: string) => Promise<void>) | null) {
   const results: Record<string, unknown> = {};
   const failures: string[] = [];
   const expect = (what: string, ok: boolean, detail?: unknown) => {
@@ -136,10 +136,11 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
     const o = [...document.querySelectorAll<HTMLElement>('[data-slot="own-objects"] [data-slot="own-object"]')];
     return o.length >= 1 ? o : null;
   }, 15_000);
-  // Its first parameter table as a list (Tim, 8 December, beside the prototype), the grid a click away.
-  const editor = await until(() => shown(q('[data-slot="table-sheet"][data-sheet="parameters"] [data-slot="parameter-values"] [data-param]')), 10_000);
+  // Its first parameter open as its grid, its own columns across (0157).
+  const editor = await until(() => shown(q('[data-slot="table-sheet"][data-sheet="parameters"] [data-slot="parameters-grid"] [data-param]')), 10_000);
   expect('the Parameters sheet lists its own parameter tables and dataflows, every one its own, the first in the editor, the table beside it', !!own && own.every((o) => o.dataset.owned === 'yes') && !!editor && !!shown(q(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`)), { own: own?.length ?? 0 });
   await picture?.('library-2-parameters');
+  await parameterSteps(base.id, expect, show, select, picture);
   // Its reserves dataflow a step at a time, from its step in the Dataflow sheet (decision 0121, decision 7): no Recipe tab.
   viewButton('Dataflow')?.click();
   (await until(() => q('[data-slot="table-sheet"] [data-slot="build-step"][data-kind="reserves"] [data-slot="build-step-open"]'), 15_000))?.click();
@@ -461,4 +462,95 @@ async function checkTemplate(show: Show, expect: (what: string, ok: boolean, det
     words.includes('the formula sales changed') && words.includes('the formula dig_cost added') && words.includes('This table changed, kept: the formula ratio') && !words.includes('Also') && Math.abs(Number(now[0]) - 31_680_000) < 1e-3 && now[1] === 5_040_000 && Math.abs(Number(now[2]) - 2.75) < 1e-9,
     { words: words.slice(0, 260), now },
   );
+}
+
+/**
+ * Parameters of their own columns (decision 0157), on the sheet filling its side: the one big table split, two parts put in
+ * a folder, a row for a range typed and one for the blocks picked on the pit, the rows filtered by a range, and the picked
+ * block's values said with the row each came from. Every step undone after, so what follows finds the table as it was.
+ */
+async function parameterSteps(table: string, expect: (what: string, ok: boolean, detail?: unknown) => void, show: Show, select: (ids: string[]) => void, picture: ((name: string) => Promise<void>) | null) {
+  const sheet = '[data-slot="table-sheet"][data-sheet="parameters"]';
+  const at = (slot: string) => q(`${sheet} [data-slot="${slot}"]`);
+  const all = (slot: string) => [...document.querySelectorAll<HTMLElement>(`${sheet} [data-slot="${slot}"]`)];
+  const own = async () => (await tableRecipe(table)).filter((o) => o.kind === 'parameter table');
+  const open = async (name: string) => {
+    (await until(() => all('own-object').find((o) => o.dataset.name === name), 10_000))?.click();
+    await until(() => q<HTMLInputElement>(`${sheet} [data-slot="parameter-editor"] span.font-semibold`)?.textContent === name, 10_000);
+    await wait(400);
+  };
+  const mark = await undoMark();
+  const before = await own();
+  at('parameter-split-open')?.click();
+  const parts = await until(() => (all('split-part').length > 1 ? all('split-part').map((p) => p.dataset.name ?? '') : null), 10_000);
+  await picture?.('parameters-1-split');
+  at('split-make')?.click();
+  await until(() => all('own-object').some((o) => o.dataset.name === 'Losses'), 15_000);
+  const made = await own();
+  expect('Split makes a parameter for each group, listed with its rows and columns', !!parts && made.length === before.length - 1 + parts.length && all('own-object').some((o) => /\d rows? · \d+ columns?/.test(o.textContent ?? '')), { parts, made: made.length });
+
+  // Two in a folder of their own.
+  for (const name of ['Losses', 'Dilution']) {
+    await open(name);
+    const label = 'The folder this parameter is kept in';
+    const box = q<HTMLInputElement>(`input[aria-label="${label}"]`);
+    box?.focus();
+    await typeIn(label, 'Reserves');
+    box?.blur();
+    await until(() => all('own-folder').some((f) => f.dataset.name === 'Reserves' && f.querySelector(`[data-name="${name}"]`)), 10_000);
+  }
+  expect('a folder holds the parameters put in it', all('own-folder').find((f) => f.dataset.name === 'Reserves')?.querySelectorAll('[data-slot="own-object"]').length === 2);
+
+  // A row for a range typed, its one value: blank in the rest, left to the row below.
+  await open('Losses');
+  const losses = made.find((o) => o.name === 'Losses');
+  const rows = () => all('parameter-range').length + document.querySelectorAll(`${sheet} tbody input[aria-label$=", range"]`).length;
+  const first = rows();
+  at('parameter-add-row')?.click();
+  await until(() => q(`${sheet} input[aria-label="Row 1, range"]`), 5_000);
+  await typeIn('Row 1, range', 'seam: L; strip: 4-6');
+  const box = q<HTMLInputElement>('input[aria-label="Row 1, range"]');
+  for (const key of ['Escape', 'Enter']) box?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  await typeIn('Row 1, roof_loss', '0.3');
+  const counted = await until(() => (all('parameter-range')[0]?.dataset.range === 'seam: L; strip: 4-6' ? all('parameter-blocks')[0]?.textContent : null), 10_000);
+  expect('a row for a range typed says the blocks it is for', rows() === first + 1 && /^\d[\d,]* blocks?$/.test(counted ?? ''), { said: all('parameter-range')[0]?.textContent, counted });
+
+  // A block picked on the pit: each value with the row it came from.
+  const solids = await reservesSolids(table, ['Pit', '5', 'B2', 'L']);
+  select(solids);
+  const line = await until(() => (/^Strip 5, block B2, seam L/.test(at('parameters-picked')?.textContent ?? '') && /0\.3 m from the row Seam L, strips 4-6/.test(at('parameters-picked')?.textContent ?? '') ? at('parameters-picked')?.textContent : null), 10_000);
+  const goldOf = [...document.querySelectorAll<HTMLInputElement>(`${sheet} input[title$="where the picked solid takes its value"]`)].map((i) => i.getAttribute('aria-label'));
+  expect('the block picked takes roof loss from the range and the rest from the row below, said and lit', !!line && /from the row Material coal, as the rows above leave it blank/.test(line) && goldOf.includes('Row 1, roof_loss') && goldOf.includes('Row 2, floor_loss'), { line: line ?? at('parameters-picked')?.textContent, goldOf });
+  await picture?.('parameters-2-losses');
+
+  // Add row for these: the whole seam of that block is one row, first.
+  at('parameter-add-picked')?.click();
+  const added = await until(() => (rows() === first + 2 ? all('parameter-range')[0]?.dataset.range : null), 10_000);
+  expect('Add row for these says exactly the block picked, in one row read first', added === 'strip: 5; block: B2; seam: L', { added, rows: rows() });
+  await picture?.('parameters-3-added');
+
+  // Only the rows that touch a range.
+  await typeIn('Show only the rows that touch a range', 'strip: 1');
+  const touching = await until(() => at('parameter-touching')?.textContent, 10_000);
+  await until(() => rows() === first, 10_000);
+  expect('the filter keeps the rows that touch a range', rows() === first && !!touching, { touching, rows: rows() });
+  await typeIn('Show only the rows that touch a range', '');
+  await until(() => rows() === first + 2, 10_000);
+
+  // Saved: one revision, its rows as shown.
+  [...document.querySelectorAll<HTMLButtonElement>(`${sheet} [data-slot="parameter-editor"] button`)].find((b) => b.textContent?.trim() === 'Save')?.click();
+  const saved = await (async () => {
+    for (let k = 0; k < 50 && losses; k++) {
+      const d = await objectDetails(losses.id);
+      if (d.measures.kind === 'parameter_table' && d.measures.parameters.rows.length === first + 2) return d.measures.parameters.rows;
+      await wait(100);
+    }
+    return null;
+  })();
+  expect('Save writes the rows as typed', saved?.[1]?.when?.seam === 'L' && saved[1].when?.strip === '4-6' && saved[1].values.roof_loss === 0.3, saved?.slice(0, 2));
+
+  select([]);
+  for (let k = 0; k < 12 && (await undoMark()) !== mark; k++) await show(await undo());
+  await until(() => all('own-object').some((o) => o.dataset.name === before[0]?.name), 10_000);
+  expect('undo puts the one table back', (await own()).length === before.length);
 }

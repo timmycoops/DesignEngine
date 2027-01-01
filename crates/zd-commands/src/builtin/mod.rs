@@ -35,6 +35,8 @@ mod strips;
 mod surface;
 mod workflow;
 mod dataflow;
+pub mod parameter_rows;
+pub mod parameters_split;
 mod reserves_run;
 mod formulas;
 mod from_surfaces;
@@ -169,6 +171,8 @@ pub use row_dataflows::{RowAt, RowColumnAt, RowDataflowAtStep, RowFlow, RowStepI
 pub use object_script::{ObjectScript, ObjectScriptParams};
 pub use template::{FieldChoice, FieldMatch, TEMPLATES, TemplateAdded, TemplateHolds, TemplatePart, template_holds, templates_on};
 pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, LibraryChanges, LibraryUpdate, LibraryUpdateParams, OwnRecipe, OwnRecipeParams, TableComparison, TotalDiff, AddPreview, KeyMap, OwnObject, library_add_preview, library_changes, library_save, map_keys, table_recipe, read_library, table_compare, write_library};
+pub use parameter_rows::{ParameterRows, parameter_rows, parameters_for_solid, range_of_solids, ranges_by_name, solid_in_words};
+pub use parameters_split::{SplitPart, SplitSuggestion, split_suggestion};
 pub use ranges::{DeleteRange, DeleteRangeParams, MakeRanges, MakeRangesParams, RangeView, RenameRange, RenameRangeParams, SaveRange, SaveRangeParams, has_old_filters, range_uses, ranges_changed_since, table_ranges};
 pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetTableFields, SetTableFieldsParams, SetTableLevels, SetTableLevelsParams};
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
@@ -336,6 +340,7 @@ pub fn register_all(registry: &mut Registry) {
     registry.register(Module::Solids, RelinkSeamModels);
     // Reserves: parameters, dataflows and their formulas, reserves runs.
     registry.register(Module::Reserves, SaveParameters);
+    registry.register(Module::Reserves, parameters_split::SplitParameters);
     registry.register(Module::Reserves, SaveTableSetup);
     registry.register(Module::Reserves, NewTable);
     registry.register(Module::Reserves, AddField);

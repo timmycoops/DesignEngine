@@ -279,7 +279,7 @@ function HomeTab() {
           {shows === 'dataflows' && isLibraryItem(id) && id && <LibraryItemView key={id} name={id.slice(LIBRARY_PREFIX.length)} />}
           {seen && (
             <div className={cn('min-h-0 flex-1', !editorOn && 'hidden')}>
-              <Parameters shown={editorOn ? id : null} list={false} />
+              <Parameters shown={editorOn ? id : null} />
             </div>
           )}
         </main>

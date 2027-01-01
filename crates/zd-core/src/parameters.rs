@@ -20,7 +20,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::Attributes;
-use crate::filters::filter_fits;
+use crate::filters::{attribute_ci, attribute_word, filter_fits};
+use crate::ranges::RANGE_KEY;
 
 /// One value in a table: a number or a word.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -78,6 +79,25 @@ pub struct ParameterRow {
     pub when: BTreeMap<String, String>,
     #[serde(default)]
     pub values: BTreeMap<String, ParamValue>,
+}
+
+impl ParameterRow {
+    /// Whether a thing carrying these attributes takes this row (decision 0157): its filters fit, and, where it names
+    /// ranges, the thing is in one of them. A thing says the ranges it's in, by id and by name, under `range`
+    /// ([`crate::Ranges::carried`]); one that says none is in none.
+    pub fn fits(&self, attributes: &Attributes) -> bool {
+        let Some((key, named)) = self.when.iter().find(|(k, v)| k.eq_ignore_ascii_case(RANGE_KEY) && !v.trim().is_empty()) else {
+            return filter_fits(&self.when, attributes);
+        };
+        let held = attribute_ci(attributes, RANGE_KEY).map(attribute_word).unwrap_or_default();
+        let items = |list: &str| list.split(',').map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect::<Vec<_>>();
+        let held = items(&held);
+        if !items(named).iter().any(|n| held.contains(n)) {
+            return false;
+        }
+        let rest: BTreeMap<String, String> = self.when.iter().filter(|(k, _)| *k != key).map(|(k, v)| (k.clone(), v.clone())).collect();
+        filter_fits(&rest, attributes)
+    }
 }
 
 /// A row's value in a column, its name as written, else case aside.
@@ -216,6 +236,32 @@ impl ParameterTable {
         Ok(())
     }
 
+    /// Whether a row names a range (decision 0157), so what's read by it must say the ranges it's in.
+    pub fn names_a_range(&self) -> bool {
+        self.rows.iter().any(|r| crate::ranges::names_a_range(&r.when))
+    }
+
+    /// The table with each row's ranges by name, for a file, a library or a person to read.
+    pub fn with_range_names(&self, ranges: &[crate::Range]) -> ParameterTable {
+        let mut out = self.clone();
+        out.rows.iter_mut().filter(|r| crate::ranges::names_a_range(&r.when)).for_each(|r| r.when = crate::ranges::to_names(ranges, &r.when));
+        out
+    }
+
+    /// The table with each row's ranges by id, as a table's own parameter keeps them, and what's said of a row naming one
+    /// the table hasn't, which stays as written.
+    pub fn with_range_ids(&self, ranges: &[crate::Range]) -> (ParameterTable, Vec<String>) {
+        let mut out = self.clone();
+        let mut said = Vec::new();
+        for (i, r) in out.rows.iter_mut().enumerate().filter(|(_, r)| crate::ranges::names_a_range(&r.when)) {
+            match crate::ranges::to_ids(ranges, &r.when) {
+                Ok(w) => r.when = w,
+                Err(e) => said.push(format!("row {}: {e}", i + 1)),
+            }
+        }
+        (out, said)
+    }
+
     /// A value column by name, case aside.
     pub fn column(&self, name: &str) -> Option<&ValueColumn> {
         self.columns.iter().find(|c| c.name.eq_ignore_ascii_case(name))
@@ -225,7 +271,7 @@ impl ParameterTable {
     pub fn lookup(&self, attributes: &Attributes, column: &str) -> Option<(usize, &ParamValue)> {
         self.rows.iter().enumerate().find_map(|(i, row)| {
             let value = row.values.get(column).or_else(|| row.values.iter().find(|(k, _)| k.eq_ignore_ascii_case(column)).map(|(_, v)| v))?;
-            filter_fits(&row.when, attributes).then_some((i, value))
+            row.fits(attributes).then_some((i, value))
         })
     }
 
@@ -242,7 +288,7 @@ impl ParameterTable {
         }
         let mut points: Vec<(f64, f64, usize)> = Vec::new();
         for (i, row) in self.rows.iter().enumerate() {
-            if !filter_fits(&row.when, keys) {
+            if !row.fits(keys) {
                 continue;
             }
             let (Some(ParamValue::Number(px)), Some(ParamValue::Number(py))) = (value(row, x), value(row, y)) else { continue };
@@ -305,7 +351,7 @@ impl ParameterTable {
         let rows: Vec<usize> = (0..self.rows.len())
             .filter(|&i| {
                 let row = &self.rows[i];
-                filter_fits(&row.when, keys) && number(row, column).is_some() && graded.iter().all(|k| number(row, &k.name).is_some())
+                row.fits(keys) && number(row, column).is_some() && graded.iter().all(|k| number(row, &k.name).is_some())
             })
             .collect();
         if rows.is_empty() {
@@ -380,7 +426,7 @@ impl ParameterTable {
     /// table the rows it fits, and for each value column the table and row that give it, the first row that fits and
     /// holds it. A column no fitting row holds isn't in `gives`.
     pub fn picked(tables: &[&ParameterTable], attributes: &Attributes) -> Picked {
-        let fits = tables.iter().map(|t| t.rows.iter().enumerate().filter(|(_, r)| filter_fits(&r.when, attributes)).map(|(i, _)| i).collect()).collect();
+        let fits = tables.iter().map(|t| t.rows.iter().enumerate().filter(|(_, r)| r.fits(attributes)).map(|(i, _)| i).collect()).collect();
         let mut gives = BTreeMap::new();
         for column in tables.iter().flat_map(|t| &t.columns) {
             if gives.keys().any(|k: &String| k.eq_ignore_ascii_case(&column.name)) {

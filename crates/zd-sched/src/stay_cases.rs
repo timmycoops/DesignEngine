@@ -192,6 +192,22 @@ fn picked_horizons_are_said_in_words() {
     assert!(said(&["1 B1"]).unwrap_err().contains("named by its 3 words"));
 }
 
+/// Benches under the seams, two to a seam: a seam picked whole is its word alone, and the same bench of two seams one row.
+#[test]
+fn picked_benches_are_said_by_their_seam_where_all_are() {
+    let mut t = strip_table(1, 2);
+    let twice: Vec<TableColumn> = (0..3).map(|c| TableColumn::text(&t.columns[c].name, t.level_words()[c].iter().flat_map(|w| [Some(w.clone()), Some(w.clone())]).collect())).collect();
+    t.columns = twice;
+    t.columns.push(TableColumn::text("Bench", (0..8).map(|r| Some(["110", "100"][r % 2].to_string())).collect()));
+    t.levels.push(zd_core::TableLevel::new("Bench"));
+    let levels = t.level_names();
+    let said = |picked: &[&str]| crate::paths::leaves_in_words(&t, &levels, 0, 1, &picked.iter().map(|p| p.split(' ').map(String::from).collect()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(said(&["1 B1 U 110", "1 B1 U 100"]), ["strip: 1; block: B1; seam: U"]);
+    assert_eq!(said(&["1 B1 U 110", "1 B1 L 110"]), ["strip: 1; block: B1; seam: U, L; bench: 110"]);
+    assert_eq!(said(&["1 B1 U 110", "1 B1 U 100", "1 B1 L 100"]), ["strip: 1; block: B1; seam: U", "strip: 1; block: B1; seam: L; bench: 100"]);
+    assert_eq!(said(&["1 B1 U 110", "1 B1 U 100", "1 B1 L 110", "1 B1 L 100", "1 B2 L 110", "1 B2 L 100"]), ["strip: 1; block: B1", "strip: 1; block: B2; seam: L"]);
+}
+
 /// Four strips of one block, a Zone on each leaf. EX1 stays in zone N, strip 1's U and strip 2's L; EX2 in zone S, strip
 /// 3's U and strip 4's L. Strip 2's L waits for its U, on EX2's next line; strip 4's for its U, on EX1's: at 10 h each
 /// waits for the other for ever. EX1's stay is broken, first in the units; it digs strip 4's U 10 to 20 h, which lets EX2
