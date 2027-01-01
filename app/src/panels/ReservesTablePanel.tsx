@@ -7,7 +7,7 @@ import { CellInput, Check, Choice, FilterInput, GroupBy, type Menu, type MenuLin
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith } from './reservesTable';
+import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeLead, nodeSummary, plural, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith } from './reservesTable';
 import { FrameGroups, FrameRight, FrameRun, FrameSaid, FrameTools, FrameTop } from '@/workspace/Frame';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { itemNow, onItem, onPickNode, openItem, pickedNodeNow, pickNode, poppedNow, setTableView, tableViewOf } from '@/workspace/tablesSide';
@@ -30,6 +30,7 @@ import { RibbonButton, RibbonGroup, RibbonRow, type RibbonTab, TABLE_GROUPS } fr
 import { askTableForm, TABLE_FORMS, type TableForm, useOwnObjects, useTableForm } from './TableItem';
 import { TableSheets } from './TableSheets';
 import { CaseRun } from './CaseRun';
+import { Words } from './ScheduleTrucks';
 import { runTableSteps } from './tableRun';
 import { forgetRun, onRuns, runOf } from './tableRuns';
 import { cellDiffs, changedNodes, diffText, leavesChanged, runLine as runChangedLine } from './runDiff';
@@ -685,6 +686,8 @@ export function ReservesTable({
   const canOpenColumn = seamAt > 0 && node.length >= seamAt;
   const columnNode = leaf && startsWith(leaf, node) ? leaf : node;
   const nodeHere = nodeAt(tree, node);
+  // Of the node the numbers on show are of, which a pick in the tree is a moment ahead of.
+  const opens = breakdown ? nodeLead(breakdown, nodeAt(tree, breakdown.node)) : [];
   const crumbs: { label: string; path: string[] }[] = [...(top ? [] : [{ label: 'All', path: [] }]), ...node.map((w, i) => ({ label: w || '(none)', path: node.slice(0, i + 1) }))];
   const pickedWords = crumbs.map((c) => c.label).join(' › ');
   // The pick as filter words, level by level, for a chart drawn under it.
@@ -1371,6 +1374,11 @@ export function ReservesTable({
             <div className="px-2 py-1 text-warning">
               The first {fmt(breakdown.columns.length - 1)} of {fmt(breakdown.columns.length - 1 + breakdown.hidden)} leaves shown: pick a strip or block for the rest. The total holds them all.
             </div>
+          )}
+          {view === 'breakdown' && !empty && opens.length > 0 && (
+            <p className="max-w-[82ch] shrink-0 px-2 py-2 text-base" data-slot="breakdown-lead" data-lead={opens.map((s) => s.words).join('')}>
+              <Words said={opens} />
+            </p>
           )}
           {view === 'grid' && calcOpen && (
             <CalculatedEditor

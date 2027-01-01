@@ -224,7 +224,18 @@ async function checkLook(table: string, expect: (what: string, ok: boolean, deta
   }
   tablePart(table, '[data-ribbon-tab="home"]')?.click();
   await wait(200);
+  // The Breakdown opens with what the node picked holds (0149), its coal the tree's own, and follows a strip picked.
+  const opens = () => tablePart(table, '[data-slot="breakdown-lead"]')?.dataset.lead ?? '';
+  const pit = (await until(() => (opens().startsWith('This pit holds') ? opens() : null), 5_000)) ?? '';
+  const inTree = Number(coal.replace(/[^\d.]/g, ''));
+  const inWords = Number(pit.match(/holds ([\d.,]+) Mt of ROM coal/)?.[1] ?? NaN) * 1000;
+  expect("the breakdown opens with the pit's coal, waste and strip ratio", Math.abs(inWords - inTree) <= 5.5 && /of waste, a strip ratio of \d+\.\d\d\. Strip \S+ holds the most coal, [\d,.]+ k?t\.$/.test(pit), { pit, inTree });
   await picture?.('look-home');
+  tablePart(table, '[data-slot="summary-child"]')?.click();
+  expect('a strip picked, the sentence is its own', !!(await until(() => (/^Strip \S+ holds [\d.,]+ [kM]?t of ROM coal/.test(opens()) ? true : null), 5_000)), opens());
+  await picture?.('look-home-strip');
+  q(`${panel} [role="tree"] [data-slot="reserves-node"]`)?.click();
+  await until(() => (opens().startsWith('This pit holds') ? true : null), 5_000);
   if (picture) {
     const look = lookNow();
     setAppLook(look === 'dark' ? 'light' : 'dark');

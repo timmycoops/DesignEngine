@@ -1,5 +1,7 @@
 import type { Breakdown, BreakdownField } from '../bridge';
+import { bigWords, kt } from './format.ts';
 import { isSeamLevel } from './tableFields.ts';
+import type { Said } from './truckSums.ts';
 
 // As `fmt` in format.ts, kept here so the tests run this file on its own.
 const formats = new Map<number, Intl.NumberFormat>();
@@ -353,23 +355,59 @@ export function childWords(level: string | undefined, label: string): string {
   return level && /^\d+$/.test(label) ? `${level[0].toUpperCase()}${level.slice(1)} ${label}` : label;
 }
 
+/** A node's coal tonnes and waste volume, its scheduled ones first, then ROM, then in situ; none it has no value for. */
+function coalAndWasteIn(b: Breakdown) {
+  const at = b.columns.findIndex((c) => c.depth === 0);
+  const first = (names: string[]) => {
+    const f = names.map((n) => b.fields.find((x) => x.column === n && at >= 0 && x.values[at] != null)).find(Boolean);
+    return f && { value: f.values[at] as number, insitu: f.column.startsWith('Insitu') };
+  };
+  return { at, coal: first(COAL), waste: first(WASTE) };
+}
+
+/** A node's name in a sentence: `Strip 1`, `Block B7`, or `This pit` where it's only called Pit. */
+function nodeName(level: string | undefined, label: string): string {
+  if (!level) return label;
+  const [l, w] = [level.trim().toLowerCase(), label.trim().toLowerCase()];
+  if (!w || w === l) return `This ${l}`;
+  return w.split(/\s+/).includes(l) ? label : `${level[0].toUpperCase()}${level.slice(1)} ${label}`;
+}
+
+/**
+ * What the Breakdown opens with (decision 0149): the coal in the node picked, the waste over it and their strip ratio, then
+ * which of its children holds the most coal. Empty where the table has neither. Waste is in the ground, so it's in BCM.
+ */
+export function nodeLead(b: Breakdown, here: { coal: number | null; children: { label: string; coal: number | null }[] } | null): Said {
+  const { coal, waste } = coalAndWasteIn(b);
+  if (!coal && !waste) return [];
+  const plain = (words: string) => ({ words });
+  const strong = (words: string) => ({ words, strong: true });
+  const out: Said = [plain(`${b.node.length ? nodeName(b.levels[b.node.length - 1], b.node[b.node.length - 1]) : 'This table'} holds `)];
+  if (coal && coal.value > 0) {
+    out.push(strong(bigWords(coal.value, 't')), plain(` of ${coal.insitu ? 'in situ' : 'ROM'} coal`));
+    if (waste) out.push(plain(' under '), strong(bigWords(waste.value, 'BCM')), plain(' of waste'));
+    // In situ waste over ROM coal is no strip ratio anyone uses.
+    if (waste && waste.insitu === coal.insitu) out.push(plain(', a strip ratio of '), strong(fmt(waste.value / coal.value, 2)));
+  } else out.push(...(waste ? [strong(bigWords(waste.value, 'BCM')), plain(' of waste and no coal')] : [plain('no coal')]));
+  out.push(plain('.'));
+  const held = (here?.children ?? []).flatMap((c) => (c.coal ? [{ label: c.label, coal: c.coal }] : [])).sort((x, y) => y.coal - x.coal);
+  if (held.length > 1 && held[0].coal > held[1].coal * (1 + 1e-9)) out.push(plain(` ${nodeName(b.levels[b.node.length], held[0].label)} holds the most coal, ${kt(held[0].coal)}.`));
+  return out;
+}
+
 /**
  * The line above the table, as the prototype has it (Tim, 8 December): the node's coal tonnes and waste volume, its
  * scheduled ones first, then what's across: its leaves or its children, the total on the right when shown.
  */
 export function nodeSummary(b: Breakdown, node: string[], across: 'leaves' | 'children', total: boolean): string {
-  const at = b.columns.findIndex((c) => c.depth === 0);
-  // The first of the names the node has a value for.
-  const first = (names: string[]) => (at < 0 ? undefined : b.fields.find((x) => names.includes(x.column) && x.values[at] != null && names.every((n, i) => i >= names.indexOf(x.column) || !b.fields.some((y) => y.column === n && y.values[at] != null))));
-  const coal = first(COAL);
-  const waste = first(WASTE);
+  const { at, coal, waste } = coalAndWasteIn(b);
   const leaves = at < 0 ? 0 : b.columns[at].leaves;
   const next = b.levels[node.length];
   const children = b.columns.filter((c) => c.depth === 1).length;
   const shown = !next || leaves <= 1 ? 'a leaf' : across === 'leaves' ? `${fmt(leaves, 0)} leaves across` : `its ${fmt(children, 0)} ${children === 1 ? next : plural(next)} across`;
   return [
-    coal && `${fmt(coal.values[at] as number, 0)} t ${coal.column.startsWith('Insitu') ? 'in situ' : 'ROM'} coal`,
-    waste && `${fmt(waste.values[at] as number, 0)} BCM waste`,
+    coal && `${fmt(coal.value, 0)} t ${coal.insitu ? 'in situ' : 'ROM'} coal`,
+    waste && `${fmt(waste.value, 0)} BCM waste`,
     `${shown}${total && shown !== 'a leaf' ? ', the total on the right' : ''}`,
   ]
     .filter(Boolean)

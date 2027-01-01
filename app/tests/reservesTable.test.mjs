@@ -2,7 +2,7 @@
 // shows, on a made-up breakdown. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { breakdownCsv, cellText, childWords, nodeAt, nodeSummary, plural, wordsOnce, decimals, densityOfTonnes, fieldLabel, fieldRows, isDetail, asPutBack, isolation, mainFields, nodeForLeaf } from '../src/panels/reservesTable.ts';
+import { breakdownCsv, cellText, childWords, nodeAt, nodeLead, nodeSummary, plural, wordsOnce, decimals, densityOfTonnes, fieldLabel, fieldRows, isDetail, asPutBack, isolation, mainFields, nodeForLeaf } from '../src/panels/reservesTable.ts';
 
 const field = (column, unit, values, words = null) => {
   const parts = column.split('\\');
@@ -278,6 +278,19 @@ test('the line above the table: coal and waste, scheduled first, then what is ac
   const insitu = { ...node, fields: [field('Insitu\\Coal\\tonnes', 't', [7000, 3000, 4000])] };
   assert.equal(nodeSummary(insitu, ['Pit', '3'], 'leaves', false), '7,000 t in situ coal · 120 leaves across');
   const one = { ...node, columns: [{ ...node.columns[0], leaves: 1 }], fields: [] };
+  // What the Breakdown opens with (0149): 64,000 / 4,800.4 = 13.33, and the child with the most coal off the tree.
+  const words = (x, here = null) => nodeLead(x, here).map((s) => s.words).join('');
+  const here = { coal: 4800, children: [{ label: 'B1', coal: 1900 }, { label: 'B2', coal: 2900 }] };
+  assert.equal(words(node, here), 'Strip 3 holds 4.8 kt of ROM coal under 64.0 kBCM of waste, a strip ratio of 13.33. Block B2 holds the most coal, 2.9 kt.');
+  assert.equal(words(node, { ...here, children: here.children.map((c) => ({ ...c, coal: 2400 })) }), 'Strip 3 holds 4.8 kt of ROM coal under 64.0 kBCM of waste, a strip ratio of 13.33.', 'none the most where they are the same');
+  const top = { ...node, node: ['Pit'], fields: [field('ROM\\Coal\\tonnes', 't', [9_234_000, 1, 1]), field('ROM\\Waste\\volume', 'm3', [69_800_000, 1, 1])] };
+  assert.equal(words(top, { coal: 1, children: [{ label: '1', coal: 1_897_200 }, { label: '2', coal: 1_500_000 }] }), 'This pit holds 9.23 Mt of ROM coal under 69.8 MBCM of waste, a strip ratio of 7.56. Strip 1 holds the most coal, 1,897 kt.');
+  assert.match(words({ ...top, node: ['North Pit'] }), /^North Pit holds/);
+  assert.match(words({ ...top, node: [] }), /^This table holds/);
+  assert.equal(words(insitu), 'Strip 3 holds 7.0 kt of in situ coal.');
+  assert.equal(words({ ...node, fields: [field('ROM\\Coal\\tonnes', 't', [5000, 1, 1]), field('Insitu\\Waste\\volume', 'm3', [64000, 1, 1])] }), 'Strip 3 holds 5.0 kt of ROM coal under 64.0 kBCM of waste.', 'no ratio of in situ waste over ROM coal');
+  assert.equal(words({ ...node, fields: [field('ROM\\Waste\\volume', 'm3', [64000, 1, 1])] }), 'Strip 3 holds 64.0 kBCM of waste and no coal.');
+  assert.equal(words(one), '', 'nothing to say of neither');
   assert.equal(nodeSummary(one, ['Pit', '3', 'B1', 'U', '110'], 'leaves', true), 'a leaf');
   assert.equal(plural('strip'), 'strips');
   assert.equal(plural('bench'), 'benches');

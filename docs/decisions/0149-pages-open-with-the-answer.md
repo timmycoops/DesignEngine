@@ -42,3 +42,11 @@ it says which. A figure a product follows, then the chart. That there's no plant
 plant's hours, where it has them, keep their own sentences after the first.
 
 `--blend` holds the coal and the product said to the result.
+
+## Reserves table
+
+One sentence over the Breakdown, for the node picked in the tree: its coal, the waste over it, their strip ratio, and which of its children
+holds the most coal. Coal and waste are the scheduled ones where the table has them, then ROM, then in situ. In situ waste over ROM coal gives
+no ratio. The table under it is as it was: leaves across and the total on the right.
+
+`--ready` holds the sentence to the tree's own coal, and to the strip picked.
