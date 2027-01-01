@@ -119,3 +119,8 @@ opens with what they take down and in what order, and says where none is marked 
 The Table sheet says how many links the rules make between how many tasks, whether there's a loop, and which rules link nothing. The table shows
 only the columns with something in them. The picked rule's card has the rest of the settings that rule reads, typed there. What a rule does is a
 tip on its name. Lines and Release logic are as they were.
+
+## Groups
+
+The page says how each grouping splits the table, by name and size where there are three groups or fewer. The plan comes first, then the rows
+that make the groups.
