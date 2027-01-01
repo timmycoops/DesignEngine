@@ -21,6 +21,7 @@ use zd_sched::periods::event_log;
 use zd_sched::{SetupTables, TruckShare, amount};
 
 use super::schedule_held::SetupParts;
+use crate::setup_numbers::{ForBlocks, for_blocks, on_blocks, on_its_rows};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The layer a schedule's tables go on unless another is named.
@@ -647,6 +648,8 @@ pub(crate) struct Worked {
     pub(super) releases: Option<Table>,
     pub roads: Option<Table>,
     speeds: Option<Table>,
+    /// The formulas its rates and cycle times have for each block (0155).
+    pub for_blocks: Vec<ForBlocks>,
     pub said: Vec<String>,
 }
 
@@ -689,7 +692,7 @@ impl Worked {
 /// rate's field, a `where`) on every leaf. A refusal names the scheduled table as `{table}`.
 pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<'_>) -> Result<Worked, String> {
     let mut w = work_out_setup(g, lookup)?;
-    (w.table, w.said) = work_out_table(g.table, &columns_named(g, &w), lookup)?;
+    (w.table, w.said) = work_out_table(g.table, &columns_named(g, &w), &w.for_blocks, lookup)?;
     Ok(w)
 }
 
@@ -697,11 +700,12 @@ pub(crate) fn work_out(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<
 pub(crate) fn work_out_setup(g: Given<'_>, lookup: crate::table_calc::ParameterLookup<'_>) -> Result<Worked, String> {
     let some_of = |t: &Table, what: &str, wanted: &dyn Fn(&str) -> bool| -> Result<Option<Table>, String> {
         let cant = |e: String| format!("a calculated column of the {what} table can't be worked out. {e}");
-        let (worked, said) = crate::table_calc::with_worked_out(t, wanted, lookup).map_err(cant)?;
+        let filled = on_its_rows(t, what, lookup)?;
+        let (worked, said) = crate::table_calc::with_worked_out(filled.as_ref().unwrap_or(t), wanted, lookup).map_err(cant)?;
         if !said.is_empty() {
             return Err(cant(said.join("; ")));
         }
-        Ok(worked)
+        Ok(worked.or(filled))
     };
     let own = |t: &Table, what: &str| some_of(t, what, &|_| true);
     let cycles = g.cycles.map(|t| own(t, "cycles")).transpose()?.flatten();
@@ -711,10 +715,17 @@ pub(crate) fn work_out_setup(g: Given<'_>, lookup: crate::table_calc::ParameterL
     let naming: Vec<&Table> = [tips.as_ref().or(g.tips), releases.as_ref().or(g.releases), cycles.as_ref().or(g.cycles)].into_iter().flatten().collect();
     let of_dumps = names_in_setup(&naming, g.params);
     let dumps = g.dumps.map(|t| some_of(t, "dumps", &|n| n.eq_ignore_ascii_case("room") || of_dumps.contains(&n.to_lowercase()))).transpose()?.flatten();
+    let rates = own(g.rates, "rates")?;
+    let for_blocks = for_blocks(|part| match part {
+        "rates" => Some(rates.as_ref().unwrap_or(g.rates)),
+        "cycles" => cycles.as_ref().or(g.cycles),
+        _ => None,
+    }, lookup)?;
     Ok(Worked {
         table: None,
         processes: own(g.processes, "processes")?,
-        rates: own(g.rates, "rates")?,
+        rates,
+        for_blocks,
         paths: g.paths.map(|t| own(t, "paths")).transpose()?.flatten(),
         sorts: g.sorts.map(|t| own(t, "sorts")).transpose()?.flatten(),
         equipment: g.equipment.map(|t| own(t, "equipment")).transpose()?.flatten(),
@@ -761,10 +772,14 @@ pub(crate) fn columns_named(g: Given<'_>, w: &Worked) -> std::collections::BTree
     g.table.calculated.iter().map(|c| c.name.to_lowercase()).filter(|n| named.contains(n)).collect()
 }
 
-/// The scheduled table's part of [`work_out`]: the table with those columns worked out (none where it has none of them),
-/// and what a formula stopped on.
-pub(crate) fn work_out_table(table: &Table, named: &std::collections::BTreeSet<String>, lookup: crate::table_calc::ParameterLookup<'_>) -> Result<(Option<Table>, Vec<String>), String> {
-    crate::table_calc::with_worked_out(table, &|n| named.contains(&n.to_lowercase()), lookup).map_err(|e| format!("a calculated column of {{table}} can't be worked out. {e}"))
+/// The scheduled table's part of [`work_out`]: the table with those columns worked out and one for each formula for a block
+/// (none where it has none of them), and what a formula stopped on.
+pub(crate) fn work_out_table(table: &Table, named: &std::collections::BTreeSet<String>, for_blocks: &[ForBlocks], lookup: crate::table_calc::ParameterLookup<'_>) -> Result<(Option<Table>, Vec<String>), String> {
+    let (mut worked, mut said) = crate::table_calc::with_worked_out(table, &|n| named.contains(&n.to_lowercase()), lookup).map_err(|e| format!("a calculated column of {{table}} can't be worked out. {e}"))?;
+    if !for_blocks.is_empty() {
+        said.extend(on_blocks(worked.get_or_insert_with(|| table.clone()), for_blocks, lookup)?);
+    }
+    Ok((worked, said))
 }
 
 fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId, what: &str) -> Result<(&'a Arc<zd_core::Object>, &'a Arc<Table>), CommandError> {

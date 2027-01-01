@@ -22,7 +22,7 @@ fn unit(name: &str, class: &str) -> Unit {
 }
 
 fn rate(n: usize, who: &str, process: usize, x: f64) -> RateRow {
-    RateRow { row: n, who: who.into(), process, where_words: String::new(), when: Default::default(), rate: RateOf::Hourly(x) }
+    RateRow { row: n, who: who.into(), process, where_words: String::new(), when: Default::default(), from: None, rate: RateOf::Hourly(x) }
 }
 
 /// A Paths table as a planner types it: a row `(unit, line, process, place, advance)`.

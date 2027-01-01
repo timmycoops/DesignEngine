@@ -220,7 +220,7 @@ fn scheduled(project: &Project, id: ObjectId, run_levels: &[String]) -> Result<S
     }
     let mut fields = HashMap::new();
     if let Some(p) = s.processes.and_then(|p| table_of(project, p)) {
-        let worked = crate::table_calc::with_worked_out(p, &|_| true, project).ok().and_then(|(w, _)| w).unwrap_or_else(|| p.clone());
+        let worked = crate::setup_numbers::worked(p, "processes", project).ok().flatten().unwrap_or_else(|| p.clone());
         for p in zd_sched::inputs::processes_from_table(&worked).unwrap_or_default() {
             fields.insert(p.name.clone(), p.field.clone());
         }

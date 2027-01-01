@@ -2227,6 +2227,17 @@ export interface ReachView {
 export const scheduleReach = (schedule: string, ask: { ratesRow?: number; pathRow?: number; unit?: string; ruleRow?: number }) =>
   invoke<ReachView>('schedule_reach', { schedule, ratesRow: ask.ratesRow ?? null, pathRow: ask.pathRow ?? null, unit: ask.unit ?? null, ruleRow: ask.ruleRow ?? null });
 
+/** What a cell of a scenario's setup would give, before or after it's written (decision 0155): on the first block of each of
+ *  the table's first level for a rate or a cycle time, else on its own row; the scenarios it reads, each with its last run. */
+export interface NumberView {
+  gives: [string, string | null][];
+  level: string;
+  runs: [string, number | null][];
+  refused: string | null;
+}
+export const scheduleNumber = (schedule: string, part: string, row: number, column: string, place: string, cell: string) =>
+  invoke<NumberView>('schedule_number', { schedule, part, row, column, place, cell });
+
 /** The loop a schedule's dependencies make (0134, DP3): the Dependencies table's rows in it, from 1, and its blocks; null
  *  where they make none. */
 export const scheduleLoop = (schedule: string) => invoke<{ rows: number[]; reach: ReachView } | null>('schedule_loop', { schedule });

@@ -11,7 +11,7 @@ use zd_core::{AttrValue, Body, ColumnValues, Object, ObjectId, Project, Schedule
 use zd_sched::paths::{Mark, directed};
 use zd_sched::{Plan, Reach, Step};
 
-use super::schedule::{PATHS_RAN_ATTRIBUTE, SETUP_RAN_ATTRIBUTE, share_of};
+use super::schedule::{PATHS_RAN_ATTRIBUTE, SCHEDULE_ATTRIBUTE, SETUP_RAN_ATTRIBUTE, share_of};
 use super::schedule_held::SetupCache;
 use super::schedule_path_edits::words_table;
 use super::schedule_results::output_of;
@@ -213,7 +213,17 @@ fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, Strin
         out.push((o, mark.hex()));
     }
     let formulas = s.table.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(&t.calculated) } else { None });
-    let read: BTreeSet<ObjectId> = formulas.into_iter().flatten().flat_map(|c| c.parameters.iter().chain(&c.scripts).chain(&c.lookups)).copied().collect();
+    let of_columns = |t: &Table| t.calculated.iter().flat_map(|c| c.parameters.iter().chain(&c.scripts).chain(&c.lookups)).copied().collect::<Vec<_>>();
+    // What the table's formulas read, then the setup's own, typed in its cells or calculated, and what the tables they look up
+    // read in turn (0155).
+    let mut look: Vec<ObjectId> = formulas.into_iter().flatten().flat_map(|c| c.parameters.iter().chain(&c.scripts).chain(&c.lookups)).copied().collect();
+    look.extend(parts.iter().flat_map(|(.., t)| of_columns(t).into_iter().chain(crate::setup_numbers::reads(project, t))));
+    let mut read: BTreeSet<ObjectId> = BTreeSet::new();
+    while let Some(id) = look.pop() {
+        if let (true, Some(Body::Table(t))) = (read.insert(id), project.object(id).map(|o| &o.body)) {
+            look.extend(of_columns(t));
+        }
+    }
     // The strings its roads name (0139): moved, and every haul on them is another.
     let roads: Vec<String> = parts.iter().filter(|(part, ..)| *part == "roads").flat_map(|(.., t)| zd_sched::roads::road_names(t)).collect();
     for o in project.objects() {
@@ -221,6 +231,11 @@ fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, Strin
             Body::String(p) if roads.iter().any(|r| r.eq_ignore_ascii_case(o.name.trim())) => Ok(format!("{:?}", (p.closed, &p.vertices))),
             Body::ParameterTable(p) if read.contains(&o.id) || parts.iter().any(|(_, x, _)| names_parameter_table(&x.body, o.id, &o.name)) => serde_json::to_string(&**p),
             Body::Script(x) if read.contains(&o.id) => serde_json::to_string(&**x),
+            // A table looked up, but one of the schedule's own, said above, or what its runs write.
+            Body::Table(t) if read.contains(&o.id) && s.table != Some(o.id) && !parts.iter().any(|(_, x, _)| x.id == o.id) && !o.attributes.contains_key(SCHEDULE_ATTRIBUTE) => {
+                out.push((o, values_mark(t)));
+                continue;
+            }
             _ => continue,
         };
         let mut mark = Mark::default();
@@ -228,6 +243,20 @@ fn setup_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, Strin
         out.push((o, mark.hex()));
     }
     out
+}
+
+/// A mark of a table's values and its formulas: its numbers by their bits, as one looked up may be as long as the reserves.
+fn values_mark(t: &Table) -> String {
+    let mut mark = Mark::default();
+    for c in &t.columns {
+        mark.word(&c.name);
+        match &c.values {
+            zd_core::ColumnValues::Number(v) => v.iter().for_each(|x| mark.add(x.map_or(u64::MAX, f64::to_bits))),
+            zd_core::ColumnValues::Text(v) => v.iter().for_each(|w| mark.word(w.as_deref().unwrap_or_default())),
+        }
+    }
+    t.calculated.iter().for_each(|c| (mark.word(&c.name), mark.word(&c.script)).0);
+    mark.hex()
 }
 
 /// The same as a run's output keeps it: a line a table, its id and its mark.
@@ -280,7 +309,9 @@ pub(crate) fn changes_since(project: &Project, schedule: &Object, output: &Objec
         out.push(RunChange { id: Some(table.id), said: format!("{} has changed since", table.name) });
     }
     let marks = setup_marks(project, s);
-    for (o, _) in marks.iter().filter(|(o, m)| !setup.contains(&(o.id.to_string().as_str(), m.as_str()))) {
+    // One looked up that the run said nothing of is newly read, so what reads it is said, or was run before the app kept it.
+    let said_of = |o: &Object| setup.iter().any(|(id, _)| *id == o.id.to_string()) || s.parts().iter().any(|(_, id)| *id == o.id) || !matches!(o.body, Body::Table(_));
+    for (o, _) in marks.iter().filter(|(o, m)| !setup.contains(&(o.id.to_string().as_str(), m.as_str())) && said_of(o)) {
         out.push(RunChange { id: Some(o.id), said: format!("{} has changed since", o.name) });
     }
     // One it read that it doesn't now: put aside for another, or deleted.

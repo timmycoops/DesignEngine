@@ -127,8 +127,9 @@ pub fn schedule_tree(held: &SetupCache, project: &Project) -> ScheduleTreeView {
 /// Whether a table names a parameter table: a cell `Area settings › lag_days`, or a calculated column that reads it.
 pub(crate) fn names_parameter_table(body: &Body, id: ObjectId, name: &str) -> bool {
     let Body::Table(t) = body else { return false };
-    // `Area settings › n` or `Area settings > n`, as a whole cell or after a field (`Length: Area settings › length`).
-    let names = |w: &String| [Some(w.as_str()), w.split_once(':').map(|(_, w)| w)].into_iter().flatten().any(|w| zd_sched::ParamRef::read(w).is_some_and(|p| p.table.eq_ignore_ascii_case(name)));
+    // `Area settings › n` or `Area settings > n`, as a whole cell or after a field (`Length: Area settings › length`), or in quotes
+    // in a cell's formula.
+    let names = |w: &String| [Some(w.as_str()), w.split_once(':').map(|(_, w)| w)].into_iter().flatten().any(|w| zd_sched::ParamRef::read(w).is_some_and(|p| p.table.eq_ignore_ascii_case(name))) || w.trim_start().starts_with('=') && w.contains(&format!("\"{name}\""));
     let in_cells = t.columns.iter().any(|c| matches!(&c.values, ColumnValues::Text(w) if w.iter().flatten().any(names)));
     in_cells || t.calculated.iter().any(|c| c.reads_parameters(id) || c.script.contains(&format!("\"{name}\"")))
 }

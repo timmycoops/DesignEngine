@@ -24,6 +24,8 @@ pub mod schedule_report_sheet;
 pub mod schedule_report_xlsx;
 pub mod objects_own;
 pub mod row_units;
+mod setup_numbers;
+pub use setup_numbers::NumberView;
 pub mod table_calc;
 pub mod table_chart;
 pub mod table_checks;

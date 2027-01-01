@@ -16,7 +16,7 @@ use super::schedule_tree::names_parameter_table;
 
 /// The numbers, days and switches a change is picked on, and the columns that say which row is which, a part each.
 const PICKED: [(&str, &[&str], &[&str]); 17] = [
-    ("rates", &["rate"], &["unit", "process", "where"]),
+    ("rates", &["rate"], &["unit", "process", "where", "from"]),
     ("equipment", &["count", "arrives", "leaves", "calendar", "fewest trucks"], &["unit", "class"]),
     ("calendars", &["hours", "availability", "utilisation", "count"], &["calendar", "from"]),
     ("downtime", &["hours", "from", "to"], &["who", "from"]),

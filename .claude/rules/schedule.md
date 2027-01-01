@@ -59,6 +59,10 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   a line of its own, once everything above it is dug. It's no task and no row of the output: the walks are kept beside them (`deadheads`),
   their hours are never among those worked, and nothing is charged for them. The pad writes `schedule.set_path`, and
   keeps a unit's line numbers where its class has lines too, as the two are dug by number.
+- **Any number of the setup may be a formula** (`setup_numbers.rs`, 0155): a cell that starts with `=`. A rate and a cycle time are for a block:
+  each is a column put on the scheduled table for the run, so `zd-sched` reads a field and knows no formulas. Every other is worked out on its
+  own row first. Anything that reads a setup table reads it through `setup_numbers::worked`, never as it's typed. What they look up marks the run
+  (`setup_marks`). Rates rows of one unit, process and place are one rate by date (`from`); a task keeps the rate it started at.
 - **Sorts** (`zd_sched::sorts`) are a part of the scenario, as its groups are: a name and what it goes by. A name can't be
   a level's, a field's, a grouping's and a sort's at once.
 - **A new owned part** goes in `Schedule`, `OWNED_PARTS` and `parts()` (`zd-core/src/schedule.rs`), `SETUP_PARTS`,

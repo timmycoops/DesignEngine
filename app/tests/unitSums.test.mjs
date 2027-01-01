@@ -52,6 +52,22 @@ test("a unit's own rates and its class's, and the rows never read after one that
   assert.deepEqual(neverRead(turned, rowsFor(turned, ex1, 'Waste dig')), { rows: [1, 2], by: 0 });
 });
 
+test('a rate that changes on dates: its rows are one place, and only a second from one day is never read', () => {
+  const r = (where, from, rate, unit = 'EX1') => ({ unit, process: 'Waste dig', where, from, rate });
+  const on = (...own) => [own, rowsFor(own, ex1, 'Waste dig')];
+  const cls = ex1.cls;
+  assert.equal(neverRead(...on(r('', '', '1900'), r('', '2027-03-01', '1500'))), null);
+  // Just added, its date still to type: the first is the one read.
+  assert.deepEqual(neverRead(...on(r('', '', '1900'), r('', '', '1900'))), { rows: [1], by: 0 });
+  assert.deepEqual(neverRead(...on(r('strip: 2', '2027-03-01', '1900'), r('strip: 2', '2027-03-01', '1700'), r('', '', '1500'))), { rows: [1], by: 0 });
+  // All dated, so its class's holds before the first; from the start, and the class's is never read.
+  assert.equal(neverRead(...on(r('', '2027-03-01', '1500'), r('', '', '1900', cls))), null);
+  assert.deepEqual(neverRead(...on(r('', '2027-03-01', '1500'), r('', '', '1400'), r('', '', '1900', cls))), { rows: [2], by: 1 });
+  const procs = [{ name: 'Waste dig', unit: 'bcm' }];
+  assert.equal(wordsOf(doesLead(ex1, [r('', '', '1900'), r('', '2027-03-01', '1500')], procs)), 'EX1 does Waste dig at 1,900 BCM an operating hour, 1,500 from 1 Mar 2027.');
+  assert.equal(wordsOf(doesLead(ex1, [r('', '', '=row.waste / 24')], procs)), 'EX1 does Waste dig at a rate by formula an operating hour.');
+});
+
 test('a new place goes ahead of the row read everywhere, or last where there is none', () => {
   assert.equal(placeAt(rows, rowsFor(rows, ex1, 'Waste dig')), 1);
   assert.equal(placeAt(rows, rowsFor(rows, ex1, 'Coal dig')), 3);

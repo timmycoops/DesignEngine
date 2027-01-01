@@ -411,6 +411,23 @@ fn first_day(fleet: &Fleet, cals: &Calendars) -> NaiveDate {
     fleet.units.iter().filter_map(|u| cals.named(&u.calendar)).map(|c| c.start()).min().expect("every unit has a calendar")
 }
 
+/// The table with a column for each cell that names a parameter's, read for each block; none where none does. One that can't
+/// be read is left off and why kept.
+fn read_for_blocks(table: &Table, cells: std::collections::BTreeSet<String>, params: &Params, unread: &mut Vec<(String, String)>) -> Option<Table> {
+    let mut out: Option<Table> = None;
+    for cell in cells {
+        let Some(p) = crate::params::ParamRef::read(&cell).filter(|_| crate::moved::column_moved(table, &cell).is_none()) else { continue };
+        let read = params.read(table, &p).and_then(|read| {
+            (0..table.rows()).map(|leaf| if read.at(leaf).is_none() { Ok(None) } else { read.number(leaf, String::new).map(|x| Some(x.0)) }).collect::<Result<Vec<_>, _>>()
+        });
+        match read {
+            Ok(values) => out.get_or_insert_with(|| table.clone()).columns.push(zd_core::TableColumn::number(&cell, "", values)),
+            Err(e) => unread.push((cell, e)),
+        }
+    }
+    out
+}
+
 impl CheckBase {
     /// Everything of a check but its paths and sorts, which `s` may give and are left unread.
     pub fn new(s: SetupTables<'_>) -> CheckBase {
@@ -487,6 +504,14 @@ impl CheckBase {
             Some(k) => k.with_groups.clone(),
             None => grouped.as_ref().ok().filter(|g| !g.list.is_empty()).map(|g| Arc::new(g.on(s.table))),
         };
+        // What's read for each block from a parameter, groupings among what its rows fit by (0155).
+        let mut unread: Vec<(String, String)> = Vec::new();
+        let named = [(Some(s.rates), "rate"), (s.cycles, "minutes")].into_iter().filter_map(|(t, c)| t.map(|t| inputs::words_or_empty(t, c))).flatten().collect();
+        let with_groups = match read_for_blocks(with_groups.as_deref().unwrap_or(s.table), named, s.params.unwrap_or(&no_params), &mut unread) {
+            Some(t) => Some(Arc::new(t)),
+            None => with_groups,
+        };
+        let said_why = |e: String| unread.iter().find(|(cell, _)| e.contains(cell.as_str())).map_or(e.clone(), |(_, why)| format!("{}: {why}", e.split(':').next().unwrap_or_default()));
         let table = with_groups.as_deref().unwrap_or(s.table);
 
         // The plan and the assignment.
@@ -532,7 +557,7 @@ impl CheckBase {
             lines.push(CheckLine { part: Part::Dependencies, title: WAY_OUT, ok: trapped.is_empty(), refuses: false, said: no_way_out_said(plan, &trapped) });
         }
         let assign = match (&plan, &fleet) {
-            (Ok(plan), Ok(fleet)) => Assign::new(table, plan, fleet).map(|a| Some(Arc::new(a))).map_err(|e| (Part::Rates, e)),
+            (Ok(plan), Ok(fleet)) => Assign::new(table, plan, fleet).map(|a| Some(Arc::new(a))).map_err(|e| (Part::Rates, said_why(e))),
             _ => Ok(None),
         };
         lines.push(match (&fleet, &assign) {
@@ -579,7 +604,7 @@ impl CheckBase {
                 (Ok((_, off, _)), Ok(plan), Ok(fleet), Ok(cals), Ok(down)) => {
                     let tables = TruckTables { trucks, cycles, processes: s.processes, equipment: s.equipment, dumps: s.dumps, share: s.truck_share, roads, kept: earlier };
                     let read = Haulage::read(tables, table, plan, off, fleet, cals, down, first_day(fleet, cals));
-                    Some(read.map(|h| if let Some(Ok(d)) = &dumps { h.tipping(d, plan) } else { h }).map(Arc::new))
+                    Some(read.map_err(|(part, e)| (part, if part == Part::Cycles { said_why(e) } else { e })).map(|h| if let Some(Ok(d)) = &dumps { h.tipping(d, plan) } else { h }).map(Arc::new))
                 }
                 _ => None,
             },

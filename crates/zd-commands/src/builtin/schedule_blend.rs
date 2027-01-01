@@ -73,14 +73,11 @@ fn by_reporting() -> String {
     "reporting".into()
 }
 
-/// A table of a scenario's part, its calculated columns worked out.
+/// A table of a scenario's part, its calculated columns and its cells' formulas worked out.
 pub(super) fn part_table(project: &Project, id: Option<ObjectId>) -> Result<Option<Table>, String> {
     let Some(o) = id.and_then(|id| project.object(id)) else { return Ok(None) };
     let Body::Table(t) = &o.body else { return Err(format!("{} isn't a table", o.name)) };
-    let (worked, said) = crate::table_calc::with_worked_out(t, &|_| true, project).map_err(|e| format!("{}: {e}", o.name))?;
-    if !said.is_empty() {
-        return Err(format!("{}: {}", o.name, said.join("; ")));
-    }
+    let worked = crate::setup_numbers::worked(t, &o.name, project)?;
     Ok(Some(worked.unwrap_or_else(|| (**t).clone())))
 }
 

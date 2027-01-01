@@ -150,6 +150,7 @@ fn main() {
             commands::schedule_dump_rise,
             commands::play_over,
             commands::schedule_reach,
+            commands::schedule_number,
             commands::schedule_paths,
             commands::schedule_path_map,
             commands::schedule_release,

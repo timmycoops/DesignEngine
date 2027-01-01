@@ -136,7 +136,7 @@ pub fn side_by_side<T: Send>(jobs: usize, job: impl Fn(usize) -> T + Sync) -> Ve
     done.into_iter().map(|d| d.1).collect()
 }
 
-pub use assign::{Assign, Fit};
+pub use assign::{Assign, Fit, RateFrom};
 pub use before::{Gaps, tasks_without};
 pub use ramp_starts::{RampBlocks, RampStart, ramp_blocks, ramp_starts};
 pub use ramps::{DoublesBack, Down, LeafGround, RampLine, Ramps, Standing, StripGround, StripRamp, no_way_out_said};

@@ -10,7 +10,7 @@
 // `--pictures <folder>`, the window at each stage.
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
-import { calcCheck, openProject, type ProjectSummary, projectSummary, runCommand, scheduleResults, tableGrid, undo, writePicture } from '../bridge';
+import { calcCheck, openProject, type ProjectSummary, projectSummary, runCommand, scheduleResults, scheduleSetup, tableGrid, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { focusPart, openSchedule } from '../workspace/scheduleSide';
 import { openItem } from '../workspace/tablesSide';
@@ -51,6 +51,11 @@ export async function checkFormulas(path: string, log: (line: string) => void, s
     await wait(500);
     log(`formulas: ${await writePicture(name, await windowPicture(viewport))}`);
   };
+  const rateNow = async () => {
+    const t = (await scheduleSetup(scenarioNow)).tables.find((x) => x.part === 'rates');
+    return t?.rows[0]?.[t.columns.findIndex((c) => c.name === 'rate')] ?? '';
+  };
+  let scenarioNow = '';
   const api = dock();
   if (!api) return { error: 'no dock' };
   const summary = await openProject(path);
@@ -192,6 +197,7 @@ export async function checkFormulas(path: string, log: (line: string) => void, s
     equipment: await table('LOM equipment', 'unit,calendar\nEX1,Site\nLD1,Site\n'),
     calendars: await table('LOM calendar', 'calendar,from,hours\nSite,2027-01-01,24\n'),
   })).record.outputs.find((o) => o.name === 'LOM')!.id;
+  scenarioNow = scenario;
   const first = await runCommand('schedule.run', { schedule: scenario });
   await show(await projectSummary());
   const sheet = () => q('[data-slot="from-schedule"]');
@@ -276,5 +282,60 @@ export async function checkFormulas(path: string, log: (line: string) => void, s
   const costAfter = await cost();
   expect('run again, its formula is still there and worked out again', !!costHead() && costBefore > 0 && Math.abs(costAfter - costBefore) < 1e-9 * costBefore, { costBefore, costAfter });
   await picture('formulas-output-table');
+
+  // A rate by formula, as set on the unit (TC5, decision 0155): EX1 twice as fast on every block but the first of its rows.
+  openSchedule(scenario);
+  focusPart(scenario, 'equipment');
+  const unit = (sel: string) => document.querySelector<HTMLElement>(`[data-slot="schedule-unit-card"][data-unit="EX1"] ${sel}`);
+  (await until(() => document.querySelector<HTMLElement>('[data-slot="schedule-unit"][data-unit="EX1"]')))?.click();
+  (await until(() => [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-unit-card"][data-unit="EX1"] [role="tab"]')].find((b) => /Processes/.test(b.textContent ?? ''))))?.click();
+  const proc = (sel: string) => unit(`[data-slot="schedule-process"][data-process="Waste dig"] ${sel}`);
+  const ways = async (words: string) => [...((await until(() => proc('[data-slot="rate-way"]')))?.querySelectorAll('button') ?? [])].find((b) => b.textContent === words)?.click();
+  const card = () => document.querySelector<HTMLElement>('[data-slot="cell-formula"]');
+  const said = (slot: string) => card()?.querySelector(`[data-slot="cell-formula-${slot}"]`)?.textContent ?? '';
+  const typeIn = (words: string) => {
+    const v = EditorView.findFromDOM(card()!)!;
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: words }, userEvent: 'input.paste' });
+  };
+  const finishOf = async () => Number((await scheduleResults(scenario))!.end_hour);
+  const was = await rateNow();
+  await ways('By formula');
+  const opened = !!(await until(card));
+  typeIn('row.wrong_name * 2');
+  const wrong = await until(() => said('refused'));
+  typeIn('3000 if row["ROM\\\\Waste\\\\volume"] > 0 else 1500');
+  const gives = await until(() => said('gives'));
+  await picture('formulas-rate-card');
+  expect('By formula opens the card, refuses a name the table has not, and says what it gives on the first block of each level', opened && /wrong_name/.test(wrong ?? '') && /^On the first block of .*strip.* 3,000/.test(gives ?? ''), { wrong, gives });
+  card()?.querySelector<HTMLElement>('[data-slot="cell-formula-keep"]')?.click();
+  await until(async () => (await rateNow()).startsWith('='));
+  const kept = await rateNow();
+  const under = await until(() => proc('[data-slot="number-gives"] [data-slot="cell-formula-gives"]')?.textContent);
+  expect('kept, it is the cell and the unit says what it gives', was === '3000' && kept.startsWith('=3000 if') && !card() && /3,000/.test(under ?? '') && proc('[data-slot="rate-way"]')?.dataset.way === 'formula', { was, kept, under });
+  await picture('formulas-rate-kept');
+  const revision = async () => (await projectSummary()).objects.find((o) => o.id === out.id)?.revision ?? 0;
+  const [asTyped, runWas] = [await finishOf(), await revision()];
+  await runCommand('schedule.run', { schedule: scenario });
+  const [byFormula, runNow] = [await finishOf(), await revision()];
+  expect('run, a formula that gives the rate typed finishes the same hour', runNow > runWas && Math.abs(byFormula - asTyped) < 1e-9, { asTyped, byFormula, runWas, runNow });
+
+  // Typing = in a cell opens the same card, and Esc leaves the cell as it was.
+  await show(await projectSummary());
+  const box = await until(() => proc('[data-number$="|rate"] input') as HTMLInputElement | null);
+  if (box) setValue(box, '=1');
+  const byTyping = !!(await until(card));
+  card()?.querySelector<HTMLElement>('button[aria-label="Close the formula"]')?.click();
+  await wait(400);
+  expect('typing = in the cell opens it too, and closed it writes nothing', byTyping && !card() && (await rateNow()) === kept && box?.value === kept, { byTyping, now: await rateNow(), box: box?.value });
+
+  // Typed again, then by date: the same rate twice, the second from March.
+  await ways('Typed');
+  await until(async () => !(await rateNow()).startsWith('='));
+  const typed = await rateNow();
+  await ways('By date');
+  (await until(() => [...(unit('[data-slot="schedule-process"][data-process="Waste dig"]')?.querySelectorAll<HTMLElement>('[data-slot="setup-add"]') ?? [])].find((b) => /Date/.test(b.textContent ?? ''))))?.click();
+  const unread = await until(() => proc('[data-slot="schedule-process-unread"]')?.textContent);
+  await picture('formulas-rate-by-date');
+  expect('typed again it is one number, left empty where there was none; a date added says it waits for its day', !typed.startsWith('=') && /Type the day/.test(unread ?? ''), { typed, unread });
   return { ...results, failures };
 }

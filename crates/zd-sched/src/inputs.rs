@@ -94,6 +94,8 @@ pub struct RateRow {
     /// The filter as typed, and read.
     pub where_words: String,
     pub when: BTreeMap<String, String>,
+    /// The day it's the rate from, until the next row of its unit, process and place; none, and it always is (0155).
+    pub from: Option<NaiveDate>,
     pub rate: RateOf,
 }
 
@@ -117,7 +119,7 @@ impl Fleet {
             if !fleet.units.iter().any(|u| u.name == *unit) {
                 fleet.units.push(Unit { name: unit.to_string(), class: String::new(), calendar: calendar.into(), arrives: None, leaves: None, count: 1.0 });
             }
-            fleet.rows.push(RateRow { row: i + 1, who: unit.to_string(), process: *process, where_words: String::new(), when: BTreeMap::new(), rate: RateOf::Hourly(*rate) });
+            fleet.rows.push(RateRow { row: i + 1, who: unit.to_string(), process: *process, where_words: String::new(), when: BTreeMap::new(), from: None, rate: RateOf::Hourly(*rate) });
         }
         fleet
     }
@@ -348,6 +350,7 @@ pub fn fleet_from_table(table: &Table, processes: &[Process], off: &[String], eq
     let rate_words = words(column(table, "rates", "rate")?);
     let rates = numbers(column(table, "rates", "rate")?);
     let wheres = words_or_empty(table, "where");
+    let froms = words_or_empty(table, "from");
     // Priorities were the order before paths (0130 S5): rows giving different ones are refused until they're path lines.
     let priority_words = words_or_empty(table, "priority");
     if let Some(r) = (1..table.rows()).find(|&r| priority_words[r].trim() != priority_words[0].trim()) {
@@ -381,7 +384,7 @@ pub fn fleet_from_table(table: &Table, processes: &[Process], off: &[String], eq
             None => RateOf::Field(rate_words[r].clone()),
         };
         let when = zd_core::filter_from_words(&wheres[r]).map_err(|e| format!("{what}: where {e}"))?;
-        rows.push(RateRow { row, who: who[r].clone(), process, where_words: wheres[r].clone(), when, rate });
+        rows.push(RateRow { row, who: who[r].clone(), process, where_words: wheres[r].clone(), when, from: maybe_date(&froms[r], &what)?, rate });
     }
     if units.is_empty() {
         return Err("the rates table has no rows".into());

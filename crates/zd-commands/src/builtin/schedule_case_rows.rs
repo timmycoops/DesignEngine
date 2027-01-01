@@ -164,6 +164,10 @@ impl ReadById for TrialLookup<'_> {
     fn run_of(&self, scenario: ObjectId) -> Option<Arc<Object>> {
         ReadById::run_of(self.project, scenario)
     }
+
+    fn project(&self) -> Option<&Project> {
+        Some(self.project)
+    }
 }
 
 /// How a change moves a cell.
@@ -232,6 +236,13 @@ fn moved_cell(part: &str, column: &str, cell: &str, how: &How) -> Result<String,
     }
     if let Ok(x) = cell.parse::<f64>() {
         return Ok(step(x).to_string());
+    }
+    if let Some(formula) = crate::setup_numbers::formula_in(cell) {
+        return Ok(match how {
+            How::By(by) => format!("=({formula}) + ({by})"),
+            How::Percent(p) => format!("=({formula}) * {}", settled(1.0 + p / 100.0)),
+            How::To | How::AddLike => cell.to_string(),
+        });
     }
     if let Ok(day) = NaiveDate::parse_from_str(cell, "%Y-%m-%d") {
         return match how {
@@ -364,7 +375,7 @@ fn column_for(table: &mut Table, part: &str, column: &str, words: &str) -> Resul
         return Ok(c.name.clone());
     }
     let own = SETUP_PARTS.iter().find(|(k, _)| *k == part).map(|(_, c)| *c).unwrap_or_default();
-    match own.iter().find(|c| c.trim_end_matches('#').eq_ignore_ascii_case(column)) {
+    match own.iter().chain((part == "rates").then_some(&"from")).find(|c| c.trim_end_matches('#').eq_ignore_ascii_case(column)) {
         Some(c) => {
             let (name, none) = (c.trim_end_matches('#'), table.rows());
             table.columns.push(if c.ends_with('#') { TableColumn::number(name, "", vec![None; none]) } else { TableColumn::text(name, vec![None; none]) });
@@ -511,7 +522,7 @@ fn rows_by_number(rows: usize, place: &str, what: &str) -> Result<Vec<usize>, St
 /// utilisation and availability 5 points, and where trucks limit it each fleet 15 % and the cycle times 10 %.
 pub(crate) fn first_levers(project: &Project, s: &Schedule) -> Vec<Vec<String>> {
     let table = |part: &str| part_of(s, part).and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(t.clone()) } else { None });
-    let worked = |part: &str| table(part).map(|t| crate::table_calc::with_worked_out(&t, &|_| true, project).ok().and_then(|(w, _)| w).unwrap_or_else(|| (*t).clone()));
+    let worked = |part: &str| table(part).map(|t| crate::setup_numbers::worked(&t, part, project).ok().flatten().unwrap_or_else(|| (*t).clone()));
     let mut out: Vec<Vec<String>> = Vec::new();
     let mut lever = |name: String, part: &str, place: String, column: &str, how: &str, low: String, high: String| out.push(vec![name, part.into(), place, column.into(), how.into(), low, high]);
     let named = |t: &Table, column: &str| cells(t, &[column]).into_iter().map(|mut r| r.remove(0)).collect::<Vec<_>>();

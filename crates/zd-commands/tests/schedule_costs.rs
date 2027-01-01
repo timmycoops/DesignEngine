@@ -103,6 +103,26 @@ fn totals(v: &CostsPageView) -> Vec<f64> {
     v.lines.iter().map(|l| l.total).collect()
 }
 
+/// The same costs with two rates by formula, one off a table of fuel: 400 truck hours at 460 $ and 180 digger hours at 1,500 $.
+#[test]
+fn a_cost_by_formula_is_worked_out_on_its_row_and_one_that_cant_be_says_so() {
+    let (mut s, id) = mine();
+    import(&mut s, "Fuel", "what,price\nDiesel,1.6\n");
+    run(&mut s, id);
+    let costs = priced(&mut s, id);
+    let t = table(&s, "Base costs");
+    let with = |s: &mut Session, truck: &str| {
+        let typed: Vec<Vec<String>> = (0..t.rows()).map(|r| COSTS.map(|c| if c == "rate" { [truck, "300", "=15 * 100", "400", "0.75", "0.2"][r].to_string() } else { words(&t, c)[r].clone() }).to_vec()).collect();
+        let typed: Vec<Vec<&str>> = typed.iter().map(|r| r.iter().map(String::as_str).collect()).collect();
+        rows(s, costs, &COSTS, &typed.iter().map(Vec::as_slice).collect::<Vec<_>>());
+    };
+    with(&mut s, "=200 * lookup(\"Fuel\", \"price\", what=\"Diesel\") + 140");
+    near(&totals(&page(&s, id)), &BY_HAND);
+    with(&mut s, "=lookup(\"Oil\", \"price\")");
+    let refused = page(&s, id).refused.unwrap_or_default();
+    assert!(refused.contains("costs row 1: rate: can't look up Oil"), "{refused}");
+}
+
 #[test]
 fn rates_against_a_run_are_what_it_cost() {
     let (mut s, id) = mine();

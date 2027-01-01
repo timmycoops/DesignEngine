@@ -20,7 +20,7 @@ use crate::tasks::{Plan, plan_tasks};
 /// EX1 at 1,000 m³/h and EX2 as given, anywhere.
 fn fleet(names: &[(&str, f64)]) -> Fleet {
     let unit = |n: &str| Unit { name: n.into(), class: String::new(), calendar: String::new(), arrives: None, leaves: None, count: 1.0 };
-    let rate = |(k, (n, x)): (usize, &(&str, f64))| RateRow { row: k + 1, who: n.to_string(), process: 0, where_words: String::new(), when: Default::default(), rate: RateOf::Hourly(*x) };
+    let rate = |(k, (n, x)): (usize, &(&str, f64))| RateRow { row: k + 1, who: n.to_string(), process: 0, where_words: String::new(), when: Default::default(), from: None, rate: RateOf::Hourly(*x) };
     Fleet { units: names.iter().map(|n| unit(n.0)).collect(), rows: names.iter().enumerate().map(rate).collect() }
 }
 

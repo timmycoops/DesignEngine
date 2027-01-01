@@ -109,7 +109,8 @@ export function SetupGrid({
   hide?: string[];
   edit: Pick<PathEdit, 'write'>;
   fresh?: () => Record<string, string>;
-  addLabel: string;
+  /** What adds a row; null, none is added here. */
+  addLabel: string | null;
   /** A row put in some other way than last in the table. */
   onAdd?: () => void;
   extra?: Extra;
@@ -182,7 +183,7 @@ export function SetupGrid({
         </datalist>
       ))}
       {rows.length === 0 && empty && <div className="py-1 text-muted-foreground">{empty}</div>}
-      {t.own_rows ? (
+      {t.own_rows ? addLabel !== null && (
         <PanelButton row className="mt-1" onClick={add} data-slot="setup-add" data-part={t.part}>
           {addLabel}
         </PanelButton>

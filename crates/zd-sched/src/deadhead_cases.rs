@@ -19,7 +19,7 @@ use crate::trucks_cases::case;
 /// EX1 at 1,000 m³/h and EX2 at 500, anywhere, both of class PC.
 fn fleet() -> Fleet {
     let unit = |n: &str| Unit { name: n.into(), class: "PC".into(), calendar: String::new(), arrives: None, leaves: None, count: 1.0 };
-    let rate = |row: usize, n: &str, x: f64| RateRow { row, who: n.into(), process: 0, where_words: String::new(), when: Default::default(), rate: RateOf::Hourly(x) };
+    let rate = |row: usize, n: &str, x: f64| RateRow { row, who: n.into(), process: 0, where_words: String::new(), when: Default::default(), from: None, rate: RateOf::Hourly(x) };
     Fleet { units: vec![unit("EX2"), unit("EX1")], rows: vec![rate(1, "EX2", 500.0), rate(2, "EX1", 1000.0)] }
 }
 
