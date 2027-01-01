@@ -7,6 +7,7 @@ import { BarRows, Card, Check, Choice, ObjectMenu, ok, PageHead, PanelButton, re
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
+import { useOpenTable } from '@/workspace/useOpenTable';
 import { focusInput, focusNow, focusPart, lastSetupPart, onPicked, onTree, OWNED_PARTS, PART_WORDS, pickSchedule, publishCheck, publishRun, SCENARIO_PARTS, type InputRole, type ScenarioPart, scheduleOwnerOf, treeNow } from '@/workspace/scheduleSide';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { showDumpsSheet } from '@/workspace/dumpsSheet';
@@ -1200,6 +1201,7 @@ function usePicked(rows: number, first: number | null = 0): [number | null, (row
  * dependencies it's in. Its ribbon: New process, Link field, Remove, and the table in a tab of its own (CSV in and out).
  */
 function ProcessesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
+  const openTable = useOpenTable();
   const t = view.tables.find((x) => x.part === 'processes');
   const [picked, setPick] = usePicked(t?.rows.length ?? 0);
   if (!t) return <Empty words="No processes table: make or pick one in its Settings." />;
@@ -1260,7 +1262,7 @@ function ProcessesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; ed
             </RibbonGroup>
             <RibbonGroup name="Table">
               <RibbonRow>
-                <RibbonButton icon={<SquareArrowOutUpRight />} onClick={() => openItem('case', t.id)} title="The processes table in a tab of its own: its grid, a CSV in or out, a formula" slot="processes-open">
+                <RibbonButton icon={<SquareArrowOutUpRight />} onClick={() => openTable(t.id)} title="The processes table in a tab of its own: its grid, a CSV in or out, a formula" slot="processes-open">
                   Open in a tab
                 </RibbonButton>
               </RibbonRow>
@@ -2454,6 +2456,7 @@ function DowntimePart({ view, edit, picked, onPick }: { view: ScheduleSetupView;
 const ALWAYS_ASKED = ['table', 'surface', 'calendars', 'downtime'];
 const SPARE_INPUTS: Record<string, string> = { dumps: 'Dump to', washability: 'Washability' };
 function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) => void }) {
+  const openTable = useOpenTable();
   const { summary, runRecord } = useWorkspace();
   const tree = useSyncExternalStore(onTree, treeNow);
   const objects = summary?.objects ?? [];
@@ -2667,7 +2670,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
                       </TextButton>
                     )}
                     {p.id && !p.gone && (
-                      <TextButton className="ml-2" onClick={() => openItem('case', p.id)} title="Open it in a tab of its own on the Tables side">
+                      <TextButton className="ml-2" onClick={() => p.id && openTable(p.id)} title="Open it in a tab of its own on the Tables side">
                         Open
                       </TextButton>
                     )}

@@ -10,7 +10,7 @@ import { type BlendView, type ScheduleSetupView, scheduleSetup } from '@/bridge'
 import { Card, PanelButton, refused, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { showBlendSheet } from '@/workspace/blendSheet';
-import { openItem } from '@/workspace/tablesSide';
+import { useOpenTable } from '@/workspace/useOpenTable';
 import { saidCell } from './caseSums';
 import { Box, partOf, PLANT_COLUMNS, PRICE_COLUMNS, PRODUCT_COLUMNS, rowsFor, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { alike, answersOf, type BlendColours, leadView, plantOf, productColour, productsOf, qualityWords, type Rows, setPlant, sumOf, washQualities } from './blendSums';
@@ -170,6 +170,7 @@ const Money = ({ value, label, placeholder, onCommit }: { value: string; label: 
 
 /** `csv` reads a CSV as the prices: the button that does, made by the page. */
 export function PricesSheet({ view, blend, held, edit, csv }: { view: ScheduleSetupView; blend: BlendView | null; held: BlendHeld; edit: PathEdit; csv: ReactNode }) {
+  const openTable = useOpenTable();
   const [root, colours] = useColours();
   // Dates put on with nothing typed under them yet.
   const [more, setMore] = useState<string[]>([]);
@@ -354,7 +355,7 @@ export function PricesSheet({ view, blend, held, edit, csv }: { view: ScheduleSe
         )}
         {!none && csv}
         {t && (
-          <TextButton onClick={() => openItem('case', t.id)} title="Its rows in a tab of its own on the Tables side">
+          <TextButton onClick={() => openTable(t.id)} title="Its rows in a tab of its own on the Tables side">
             <SquareArrowOutUpRight className="size-3" /> Open {t.name} on Tables
           </TextButton>
         )}

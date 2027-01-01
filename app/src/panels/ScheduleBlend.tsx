@@ -22,6 +22,7 @@ import { blendSheet, onBlendSheet, showBlendSheet } from '@/workspace/blendSheet
 import { useWorkspace } from '@/workspace/context';
 import { focusInput, focusPart, onTree, publishBlend, treeNow } from '@/workspace/scheduleSide';
 import { openItem } from '@/workspace/tablesSide';
+import { useOpenTable } from '@/workspace/useOpenTable';
 import { CompareSheet } from './BlendCompare';
 import { FlowSheet } from './BlendFlow';
 import { MassBalance, OverRoom, ProductPile, RunLead, RunPanels, StockpilesSheet } from './BlendRun';
@@ -1306,6 +1307,7 @@ function FirstProducts({ view, held, missing }: { view: ScheduleSetupView; held:
 // ---- Products and Feed -----------------------------------------------------------------------------------------------
 
 function ProductsSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView; t: SetupTableView; edit: PathEdit; blend: BlendView | null; held: BlendHeld }) {
+  const openTable = useOpenTable();
   const [root, colours] = useColours();
   const columns = wide(t, PRODUCT_COLUMNS).columns;
   const sheets = useMemo(() => productsOf(wide(t, PRODUCT_COLUMNS)), [t]);
@@ -1434,7 +1436,7 @@ function ProductsSheet({ view, t, edit, blend, held }: { view: ScheduleSetupView
           </p>
         ))}
       <p className="text-muted-foreground">
-        <TextButton onClick={() => openItem('case', t.id)} title="Its rows in a tab of its own on the Tables side: a CSV in, a formula">
+        <TextButton onClick={() => openTable(t.id)} title="Its rows in a tab of its own on the Tables side: a CSV in, a formula">
           <SquareArrowOutUpRight className="size-3" /> Open {t.name} on Tables
         </TextButton>
       </p>

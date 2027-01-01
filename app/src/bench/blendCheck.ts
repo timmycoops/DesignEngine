@@ -15,7 +15,8 @@ import * as echarts from 'echarts/core';
 import { newProject, projectSummary, type ProjectSummary, redo, runCommand, runLog, scheduleBlend, scheduleSetup, scheduleTryPrices, undo, undoMark, writePicture } from '../bridge';
 import { kt } from '../panels/format';
 import { showBlendSheet } from '../workspace/blendSheet';
-import { focusPart, pickSchedule } from '../workspace/scheduleSide';
+import { focusPart, openSchedule, pickSchedule } from '../workspace/scheduleSide';
+import { sideNow } from '../workspace/sideNow';
 import { showPanel } from '../workspace/Workspace';
 import type { Viewport } from '../viewport/Viewport';
 import { windowPicture } from './windowPicture';
@@ -163,6 +164,18 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   expect('with products read, the feed is what it asks for, and it opens', page().sheet === 'feed' && page().given === 'yes', { page: { ...page() }, said: said() });
   // Nothing after this means anything without a feed.
   if (page().given !== 'yes') return { ...results, failed };
+  /** A sheet's Open … on Tables pressed: whether it brought the Tables side to the front; then back here. */
+  const opensTable = async (sheet: Parameters<typeof showBlendSheet>[0]) => {
+    showBlendSheet(sheet);
+    await until(() => page().sheet === sheet);
+    const link = () => all('[data-slot="blend-page"] button').find((b) => /^Open .+ on Tables$/.test(b.textContent?.trim() ?? ''));
+    await until(() => !!link());
+    link()?.click();
+    const there = await until(() => sideNow() === 'tables', 5000);
+    openSchedule(id);
+    await until(() => sideNow() === 'schedule' && page().sheet === sheet);
+    return !!there;
+  };
   showBlendSheet('products');
   await until(() => page().sheet === 'products' && all('[data-slot="blend-product-row"]').length === 7);
   expect('products read from a CSV: three, seven specs', all('[data-slot="blend-product-row"]').length === 7 && q('[data-slot="blend-products-sheet"] table')?.dataset.products === '3', { rows: all('[data-slot="blend-product-row"]').length, said: said() });
@@ -509,6 +522,9 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
     await until(() => page().sheet === 'products');
     expect('the same box is on Products', box('Semi-soft least tonnes a month')?.value === '40000' && !!box('Semi-soft most tonnes a month') && /rank only says whose least tonnes/.test(q('[data-slot="blend-page"]')?.textContent ?? ''));
     await picture('blend-57-products');
+    const fromHere = { prices: await opensTable('prices'), products: await opensTable('products') };
+    expect('Products and Prices open their tables on the Tables side', fromHere.prices && fromHere.products, fromHere);
+    results.opens_tables = fromHere;
     // Renamed, its price goes with it, one undo.
     const markN = await undoMark();
     await type(box("Product 2's name"), 'PCI');
@@ -693,6 +709,9 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   showBlendSheet('plant');
   await until(() => all('[data-slot="blend-wash-with"]').length === 4);
   await picture('blend-35-plant-hours');
+  const opened = { stockpiles: await opensTable('stockpiles'), plant: await opensTable('plant') };
+  expect('Stockpiles and Plant open their tables on the Tables side', opened.stockpiles && opened.plant, opened);
+  results.opens_tables = { ...(results.opens_tables as object), ...opened };
   choose(q<HTMLSelectElement>('[data-slot="blend-wash-with"][data-source="Rider"]'), 'Upper');
   await until(() => q('[data-slot="blend-feed-group"]')?.dataset.group === 'Rider + Upper');
   await kept();
