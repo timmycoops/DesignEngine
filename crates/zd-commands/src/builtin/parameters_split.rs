@@ -51,9 +51,9 @@ fn held<'a>(values: &'a BTreeMap<String, zd_core::ParamValue>, column: &str) -> 
 }
 
 /// A column as it's read: whether it holds words, and each row that gives it, its filters and its value, in order.
-type AsRead<'a> = (bool, Vec<(&'a BTreeMap<String, String>, &'a zd_core::ParamValue)>);
+pub(super) type AsRead<'a> = (bool, Vec<(&'a BTreeMap<String, String>, &'a zd_core::ParamValue)>);
 
-fn as_read<'a>(t: &'a ParameterTable, column: &str) -> Option<AsRead<'a>> {
+pub(super) fn as_read<'a>(t: &'a ParameterTable, column: &str) -> Option<AsRead<'a>> {
     let c = t.column(column)?;
     Some((c.text, t.rows.iter().filter_map(|r| held(&r.values, &c.name).map(|v| (&r.when, v))).collect()))
 }

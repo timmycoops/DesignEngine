@@ -3,6 +3,8 @@
  * and the list of parameters in their folders. Kept apart from React so the tests run on them.
  */
 
+import type { ObjectSummary, ParameterTable } from '@/bridge';
+
 /** A parameter's name in words: `roof_loss` reads Roof loss, `ws_strip_ratio` Ws strip ratio. */
 export function paramLabel(name: string): string {
   const words = name.replace(/_/g, ' ').trim();
@@ -55,3 +57,16 @@ export function inFolders<T extends { folder?: string | null }>(list: readonly T
 
 /** `3 rows · 1 column`. */
 export const sizeWords = (rows: number, columns: number) => `${rows} row${rows === 1 ? '' : 's'} · ${columns} column${columns === 1 ? '' : 's'}`;
+
+/** A new parameter as it's made: its first column, and one row for everywhere with nothing in it yet. */
+export const firstRow = (column: string, unit: string): ParameterTable => ({
+  filters: [],
+  columns: [{ name: column.trim(), ...(unit.trim() ? { unit: unit.trim() } : {}) }],
+  rows: [{ when: {}, values: {} }],
+});
+
+/** The table a parameter belongs to, where it's a table of the project: what a copy of it belongs to as well. */
+export function tableOwning(object: Pick<ObjectSummary, 'attributes'>, objects: readonly Pick<ObjectSummary, 'id' | 'kind'>[]): string | null {
+  const owner = object.attributes.owner;
+  return objects.find((o) => o.id === owner && o.kind === 'table')?.id ?? null;
+}

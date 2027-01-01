@@ -2,7 +2,7 @@
 // and the list in its folders. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inFolders, paramLabel, sizeWords, takenBy } from '../src/panels/parameterRows.ts';
+import { firstRow, inFolders, paramLabel, sizeWords, tableOwning, takenBy } from '../src/panels/parameterRows.ts';
 
 test('a parameter reads in words', () => {
   assert.equal(paramLabel('roof_loss'), 'Roof loss');
@@ -34,4 +34,17 @@ test('the list goes in its folders, those in none first, the order within kept',
 test("a parameter's size in words", () => {
   assert.equal(sizeWords(3, 3), '3 rows · 3 columns');
   assert.equal(sizeWords(1, 1), '1 row · 1 column');
+});
+
+test('a new parameter starts as one column and a blank row for everywhere', () => {
+  assert.deepEqual(firstRow(' distance ', 'km'), { filters: [], columns: [{ name: 'distance', unit: 'km' }], rows: [{ when: {}, values: {} }] });
+  assert.deepEqual(firstRow('factor', ' ').columns, [{ name: 'factor' }]);
+});
+
+test('a copy belongs to the table its original does, and only to a table', () => {
+  const objects = [{ id: 't', kind: 'table' }, { id: 's', kind: 'schedule' }];
+  assert.equal(tableOwning({ attributes: { owner: 't' } }, objects), 't');
+  assert.equal(tableOwning({ attributes: { owner: 's' } }, objects), null);
+  assert.equal(tableOwning({ attributes: { owner: 'gone' } }, objects), null);
+  assert.equal(tableOwning({ attributes: {} }, objects), null);
 });

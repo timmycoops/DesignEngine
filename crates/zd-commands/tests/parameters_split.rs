@@ -338,3 +338,156 @@ fn a_rows_blocks_are_counted_and_picked_blocks_make_a_range() {
     assert_eq!(zd_core::leaves::rows_fitting(&table(&s, id), &zd_core::filter_from_words(&ranges[0]).unwrap()), [3, 4, 5], "{ranges:?}");
     assert!(range_of_solids(s.project(), own, &[]).unwrap_err().to_string().contains("pick the blocks"));
 }
+
+/// The names of a table's own parameters, as its Parameters sheet lists them.
+fn listed(s: &Session, id: ObjectId) -> Vec<String> {
+    zd_commands::builtin::table_recipe(s.project(), id).unwrap().into_iter().filter(|o| o.kind == "parameter table" && o.owned).map(|o| o.name).collect()
+}
+
+/// A new parameter of one column and one row for everywhere, blank or holding a value.
+fn one_column(name: &str, unit: &str, value: Option<f64>) -> serde_json::Value {
+    let values = value.map_or(json!({}), |v| json!({ name: v }));
+    json!({ "filters": [], "columns": [{ "name": name, "unit": unit }], "rows": [{ "when": {}, "values": values }] })
+}
+
+#[test]
+fn a_new_parameter_is_the_tables_own_and_changes_no_number_until_it_holds_one() {
+    let mut s = session();
+    let (id, own, _) = case(&mut s);
+    let before = every_number(&table(&s, id));
+    let steps = s.undo_steps();
+    let swell = created(&s.run("parameters.save", json!({ "name": " Swell ", "content": one_column("swell", "m", None), "belongs_to": id, "folder": "Extra" })).unwrap())[0];
+    let first = s.project().object(own).unwrap().name.clone();
+    assert_eq!(listed(&s, id), vec![first.clone(), "Swell".to_string()], "read last");
+    let of = zd_commands::builtin::table_recipe(s.project(), id).unwrap().into_iter().find(|o| o.id == swell).unwrap();
+    assert_eq!((of.folder.as_deref(), of.rows, of.columns), (Some("Extra"), Some(1), Some(1)));
+    assert_eq!(why(&s, id), Vec::<String>::new(), "blank, it changes nothing");
+    run_again(&mut s, id);
+    assert_eq!(every_number(&table(&s, id)), before);
+    assert_eq!(why(&s, id), Vec::<String>::new());
+
+    // A second, blank too, before the table runs again; then the first is given 0.10 m everywhere: it's what's said.
+    s.run("parameters.save", json!({ "name": "Haul", "content": one_column("km", "km", None), "belongs_to": id })).unwrap();
+    assert_eq!(why(&s, id), Vec::<String>::new());
+    let mut t = parameters(&s, swell);
+    t.rows[0].values.insert("swell".into(), ParamValue::Number(0.1));
+    save(&mut s, swell, "Swell", &t).unwrap();
+    assert_eq!(why(&s, id), vec!["Swell changed".to_string()]);
+
+    // Read by the table's formula on the next run: 0.10 m over 5,000 m2 is 500 m3 more a block.
+    let flow = table(&s, id).setup().unwrap().dataflow;
+    let o = s.project().object(flow).unwrap().clone();
+    let Body::Dataflow(d) = &o.body else { panic!("a dataflow") };
+    let mut content = serde_json::to_value(&**d).unwrap();
+    content["steps"][1]["formula"]["script"] = json!(LOSS.replace("p.floor_loss)", "p.floor_loss + p.swell)"));
+    s.run("dataflow.save", json!({ "dataflow": flow, "name": o.name, "content": content })).unwrap();
+    run_again(&mut s, id);
+    near(&lost(&s, id), &BY_HAND.map(|v| v + 500.0));
+    assert_eq!(why(&s, id), Vec::<String>::new());
+
+    // Everything put back, one undo a run.
+    while s.undo_steps() > steps + 1 {
+        s.undo().unwrap();
+    }
+    assert_eq!(listed(&s, id).len(), 2);
+    s.undo().unwrap();
+    assert_eq!(listed(&s, id), vec![first], "one undo takes a new one off");
+    assert_eq!(every_number(&table(&s, id)), before);
+}
+
+#[test]
+fn a_new_parameter_never_takes_a_value_an_older_one_gives() {
+    let mut s = session();
+    let (id, own, _) = case(&mut s);
+    // A copy of the one there gives nothing it doesn't.
+    let t = parameters(&s, own);
+    s.run("parameters.save", json!({ "name": "A copy", "content": t, "belongs_to": id })).unwrap();
+    assert_eq!(why(&s, id), Vec::<String>::new());
+    // Another with a roof loss of its own is read after: said, as it's new, and the numbers stay when the table runs.
+    s.run("parameters.save", json!({ "name": "Deep roof", "content": one_column("roof_loss", "m", Some(0.9)), "belongs_to": id })).unwrap();
+    assert_eq!(why(&s, id), vec!["Deep roof changed".to_string()]);
+    run_again(&mut s, id);
+    near(&lost(&s, id), &BY_HAND);
+    assert_eq!(why(&s, id), Vec::<String>::new());
+
+    // A table with a list of its own (an item added from a library gives it one) reads it after that list, and is no more
+    // out of date for a blank one.
+    let mut p = rerun_params(s.project(), s.log(), id, &[]).unwrap();
+    p.tables = Some(vec![own]);
+    (p.table, p.previous) = (None, None);
+    let mut p = serde_json::to_value(&p).unwrap();
+    p["name"] = json!("Listed");
+    let id = created(&s.run("reserves.run", p).unwrap())[0];
+    assert_eq!(table(&s, id).setup().unwrap().tables, Some(vec![own]));
+    assert_eq!(why(&s, id), Vec::<String>::new());
+    let blank = created(&s.run("parameters.save", json!({ "name": "Blank", "content": one_column("x", "", None), "belongs_to": id })).unwrap())[0];
+    assert_eq!(table(&s, id).setup().unwrap().tables, Some(vec![own, blank]));
+    assert_eq!(why(&s, id), Vec::<String>::new());
+    run_again(&mut s, id);
+    near(&lost(&s, id), &BY_HAND);
+}
+
+#[test]
+fn a_new_parameter_on_a_table_with_no_dataflow_is_listed_looked_up_and_copied_with_it() {
+    let mut s = session();
+    let id = created(&s.run("table.import", json!({ "name": "Plan", "csv": "strip,tonnes\n1,100\n2,300\n" })).unwrap())[0];
+    let content = json!({ "filters": ["strip"], "columns": [{ "name": "km", "unit": "km" }], "rows": [{ "when": { "strip": "2" }, "values": { "km": 4.0 } }, { "when": {}, "values": { "km": 2.5 } }] });
+    s.run("parameters.save", json!({ "name": "Haul", "content": content, "belongs_to": id })).unwrap();
+    assert_eq!(listed(&s, id), vec!["Haul".to_string()]);
+
+    // 100 t over 2.5 km and 300 t over 4 km.
+    let script = "def formula(row, p):\n    row.tkm = row.tonnes * lookup(\"Haul\", \"km\", row)\n";
+    s.run("table.calculate", json!({ "table": id, "column": { "name": "tkm", "unit": "t.km", "script": script, "rule": { "by": "sum" } } })).unwrap();
+    let worked = zd_commands::table_calc::with_worked_out(&table(&s, id), &|n| n == "tkm", s.project()).unwrap().0.unwrap();
+    let ColumnValues::Number(v) = &worked.column("tkm").unwrap().values else { panic!("numbers") };
+    assert!((v[0].unwrap() - 250.0).abs() < 1e-9 && (v[1].unwrap() - 1200.0).abs() < 1e-9, "{v:?}");
+
+    // One nothing reads goes with a copy of the table too.
+    s.run("parameters.save", json!({ "name": "Spare", "content": one_column("x", "", None), "belongs_to": id })).unwrap();
+    let record = s.run("table.copy", json!({ "table": id, "name": "Plan B" })).unwrap();
+    let copy = created(&record).into_iter().find(|&o| matches!(s.project().object(o).unwrap().body, Body::Table(_))).unwrap();
+    assert_eq!(listed(&s, copy).len(), 2);
+    assert_eq!(listed(&s, id).len(), 2);
+}
+
+#[test]
+fn a_new_parameter_with_a_name_taken_or_no_table_is_refused() {
+    let mut s = session();
+    let (id, own, ids) = case(&mut s);
+    s.run("parameters.save", json!({ "name": "Swell", "content": one_column("swell", "m", None), "belongs_to": id })).unwrap();
+    let mut refused = |params: serde_json::Value| s.run("parameters.save", params).unwrap_err().to_string();
+    let content = one_column("x", "", None);
+    let e = refused(json!({ "name": "swell", "content": content, "belongs_to": id }));
+    assert!(e.contains("there's a parameter named Swell already: give this one another name"), "{e}");
+    let e = refused(json!({ "name": "  ", "content": content, "belongs_to": id }));
+    assert!(e.contains("the parameter needs a name"), "{e}");
+    let e = refused(json!({ "table": own, "name": "x", "content": content, "belongs_to": id }));
+    assert!(e.contains("stays with the table it belongs to"), "{e}");
+    refused(json!({ "name": "x", "content": content, "belongs_to": ids[0] }));
+}
+
+#[test]
+fn a_new_parameter_on_a_table_whose_dataflow_was_copied_since_it_ran_is_said_by_its_name() {
+    let mut s = session();
+    let (id, _, _) = case(&mut s);
+    // A copy of the table: its last run read the originals, its own dataflow and parameters are copies of them.
+    let record = s.run("table.copy", json!({ "table": id, "name": "Copied" })).unwrap();
+    let copy = created(&record).into_iter().find(|&o| matches!(s.project().object(o).unwrap().body, Body::Table(_))).unwrap();
+    let ran = rerun_params(s.project(), s.log(), id, &[]).unwrap();
+    s.run("reserves.run", json!({ "dataflow": ran.dataflow, "blocks": ran.blocks, "stack": STACK, "layer": "reserves", "name": "Shares" })).unwrap();
+    let shares = s.project().objects().find(|o| o.name == "Shares").unwrap().id;
+    s.run("table.own_recipe", json!({ "table": shares })).unwrap();
+    for id in [copy, shares] {
+        let clean = why(&s, id);
+        let name = format!("Swell {}", s.project().object(id).unwrap().name);
+        let swell = created(&s.run("parameters.save", json!({ "name": name, "content": one_column("swell", "m", None), "belongs_to": id })).unwrap())[0];
+        assert_eq!(why(&s, id), clean, "blank");
+        let mut t = parameters(&s, swell);
+        t.rows[0].values.insert("swell".into(), ParamValue::Number(0.1));
+        save(&mut s, swell, &name, &t).unwrap();
+        if clean.is_empty() {
+            assert_eq!(why(&s, id), vec![format!("{name} changed")]);
+        }
+    }
+    assert_eq!(why(&s, shares), vec!["Swell Shares changed".to_string()]);
+}

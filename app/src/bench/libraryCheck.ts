@@ -8,7 +8,7 @@
 // a template, put on a table with other names and brought up to its next revision (decision 0158). With `--pictures <folder>`, the window at each
 // stage. Prints counts and names only.
 import type { DockviewApi } from 'dockview-react';
-import { objectDetails, openProject, projectSummary, type ProjectSummary, reservesSolids, runCommand, saveProject, scheduleResults, tableGrid, tableRecipe, tableTabs, undo, undoMark, writePicture } from '../bridge';
+import { caseState, objectDetails, openProject, projectSummary, type ProjectSummary, reservesSolids, runCommand, saveProject, scheduleResults, tableGrid, tableRecipe, tableTabs, undo, undoMark, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { libraryFile, setLibraryFile } from '../workspace/libraryFile';
 import { tabOf, tablesDock } from '../panels/tableTabs';
@@ -141,6 +141,29 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   expect('the Parameters sheet lists its own parameter tables and dataflows, every one its own, the first in the editor, the table beside it', !!own && own.every((o) => o.dataset.owned === 'yes') && !!editor && !!shown(q(`[data-tool-panel="reserves-table"][data-table="${base.id}"]`)), { own: own?.length ?? 0 });
   await picture?.('library-2-parameters');
   await parameterSteps(base.id, expect, show, select, picture);
+  // A table with no dataflow and nothing of its own: the same button, where the list would be.
+  const begun = await undoMark();
+  const plan = await runCommand('table.import', { name: 'Check plan', csv: 'strip,tonnes\n1,100\n2,300\n' });
+  const planId = plan.record.outputs[0].id;
+  await show(plan.summary);
+  (await until(() => row('case', 'Check plan'), 10_000))?.click();
+  await until(() => q('[data-slot="table-bar"]')?.dataset.table === planId, 10_000);
+  await ribbon('setup');
+  viewButton('Parameters')?.click();
+  (await until(() => q('[data-slot="sheet-parameters-none"] [data-slot="parameter-new"]'), 10_000))?.click();
+  await typeIn('Name of the new parameter', 'Check haul');
+  await typeIn('Its first column', 'km');
+  await until(() => !q<HTMLButtonElement>('[data-slot="parameter-new-make"]')?.disabled, 3_000);
+  q('[data-slot="parameter-new-make"]')?.click();
+  const planCell = await until(() => q('[data-slot="table-sheet"][data-sheet="parameters"] input[aria-label="Row 1, km"]'), 15_000);
+  const planOwn = await tableRecipe(planId);
+  expect('a table with no dataflow makes a parameter of its own too', !!planCell && planOwn.length === 1 && planOwn[0].name === 'Check haul' && planOwn[0].owned, planOwn.map((o) => o.name));
+  await picture?.('parameters-6-csv');
+  closeSheet(planId);
+  for (let k = 0; k < 4 && (await undoMark()) !== begun; k++) await show(await undo());
+  (await until(() => row('case', 'Reserves Base'), 10_000))?.click();
+  await until(() => q('[data-slot="table-bar"]')?.dataset.table === base.id, 10_000);
+  await ribbon('setup');
   // Its reserves dataflow a step at a time, from its step in the Dataflow sheet (decision 0121, decision 7): no Recipe tab.
   viewButton('Dataflow')?.click();
   (await until(() => q('[data-slot="table-sheet"] [data-slot="build-step"][data-kind="reserves"] [data-slot="build-step-open"]'), 15_000))?.click();
@@ -553,4 +576,61 @@ async function parameterSteps(table: string, expect: (what: string, ok: boolean,
   for (let k = 0; k < 12 && (await undoMark()) !== mark; k++) await show(await undo());
   await until(() => all('own-object').some((o) => o.dataset.name === before[0]?.name), 10_000);
   expect('undo puts the one table back', (await own()).length === before.length);
+
+  // A new one of the table's own (+ New parameter): named, its first column and unit, in a folder; opened ready to type.
+  const why = async () => (await caseState(table)).dataflows.flatMap((d) => d.why);
+  const clean = await why();
+  const start = await undoMark();
+  at('parameter-new')?.click();
+  await until(() => at('parameter-new-form'), 5_000);
+  const make = () => at('parameter-new-make') as HTMLButtonElement | null;
+  const blank = make()?.disabled;
+  await typeIn('Name of the new parameter', before[0]?.name ?? '');
+  await typeIn('Its first column', 'distance');
+  await typeIn('Unit of its first column', 'km');
+  await typeIn('Folder for the new parameter', 'Haulage');
+  await picture?.('parameters-4-new');
+  await until(() => !make()?.disabled, 3_000);
+  make()?.click();
+  const taken = await until(() => at('parameter-new-said')?.textContent, 10_000);
+  expect('New parameter asks for a name and a column, and refuses a name taken', blank === true && /already: give this one another name/.test(taken ?? ''), { blank, taken });
+  await typeIn('Name of the new parameter', 'Haul distance');
+  await until(() => !at('parameter-new-said')?.textContent, 3_000);
+  make()?.click();
+  const opened = await until(() => (q(`${sheet} [data-slot="parameter-editor"] span.font-semibold`)?.textContent === 'Haul distance' ? q<HTMLInputElement>(`${sheet} input[aria-label="Row 1, distance"]`) : null), 15_000);
+  const focused = await until(() => (opened && document.activeElement?.getAttribute('aria-label') === 'Row 1, distance' ? true : null), 5_000);
+  const mine = await own();
+  expect(
+    'the new one is the table’s own, last, in its folder, opened on its Everywhere row ready to type',
+    !!opened && !!focused && mine.length === before.length + 1 && mine[mine.length - 1].name === 'Haul distance' && mine[mine.length - 1].owned && all('own-folder').some((f) => f.dataset.name === 'Haulage') && all('parameter-range')[0]?.textContent?.includes('Everywhere') === true,
+    { opened: !!opened, focused, own: mine.map((o) => o.name), range: all('parameter-range')[0]?.textContent },
+  );
+  expect('blank, it leaves the table as up to date as it was', JSON.stringify(await why()) === JSON.stringify(clean), { clean, now: await why() });
+  await typeIn('Row 1, distance', '3.5');
+  await wait(300);
+  const held = (at('parameter-new') as HTMLButtonElement | null)?.disabled;
+  [...document.querySelectorAll<HTMLButtonElement>(`${sheet} [data-slot="parameter-editor"] button`)].find((b) => b.textContent?.trim() === 'Save')?.click();
+  const values = await (async () => {
+    for (let k = 0; k < 50; k++) {
+      const d = await objectDetails(mine[mine.length - 1].id);
+      if (d.measures.kind === 'parameter_table' && d.measures.parameters.rows[0]?.values.distance !== undefined) return d.measures.parameters.rows[0].values;
+      await wait(100);
+    }
+    return null;
+  })();
+  const now = await why();
+  expect('a value typed is saved, and the table is said to be out of date for it by name', held === true && values?.distance === 3.5 && now.includes('Haul distance changed'), { held, values, now });
+  await picture?.('parameters-5-made');
+
+  // Copy as new: of the same table, in the same folder, opened.
+  await until(() => !(at('parameter-copy') as HTMLButtonElement | null)?.disabled, 5_000);
+  await wait(400);
+  at('parameter-copy')?.click();
+  await until(() => q(`${sheet} [data-slot="parameter-editor"] span.font-semibold`)?.textContent === 'Haul distance copy', 10_000);
+  const copies = await own();
+  const copy = copies.find((o) => o.name === 'Haul distance copy');
+  expect('Copy as new stays with the table, in the same folder', copies.length === before.length + 2 && copy?.owned === true && copy.folder === 'Haulage' && all('own-object').some((o) => o.dataset.name === 'Haul distance copy'), copies.map((o) => o.name));
+  for (let k = 0; k < 6 && (await undoMark()) !== start; k++) await show(await undo());
+  await until(() => !all('own-object').some((o) => o.dataset.name === 'Haul distance'), 10_000);
+  expect('undo takes them off, a run at a time', (await own()).length === before.length && JSON.stringify(await why()) === JSON.stringify(clean));
 }
