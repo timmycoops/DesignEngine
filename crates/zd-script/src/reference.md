@@ -104,6 +104,9 @@ on their own basis**, settings by their largest or smallest.
 - `near_cut(tonnes, densities, cut, within)`: the tonnes of the fractions within so much of a cut.
 - `abs(x)`, `round(x, digits)`, `sqrt(x)`, `exp(x)`, `ln(x)`, `clamp(x, low, high)`, `min`, `max`, `len`, `str`, `float`, `int`, `range`,
   `sorted`, `enumerate`, `zip`, `any`, `all`.
+- `days(from, to)`: the days between two dates, part days where they give times, below 0 where the second is first.
+  `add_days(date, n)`: the date so many days on. `month(date)`: `"2027-05"`. `year(date)`: 2027. A date is words,
+  `"2027-05-20"` or `"2027-05-20 14:00"`, so two compare as they stand: `row.out < "2027-07-01"`.
 - `print(…)`: said after a run with the step's name, counted over the units that printed it.
 - `fail("why")`: stops the block, said with the line. Use it for data that can't be reserved.
 
@@ -118,6 +121,9 @@ unit's worked values, its labels, or keys of your own, look it up:
   where no row fits; without one, the block stops and says the table and the keys.
 - `p.at(seam="U", thickness=unit.thickness).dilution`: the same over the dataflow's own parameter tables, in their
   order, for the keys given and only those.
+- `lookup("Prices", "thermal", product="PCI", on="2027-05-20")`: the row in force that day, the one with the latest
+  date on or before it. The dates are the table's `from`, `date` or `start` column, or the one `dated="…"` names; an
+  empty one is in force from the start.
 
 Name the table in quotes, as written in the project: it's found by name when the dataflow is saved, kept by its id, and
 each run names the revision it read. A traced unit shows each lookup's table, row and value.
@@ -384,6 +390,28 @@ It never sets `name`, `layer`, `kind`, `volume` or `tonnes`, and never touches g
 revised once, all in one undo; a block it stops on stops the run, and nothing is written. A calculated column on the
 Objects table is the same formula worked out when shown and never stored: use one where the value follows the design,
 an object script where the block should carry it.
+
+## Calculated columns
+
+A calculated column is a formula on each row of any table, worked out when it's shown and never stored. It may be one
+line, its value and nothing else, or `def formula(row, p):` setting `row.name` where it takes more:
+
+```
+row.revenue - row.cost
+```
+
+- It reads the row's numbers and words, and the table's **other calculated columns**, by name. The order is worked out.
+  Two that read each other are refused, both named. It sets only its own.
+- A blank in a column that adds up (tonnes, a volume) reads as 0: a waste row has 0 t of coal. A blank in any other (an
+  ash, a thickness) is `None` and stops the formula on that row; `(row.ash or 0)` takes it as 0.
+- It gives a number, a word (`"high ash" if row.ash > 20 else "low ash"`) or a date (`add_days(row.coal_out, 14)`).
+- `lookup("Costs", "rate", what="waste")` reads **any table of the project**, not only parameter tables. In a table
+  of rows a key is the cell's own word or number, not a list or range. Rows that fit and don't agree are refused: give
+  more keys. A looked up table's own formulas are worked out first.
+- A group (a strip, a pit, the total) shows what the column says: worked again from the group's own inputs (a ratio:
+  the group's waste over its coal), its rows summed, the largest, the smallest, averaged by a column, or nothing. Words
+  show where every row has the same.
+- What a number means is the planner's: a strip ratio is whichever waste over whichever coal they name.
 
 ## A mine's own checks
 

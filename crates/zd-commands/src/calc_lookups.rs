@@ -1,0 +1,143 @@
+//! What a calculated column reads beside its own row (the Build Plan's "Table calculations plan", TC1,
+//! `docs/decisions/0150-formulas-read-anything.md`): a formula typed as one line written out in full, the scripts it loads
+//! and the tables it looks up bound by name as it's saved, and those tables read by id as it's worked out, a looked up
+//! table's own calculated columns worked out first.
+
+use std::sync::Arc;
+
+use zd_core::{Body, CalculatedColumn, Object, ObjectId, Project, Table, lookups_in};
+use zd_script::{LookedUp, RowsTable};
+
+use crate::calc_order::ring_words;
+use crate::row_units;
+use crate::table_calc::{ParameterLookup, ReadById};
+
+/// A formula typed as one line, `row.revenue - row.cost`, written out as the function it stands for; none where it's
+/// written out already. An `=` before it, as a spreadsheet has, is taken off.
+pub fn written_out(name: &str, script: &str) -> Option<String> {
+    let typed = script.trim();
+    if typed.is_empty() || typed.lines().any(|l| l.starts_with("def ") || l.starts_with("load(")) {
+        return None;
+    }
+    let typed = typed.strip_prefix('=').map_or(typed, str::trim_start);
+    let set = row_units::on_the_row(name);
+    Some(if typed.contains('\n') {
+        // Over several lines it stays one value, held together by its brackets.
+        format!("def formula(row, p):\n    {set} = ({typed}\n    )\n")
+    } else {
+        format!("def formula(row, p):\n    {set} = {typed}\n")
+    })
+}
+
+/// The one line a formula stands for, where it only sets its column.
+pub(crate) fn one_line<'a>(name: &str, script: &'a str) -> Option<&'a str> {
+    let set = format!("{} = ", row_units::on_the_row(name));
+    let body = script.strip_prefix("def formula(row, p):\n    ")?.strip_prefix(set.as_str())?.trim_end();
+    (!body.contains('\n')).then_some(body)
+}
+
+/// A calculated column as typed made ready to check, trace or save: written out where it's one line, and the scripts it
+/// loads and the tables it looks up bound by their names.
+pub fn bound(project: &Project, column: &CalculatedColumn) -> Result<CalculatedColumn, String> {
+    let mut c = column.clone();
+    if let Some(script) = written_out(&c.name, &c.script) {
+        c.script = script;
+    }
+    c.scripts = crate::builtin::bind_loads(project.objects(), &[c.script.as_str()])?.0;
+    (c.lookups, c.lookup_names) = (Vec::new(), Vec::new());
+    for name in lookups_in(&c.script) {
+        c.lookups.push(table_named(project, &name)?);
+        c.lookup_names.push(name);
+    }
+    Ok(c)
+}
+
+/// The table a formula looks up by name: a parameter table, else any other of the project.
+fn table_named(project: &Project, name: &str) -> Result<ObjectId, String> {
+    let (mut parameters, mut tables) = (None, Vec::new());
+    for o in project.objects().filter(|o| o.name == name) {
+        match &o.body {
+            Body::ParameterTable(_) => parameters = parameters.or(Some(o.id)),
+            Body::Table(t) if !t.objects => tables.push(o.id),
+            _ => {}
+        }
+    }
+    match (parameters, tables.as_slice()) {
+        (Some(id), _) => Ok(id),
+        (None, [id]) => Ok(*id),
+        (None, []) => Err(format!("can't look up {name}: the project has no table of that name")),
+        (None, _) => Err(format!("can't look up {name}: the project has {} tables of that name, so rename one", tables.len())),
+    }
+}
+
+/// A reader of the project part way through a looked up table: which table's columns are being worked out, and the
+/// columns of other tables being worked out round them, so tables that look each other up are refused, not gone round.
+struct Within<'a> {
+    inner: ParameterLookup<'a>,
+    table: ObjectId,
+    chain: Vec<(ObjectId, String)>,
+}
+
+impl ReadById for Within<'_> {
+    fn held(&self, id: ObjectId) -> Option<Arc<Object>> {
+        self.inner.held(id)
+    }
+
+    fn last_name(&self, id: ObjectId) -> Option<String> {
+        self.inner.last_name(id)
+    }
+
+    fn within(&self) -> Option<(ObjectId, &[(ObjectId, String)])> {
+        Some((self.table, &self.chain))
+    }
+}
+
+/// Whether a formula names a column of a table it looks up: in quotes, or as a key, `cost=`.
+fn names_looked_up(script: &str, column: &str) -> bool {
+    row_units::names_in_quotes(script, column)
+        || script.match_indices(column).any(|(at, w)| {
+            let after = script[at + w.len()..].trim_start();
+            !script[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.')) && after.starts_with('=') && !after.starts_with("==")
+        })
+}
+
+/// The tables a calculated column looks up, read by id, each by the name its formula has for it, so one renamed since is
+/// still read. One since deleted is said; a table's own calculated columns the formula names are worked out.
+pub(crate) fn looked_up(column: &CalculatedColumn, lookup: ParameterLookup<'_>) -> Result<Vec<(String, LookedUp)>, String> {
+    let mut out = Vec::with_capacity(column.lookups.len());
+    for (i, &id) in column.lookups.iter().enumerate() {
+        let kept = column.lookup_names.get(i).filter(|n| !n.is_empty());
+        let object = lookup.held(id).ok_or_else(|| match kept {
+            Some(n) => format!("it looks up {n}, a table since deleted"),
+            None => "it looks up a table since deleted".to_string(),
+        })?;
+        let name = kept.cloned().unwrap_or_else(|| object.name.clone());
+        let looked = match &object.body {
+            Body::ParameterTable(t) => LookedUp::Parameters(t.clone()),
+            Body::Table(t) => LookedUp::Rows(Arc::new(RowsTable::new(rows_of(column, id, &object.name, t, lookup)?))),
+            _ => return Err(format!("{} isn't a table", object.name)),
+        };
+        out.push((name, looked));
+    }
+    Ok(out)
+}
+
+/// A looked up table with the calculated columns the formula names worked out on it.
+fn rows_of(column: &CalculatedColumn, id: ObjectId, name: &str, t: &Arc<Table>, lookup: ParameterLookup<'_>) -> Result<Arc<Table>, String> {
+    let wanted: Vec<&str> = t.calculated.iter().map(|c| c.name.as_str()).filter(|n| names_looked_up(&column.script, n)).collect();
+    if wanted.is_empty() {
+        return Ok(t.clone());
+    }
+    let mut chain = Vec::new();
+    if let Some((table, round)) = lookup.within() {
+        chain.extend(round.iter().cloned());
+        chain.push((table, column.name.clone()));
+        if let Some(from) = chain.iter().position(|(t, c)| *t == id && wanted.contains(&c.as_str())) {
+            let ring: Vec<String> = chain[from..].iter().map(|(t, c)| format!("{} › {c}", lookup.held(*t).map_or_else(|| "a table".into(), |o| o.name.clone()))).collect();
+            return Err(ring_words(&ring.iter().map(String::as_str).collect::<Vec<_>>()));
+        }
+    }
+    let within = Within { inner: lookup, table: id, chain };
+    let (worked, _) = crate::table_calc::with_worked_out(t, &|n| wanted.contains(&n), &within).map_err(|e| format!("it looks up {name}: {e}"))?;
+    Ok(worked.map_or_else(|| t.clone(), Arc::new))
+}

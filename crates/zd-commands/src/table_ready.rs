@@ -294,7 +294,7 @@ fn qualities_line(t: &Table) -> ReadyCheck {
     let mut named: Vec<(String, String)> = Vec::new();
     let unit_of = |name: &str| t.column(name).map(|c| c.unit.clone()).unwrap_or_default();
     let mut weighed = 0;
-    let fields = t.columns.iter().filter(|c| matches!(c.values, ColumnValues::Number(_))).map(|c| (&c.name, &c.unit, c.rule.as_ref())).chain(t.calculated.iter().map(|c| (&c.name, &c.unit, Some(&c.rule))));
+    let fields = t.columns.iter().filter(|c| matches!(c.values, ColumnValues::Number(_))).map(|c| (&c.name, &c.unit, c.rule.as_ref())).chain(t.calculated.iter().filter(|c| !c.words).map(|c| (&c.name, &c.unit, Some(&c.rule))));
     for (name, unit, rule) in fields {
         let quality_unit = unit.contains('%') || unit.ends_with("/kg");
         if !quality_unit && !matches!(rule, Some(FieldRule::Approximate(_))) {

@@ -133,7 +133,7 @@ fn kind_words(kind: ScriptKind) -> (&'static str, &'static str) {
         ),
         ScriptKind::Calculated => (
             "A calculated column: `def formula(row, p):`, setting the column on each row, worked out when the table is shown and never stored.",
-            "It sets its own column only, a number. A row it stops on (a division by an empty value) has no value; the rest go on.",
+            "It reads the row's columns, the table's other calculated columns and any table it looks up, `lookup(\"Prices\", \"thermal\", on=row.coal_out)`, and may be one line with no `def`: `row.revenue - row.cost`. It sets its own column only, a number, a word or a date (`\"2027-05-20\"`). Two that read each other are refused. A row it stops on (a division by an empty value) has no value; the rest go on.",
         ),
         ScriptKind::Object => (
             "An object script: `def formula(row, p):` on each block's row of the Objects table. What it sets becomes the block's attribute: words where the line gives words (a quoted value, `str(...)`, another word column), else a number.",

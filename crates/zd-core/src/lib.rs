@@ -30,6 +30,7 @@ mod table;
 pub mod table_lists;
 pub mod table_model;
 mod table_schema;
+pub use table_schema::formula_reads;
 mod validity;
 mod workflow;
 

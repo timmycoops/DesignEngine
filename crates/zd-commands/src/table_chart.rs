@@ -10,7 +10,7 @@ use zd_core::leaves::{levels, rows_fitting};
 use zd_core::{ChartKind, ColumnValues, FieldRule, Table, TableChart};
 
 use crate::reserves_view::{add_up_column, children_of, geometry_weight};
-use crate::table_calc::{self, Calc, ParameterLookup};
+use crate::table_calc::{ParameterLookup, Worked};
 
 /// The most points a scatter shows; past it an even sample, said on the chart.
 pub const MOST_POINTS: usize = 50_000;
@@ -89,13 +89,13 @@ struct Values<'a> {
     unit: String,
     rule: Option<FieldRule>,
     leaf: Vec<Option<f64>>,
-    calc: Option<Calc<'a>>,
+    worked: Option<Worked<'a>>,
 }
 
 impl Values<'_> {
     fn group(&self, table: &Table, rows: &[usize]) -> Option<f64> {
-        match &self.calc {
-            Some(calc) => table_calc::group_value(table, calc, rows, &self.leaf),
+        match &self.worked {
+            Some(worked) => worked.group_number(&self.name, rows),
             None => add_up_column(table, &self.name, rows),
         }
     }
@@ -109,16 +109,22 @@ impl Values<'_> {
 fn values_of<'a>(table: &'a Table, name: &str, rows: &[usize], lookup: ParameterLookup<'_>, said: &mut Vec<String>) -> Result<Values<'a>, String> {
     if let Some(c) = table.column(name) {
         let ColumnValues::Number(v) = &c.values else { return Err(format!("{name} holds words: chart a field of numbers")) };
-        return Ok(Values { name: c.name.clone(), unit: c.unit.clone(), rule: c.rule.clone(), leaf: v.clone(), calc: None });
+        return Ok(Values { name: c.name.clone(), unit: c.unit.clone(), rule: c.rule.clone(), leaf: v.clone(), worked: None });
     }
     let c = table.calculated.iter().find(|c| c.name == name).ok_or_else(|| format!("the table has no field {name}"))?;
-    let calc = table_calc::compile(table, c, lookup).map_err(|p| format!("{name}: {}", p.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; ")))?;
-    let label = |r: usize| format!("row {}", r + 1);
-    let (leaf, stops) = table_calc::leaf_values(table, &calc, rows, &label);
-    if stops.stopped > 0 {
-        said.push(format!("{name}: no value on {} row{}", stops.stopped, if stops.stopped == 1 { "" } else { "s" }));
+    if c.words {
+        return Err(format!("{name} holds words: chart a field of numbers"));
     }
-    Ok(Values { name: c.name.clone(), unit: c.unit.clone(), rule: Some(c.rule.clone()), leaf, calc: Some(calc) })
+    let worked = Worked::out(table, &|n| n == name, rows, &|r| format!("row {}", r + 1), lookup);
+    if let Some(why) = worked.why_not(name) {
+        return Err(format!("{name}: {why}"));
+    }
+    said.extend(worked.said.iter().map(|s| format!("{}: no value on {} row{}", s.column, s.stopped, if s.stopped == 1 { "" } else { "s" })));
+    let leaf = match worked.column(name).map(|c| &c.values) {
+        Some(ColumnValues::Number(v)) => v.clone(),
+        _ => vec![None; table.rows()],
+    };
+    Ok(Values { name: c.name.clone(), unit: c.unit.clone(), rule: Some(c.rule.clone()), leaf, worked: Some(worked) })
 }
 
 /// A column of words, each row's word (none as empty).
@@ -134,7 +140,9 @@ fn words_of(table: &Table, name: &str) -> Result<Vec<String>, String> {
 /// where it has one), a ratio's `per`, a geometry's area; none where the field has no weight of its own.
 fn weights_of(table: &Table, values: &Values<'_>) -> Option<Vec<Option<f64>>> {
     let numbers = |name: &str| -> Option<&Vec<Option<f64>>> {
-        match &table.column(table.beside(&values.name, name)?)?.values {
+        let beside = Table::named_beside(&values.name, name);
+        let column = table.column(&beside).or_else(|| values.worked.as_ref()?.column(&beside))?;
+        match &column.values {
             ColumnValues::Number(v) => Some(v),
             ColumnValues::Text(_) => None,
         }

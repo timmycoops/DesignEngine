@@ -125,14 +125,17 @@ pub struct ColumnHeader {
 }
 
 /// A column worked out from each row by a script, when it's shown, never kept as numbers (decision 6): a formula that
-/// sets the column on the row, `def formula(row, p): row.strip_ratio = …`, reading the row's columns, its words, and the
-/// parameter tables it names, by the row's words.
+/// sets the column on the row, `def formula(row, p): row.strip_ratio = …`, reading the row's columns, its words, the
+/// table's other calculated columns, and the tables it names (Table calculations plan, TC1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CalculatedColumn {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unit: String,
     pub script: String,
+    /// Whether it gives words (a stage, a date) rather than a number (Table calculations plan, TC1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words: bool,
     /// How it adds up over a group of rows (Table model, decision 3): worked out again from the group's inputs (a
     /// ratio), added up, the largest or smallest, or weighted.
     pub rule: FieldRule,
@@ -142,7 +145,8 @@ pub struct CalculatedColumn {
     /// The project's scripts its formula loads, bound by name when it's put on the table.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scripts: Vec<crate::ObjectId>,
-    /// The parameter tables its formula looks up by name (Schedule quantities plan, decision 1), bound when it's put on.
+    /// The tables its formula looks up by name, parameter tables (Schedule quantities plan, decision 1) and any other
+    /// (Table calculations plan, TC1), bound when it's put on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lookups: Vec<crate::ObjectId>,
     /// The name each of `lookups` is looked up by (Table setup plan, decision 4), so a renamed table is still read.
@@ -151,7 +155,7 @@ pub struct CalculatedColumn {
 }
 
 impl CalculatedColumn {
-    /// Whether its formula reads a parameter table: bound to it, or looking it up by name.
+    /// Whether its formula reads a table: a parameter table bound to it, or one it looks up by name.
     pub fn reads_parameters(&self, id: crate::ObjectId) -> bool {
         self.parameters.contains(&id) || self.lookups.contains(&id)
     }

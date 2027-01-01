@@ -113,7 +113,7 @@ export function setCell(row: SheetRow, column: Column, typed: string): SheetRow 
       if (!['words', 'numbers'].includes(t.toLowerCase())) return `${t || 'nothing'} isn't words or numbers`;
       const words = t.toLowerCase() === 'words';
       if (row.level && !words) return `${row.name} is a level: a level holds words`;
-      if (calc && words) return `${row.name} is worked out by its formula: it's numbers`;
+      if (calc && words !== row.words) return `${row.name} is worked out by its formula: change what it gives there`;
       return words ? { ...row, words, basis: null, rule: null, unit: '' } : { ...row, words };
     }
     case 'unit':

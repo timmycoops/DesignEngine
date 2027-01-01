@@ -2305,15 +2305,6 @@ pub async fn table_csv_preview(table: Option<ObjectId>, path: Option<String>, at
     .await?
 }
 
-/// A calculated column as edited, its formula's loads bound to the project's scripts by name (decision 0099).
-fn bound_column(project: &zd_core::Project, mut column: zd_core::CalculatedColumn) -> Result<zd_core::CalculatedColumn, String> {
-    column.scripts = zd_commands::builtin::bind_loads(project.objects(), &[column.script.as_str()])?.0;
-    let (lookups, named) = zd_commands::builtin::bind_lookups(project.objects(), &[column.script.as_str()])?;
-    column.lookups = lookups;
-    column.lookup_names = named.into_iter().map(|(n, _)| n).collect();
-    Ok(column)
-}
-
 /// A dataflow as edited, its formulas' loads bound to the project's scripts by name (decision 0099), so an edit can
 /// load a script before it's saved; and those scripts, for the loader.
 fn bound(project: &zd_core::Project, mut d: zd_core::Dataflow) -> Result<(zd_core::Dataflow, zd_commands::builtin::ScriptLibraries), String> {
@@ -2376,7 +2367,7 @@ fn results_table(session: &Session, id: ObjectId) -> Result<Arc<zd_core::Table>,
 #[derive(serde::Serialize)]
 pub struct ObjectsCalculated {
     columns: Vec<zd_core::CalculatedColumn>,
-    values: Vec<Vec<Option<f64>>>,
+    values: Vec<Vec<Option<zd_commands::table_grid::Cell>>>,
     said: Vec<zd_commands::table_calc::CalcSaid>,
 }
 
@@ -2394,7 +2385,7 @@ pub async fn objects_calculated(objects: Vec<ObjectId>, state: State<'_, AppStat
             return Ok(ObjectsCalculated { columns, values: Vec::new(), said: Vec::new() });
         }
         let (mut by_name, said) = zd_commands::objects_own::calculated_values(project, &objects);
-        let values = columns.iter().map(|c| by_name.remove(&c.name).unwrap_or_else(|| vec![None; objects.len()])).collect();
+        let values = columns.iter().map(|c| by_name.remove(&c.name).map_or_else(|| vec![None; objects.len()], |v| zd_commands::table_grid::cells_of(&v.values))).collect();
         Ok(ObjectsCalculated { columns, values, said })
     })
     .await?
@@ -2433,41 +2424,65 @@ fn calc_table(session: &Session, object: Option<ObjectId>, solid: Option<ObjectI
                 Some(id) => vec![id],
                 None => zd_commands::objects_own::solids(project),
             };
-            Ok(Arc::new(zd_commands::table_grid::objects_table(project, &ids, Some(zd_commands::objects_own::OBJECTS_DENSITY))))
+            Ok(Arc::new(zd_commands::objects_own::objects_table_with(project, &ids, Some(zd_commands::objects_own::OBJECTS_DENSITY))))
         }
     }
 }
 
-/// A calculated column as edited, checked against its table (Tables and scripts plan, decision 6): each problem on its
-/// line, and the names it may use. Nothing is kept.
+/// The table without the column an edit replaces under its old name, so the one being edited is the only one of it.
+fn without(table: Arc<zd_core::Table>, replaces: Option<&str>) -> Arc<zd_core::Table> {
+    match replaces {
+        Some(old) if table.calculated.iter().any(|c| c.name == old) => {
+            let mut t = (*table).clone();
+            t.calculated.retain(|c| c.name != old);
+            Arc::new(t)
+        }
+        _ => table,
+    }
+}
+
+/// A calculated column as edited, checked against its table (Tables and scripts plan, decision 6; 0150): each problem on
+/// its line of what was typed, the names it may use, and whether it gives words. `replaces` is the name it had before
+/// this edit. Nothing is kept.
 #[tauri::command]
-pub async fn calc_check(object: Option<ObjectId>, column: zd_core::CalculatedColumn, state: State<'_, AppState>) -> Result<zd_commands::table_calc::CalcCheck, String> {
+pub async fn calc_check(object: Option<ObjectId>, column: zd_core::CalculatedColumn, replaces: Option<String>, state: State<'_, AppState>) -> Result<zd_commands::table_calc::CalcCheck, String> {
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        let table = calc_table(&app.session, object, None)?;
-        let column = bound_column(project, column)?;
-        Ok(zd_commands::table_calc::check(&table, &column, project))
+        let table = without(calc_table(&app.session, object, None)?, replaces.as_deref());
+        Ok(zd_commands::table_calc::check_typed(&table, &column, project))
     })
     .await?
 }
 
-/// A calculated column as edited, traced on one row of its table, line by line. Nothing is kept.
+/// The rows a trace is asked on: one row of the table, or a group of the grid as it's shown, by the filter, what it's
+/// grouped by and the words down to it.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub enum TraceOn {
+    Row { row: usize },
+    Group { when: std::collections::BTreeMap<String, String>, group: Vec<String>, path: Vec<String> },
+}
+
+/// A calculated column as edited, traced on one row of its table or on a group of them, line by line. Nothing is kept.
 #[tauri::command]
-pub async fn calc_trace(object: Option<ObjectId>, column: zd_core::CalculatedColumn, row: usize, label: String, solid: Option<ObjectId>, state: State<'_, AppState>) -> Result<zd_commands::builtin::FormulaTraceView, String> {
+pub async fn calc_trace(object: Option<ObjectId>, column: zd_core::CalculatedColumn, replaces: Option<String>, on: TraceOn, label: String, solid: Option<ObjectId>, state: State<'_, AppState>) -> Result<zd_commands::builtin::FormulaTraceView, String> {
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
         let project = app.session.project();
-        let table = calc_table(&app.session, object, solid)?;
-        let row = if object.is_none() { 0 } else { row };
-        if row >= table.rows() {
+        let table = without(calc_table(&app.session, object, solid)?, replaces.as_deref());
+        let rows = match on {
+            TraceOn::Row { .. } if object.is_none() => vec![0],
+            TraceOn::Row { row } => vec![row],
+            TraceOn::Group { when, group, path } => zd_commands::table_grid::rows_under(&table, &when, &group, &path),
+        };
+        if rows.iter().any(|&r| r >= table.rows()) {
             return Err(format!("the table has {} rows", table.rows()));
         }
-        let column = bound_column(project, column)?;
-        let calc = zd_commands::table_calc::compile(&table, &column, project).map_err(|p| p.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; "))?;
-        Ok(zd_commands::table_calc::trace_row(&table, &calc, row, &label))
+        let column = zd_commands::table_calc::bound(project, &column)?;
+        zd_commands::table_calc::trace(&table, &column, &rows, &label, project)
     })
     .await?
 }
@@ -3779,6 +3794,8 @@ pub struct BenchConfig {
     fields: Option<String>,
     /// With `--library <project.zdp>`, the Tables side's tables and library driven (Recipe and library plan, 2b).
     library: Option<String>,
+    /// With `--formulas <project.zdp>`, a table's formulas typed, read and worked through (Table calculations plan, TC1).
+    formulas: Option<String>,
     /// With `--ranges <project.zdp>`, a table's ranges driven (Ranges plan, 3b).
     ranges: Option<String>,
     /// With `--analyse <project.zdp>`, a table's Analyse tab driven (Build a table plan, 3b).
@@ -3896,6 +3913,7 @@ pub fn bench_config() -> Option<BenchConfig> {
         case: args.iter().position(|a| a == "--case").and_then(|i| args.get(i + 1)).cloned(),
         fields: args.iter().position(|a| a == "--fields").and_then(|i| args.get(i + 1)).cloned(),
         library: args.iter().position(|a| a == "--library").and_then(|i| args.get(i + 1)).cloned(),
+        formulas: args.iter().position(|a| a == "--formulas").and_then(|i| args.get(i + 1)).cloned(),
         ranges: args.iter().position(|a| a == "--ranges").and_then(|i| args.get(i + 1)).cloned(),
         analyse: args.iter().position(|a| a == "--analyse").and_then(|i| args.get(i + 1)).cloned(),
         checks: args.iter().position(|a| a == "--checks").and_then(|i| args.get(i + 1)).cloned(),

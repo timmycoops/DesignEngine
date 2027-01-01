@@ -3747,8 +3747,9 @@ fn a_calculated_column_on_the_objects_table_is_worked_when_shown_and_taken_as_a_
     let solids = zd_commands::objects_own::solids(s.project());
     let (values, said) = zd_commands::objects_own::calculated_values(s.project(), &solids);
     let named = |n: &str| solids.iter().position(|&i| s.project().object(i).unwrap().name == n).unwrap();
-    assert!((values["coal_tonnes"][named("1_B1_A")].unwrap() - 14_000.0).abs() < 1e-9);
-    assert_eq!(values["coal_tonnes"][named("1_B1_OB")], None, "no RD, no tonnes");
+    let zd_core::ColumnValues::Number(tonnes) = &values["coal_tonnes"].values else { panic!("numbers") };
+    assert!((tonnes[named("1_B1_A")].unwrap() - 14_000.0).abs() < 1e-9);
+    assert_eq!(tonnes[named("1_B1_OB")], None, "no RD, no tonnes");
     assert!(said.iter().any(|c| c.column == "coal_tonnes" && c.stopped == 4), "{said:?}");
     let grid = zd_commands::table_grid::grid_with(&zd_commands::objects_own::objects_table_with(s.project(), &solids, Some("rd")), &Default::default(), &|i| s.project().object(i).cloned()).unwrap();
     assert!(grid.columns.iter().any(|c| c.name == "coal_tonnes"), "the grid shows it");

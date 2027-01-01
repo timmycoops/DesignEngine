@@ -235,8 +235,8 @@ pub fn apply_schema(table: &Table, p: &SchemaParams) -> Result<(Table, Vec<Strin
         } else {
             let mut changed = false;
             if let Some(words) = f.words {
-                if calculated && words {
-                    return Err(format!("{name} is worked out by its formula: it's numbers"));
+                if t.calculated.iter().any(|c| c.name == name && c.words != words) {
+                    return Err(format!("{name} is worked out by its formula: change what it gives there"));
                 }
                 if !calculated {
                     let was_words = matches!(t.column(name).map(|c| &c.values), Some(ColumnValues::Text(_)));

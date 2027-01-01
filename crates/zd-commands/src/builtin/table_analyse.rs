@@ -24,7 +24,7 @@ fn revise(object: &Object, table: Table) -> Change {
 
 /// Whether the table holds a field of numbers by this name: a column of numbers or a calculated column.
 fn holds_numbers(table: &Table, name: &str) -> bool {
-    matches!(table.column(name).map(|c| &c.values), Some(ColumnValues::Number(_))) || table.calculated.iter().any(|c| c.name == name)
+    matches!(table.column(name).map(|c| &c.values), Some(ColumnValues::Number(_))) || table.calculated.iter().any(|c| c.name == name && !c.words)
 }
 
 /// Whether the table holds a column of words by this name.

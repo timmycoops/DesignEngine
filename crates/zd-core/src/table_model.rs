@@ -1127,21 +1127,28 @@ impl Table {
     }
 
     /// Refuses a weight that can't be one (decision 4): each weighted or approximate field's weight must be a column of
-    /// numbers that adds up, and its factor a column of numbers, each found beside the field or by its full name.
+    /// numbers that adds up, and its factor a column of numbers, each found beside the field or by its full name. A
+    /// calculated column may be weighted by another that gives numbers (Table calculations plan, TC1).
     pub fn check_rules(&self) -> Result<(), String> {
-        let numbers = |name: &str| matches!(self.column(name).map(|c| &c.values), Some(ColumnValues::Number(_)));
-        let check = |field: &str, rule: &FieldRule| -> Result<(), String> {
+        // A column's kind and rule: whether it holds numbers, and how it adds up.
+        let found = |field: &str, name: &str, calculated: bool| -> Option<(String, bool, Option<&FieldRule>)> {
+            let path = Self::named_beside(field, name);
+            self.column(&path)
+                .map(|c| (path.clone(), matches!(c.values, ColumnValues::Number(_)), c.rule.as_ref()))
+                .or_else(|| self.calculated.iter().find(|c| calculated && c.name == path && c.name != field).map(|c| (path.clone(), !c.words, Some(&c.rule))))
+        };
+        let check = |field: &str, rule: &FieldRule, calculated: bool| -> Result<(), String> {
             let Some(w) = rule.weight() else { return Ok(()) };
-            let weight = self.beside(field, &w.field).ok_or_else(|| format!("{field} is weighted by {}, which the table hasn't", w.field))?;
-            if !numbers(weight) {
+            let (weight, numbers, adds) = found(field, &w.field, calculated).ok_or_else(|| format!("{field} is weighted by {}, which the table hasn't", w.field))?;
+            if !numbers {
                 return Err(format!("{field} is weighted by {weight}, which isn't a column of numbers"));
             }
-            if self.column(weight).and_then(|c| c.rule.as_ref()) != Some(&FieldRule::AddsUp) {
+            if adds != Some(&FieldRule::AddsUp) {
                 return Err(format!("{field} can't be weighted by {weight}: a weight has to add up (tonnes, a volume), and {weight} doesn't"));
             }
             if let Some(t) = &w.times {
-                let factor = self.beside(field, t).ok_or_else(|| format!("{field} is weighted by {} × {t}, and the table hasn't {t}", w.field))?;
-                if !numbers(factor) {
+                let (factor, numbers, _) = found(field, t, calculated).ok_or_else(|| format!("{field} is weighted by {} × {t}, and the table hasn't {t}", w.field))?;
+                if !numbers {
                     return Err(format!("{field}'s weight factor {factor} isn't a column of numbers"));
                 }
             }
@@ -1149,23 +1156,27 @@ impl Table {
         };
         for c in &self.columns {
             if let Some(r) = &c.rule {
-                check(&c.name, r)?;
+                check(&c.name, r, false)?;
             }
         }
         for c in &self.calculated {
-            check(&c.name, &c.rule)?;
+            check(&c.name, &c.rule, true)?;
         }
         Ok(())
+    }
+
+    /// The full name a name beside a field means: in the field's folders, unless it holds a `\` or the field is in none.
+    pub fn named_beside(field: &str, name: &str) -> String {
+        match field.rsplit_once('\\') {
+            Some((folder, _)) if !name.contains('\\') => format!("{folder}\\{name}"),
+            _ => name.to_string(),
+        }
     }
 
     /// The column a name means for a field, as a total finds a weight: beside it, in its folders, unless the name holds a
     /// `\` or the field is in no folder; then the name as it stands.
     pub fn beside<'a>(&'a self, field: &str, name: &'a str) -> Option<&'a str> {
-        let path = match field.rsplit_once('\\') {
-            Some((folder, _)) if !name.contains('\\') => format!("{folder}\\{name}"),
-            _ => name.to_string(),
-        };
-        self.column(&path).map(|c| c.name.as_str())
+        self.column(&Self::named_beside(field, name)).map(|c| c.name.as_str())
     }
 
     /// Adds a fraction set (decision 6) with its columns, empty; refused where it doesn't hold together or its name is

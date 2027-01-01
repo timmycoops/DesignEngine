@@ -253,7 +253,7 @@ pub fn check_formula(d: &Dataflow, tables: &[&ParameterTable], index: usize, bui
 }
 
 /// [`check_formula`] with the project's scripts it may load (decision 0099).
-pub fn check_formula_with(d: &Dataflow, tables: &[&ParameterTable], index: usize, built_in: &[&str], libraries: zd_script::Libraries, named: Vec<(String, std::sync::Arc<ParameterTable>)>) -> Result<FormulaReport, String> {
+pub fn check_formula_with(d: &Dataflow, tables: &[&ParameterTable], index: usize, built_in: &[&str], libraries: zd_script::Libraries, named: super::NamedTables) -> Result<FormulaReport, String> {
     let fields = d.engine_fields()?;
     let mut declared = declared(&fields, tables);
     declare_words(&mut declared, &d.words);
@@ -300,7 +300,7 @@ pub fn check_row_formula(
     numbers: &[(String, String)],
     words: &[String],
     libraries: zd_script::Libraries,
-    named: Vec<(String, std::sync::Arc<ParameterTable>)>,
+    named: super::NamedTables,
 ) -> Result<FormulaReport, String> {
     let mut fields: Vec<FieldDecl> = Vec::new();
     for (name, unit) in numbers {

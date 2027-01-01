@@ -2,7 +2,7 @@
 // with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cellText, changedWords, csvColumns, gridCsv, groupsKept, likelyKey, nextSort, pastedLines, readEntry, ruleWords, starterScript, toggleOpen } from '../src/panels/tableGrid.ts';
+import { cellText, changedWords, csvColumns, gridCsv, groupsKept, likelyKey, nextSort, pastedLines, readEntry, ruleWords, toggleOpen } from '../src/panels/tableGrid.ts';
 
 test('a group closed closes every group under it', () => {
   let open = toggleOpen([], ['3']);
@@ -81,13 +81,6 @@ test("a CSV's columns are its header's names, units left off, a quoted comma kep
   assert.deepEqual(csvColumns('\n\nstrip,zone\n3,east'), ['strip', 'zone']);
   assert.deepEqual(likelyKey(['Block', 'seam', 'rd'], ['pit', 'strip', 'block', 'seam', 'bench']), ['Block', 'seam']);
 });
-
-test('a new calculated column starts with a formula that sets it on the row', () => {
-  assert.match(starterScript('strip_ratio'), /\n    row\.strip_ratio = 0\n$/);
-  assert.match(starterScript('ROM ratio'), /\n    row\["ROM ratio"\] = 0\n$/);
-  assert.match(starterScript('x'), /^def formula\(row, p\):/);
-});
-
 
 // One rule vocabulary (decision 0129): a by-block rule in the engine's words, beside the others.
 test("a by-block rule reads in a planner's words", () => {

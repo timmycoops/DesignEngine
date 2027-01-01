@@ -234,7 +234,7 @@ impl Table {
             return Err(format!("{name} is a level: a level holds words"));
         }
         let Some(at) = self.columns.iter().position(|c| c.name == name) else {
-            return Err(if self.calculated.iter().any(|c| c.name == name) { format!("{name} is worked out by its formula: it's numbers") } else { format!("the table has no field {name}") });
+            return Err(if self.calculated.iter().any(|c| c.name == name) { format!("{name} is worked out by its formula: change what it gives there") } else { format!("the table has no field {name}") });
         };
         if words {
             let rules = self.columns.iter().filter_map(|c| c.rule.as_ref().map(|r| (c.name.as_str(), r))).chain(self.calculated.iter().map(|c| (c.name.as_str(), &c.rule)));

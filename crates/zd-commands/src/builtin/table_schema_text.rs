@@ -76,10 +76,14 @@ pub fn schema_text(table: &Table) -> String {
     }
     for c in &table.calculated {
         let mut parts: Vec<String> = Vec::new();
-        if !c.unit.is_empty() {
-            parts.push(c.unit.clone());
+        if c.words {
+            parts.push("words".into());
+        } else {
+            if !c.unit.is_empty() {
+                parts.push(c.unit.clone());
+            }
+            parts.push(rule_words(&c.rule));
         }
-        parts.push(rule_words(&c.rule));
         parts.push("a formula".into());
         lines.push(format!("{}: {}", c.name, parts.join(", ")));
     }
@@ -256,15 +260,17 @@ pub fn schema_from_text(table: &Table, id: ObjectId, text: &str) -> Result<Schem
             continue;
         }
         let l = read_line(name, settings).map_err(at)?;
-        let was_calc = table.calculated.iter().any(|c| c.name == l.was.as_deref().unwrap_or(name));
+        let calc = table.calculated.iter().find(|c| c.name == l.was.as_deref().unwrap_or(name));
+        let was_calc = calc.is_some();
         if l.kind == Some(ColumnKind::Calculated) && !was_calc {
             return Err(at(format!("{name}: a calculated field is made with its formula, not here")));
         }
-        if was_calc {
-            if l.words == Some(true) || l.basis.is_some() {
-                return Err(at(format!("{name} is worked out by its formula: numbers, its basis its inputs'")));
+        if let Some(c) = calc {
+            if l.words.unwrap_or(false) != c.words || l.basis.is_some() {
+                return Err(at(format!("{name} is worked out by its formula: {}, its basis its inputs'", if c.words { "words" } else { "numbers" })));
             }
-            fields.push(SchemaField { name: name.into(), was: l.was, unit: Some(l.unit.unwrap_or_default()), rule: l.rule, ..Default::default() });
+            let unit = if c.words { None } else { Some(l.unit.unwrap_or_default()) };
+            fields.push(SchemaField { name: name.into(), was: l.was, unit, rule: l.rule, ..Default::default() });
             continue;
         }
         let words = l.words.unwrap_or(false);

@@ -58,6 +58,10 @@ pub const LIBRARY_CALLS: &[Call] = &[
     call("clamp", "clamp(x, low, high)", "a number held between low and high"),
     call("lookup", "lookup(\"Rates\", \"bcm_per_hour\", equipment=\"DL1\", bench_height=unit.thickness, default=0)", "a parameter table's value by its name and the keys given: the first row that fits them; default= where none does; a row or unit passed after the column, lookup(\"Area settings\", \"lag_days\", row), gives every key the table filters on"),
     call("interpolate", "interpolate(\"Yield curve\", unit.ash, x=\"ash\", y=\"yield\", seam=unit.seam, ends=\"hold\")", "a curve read off a parameter table: the rows that fit the keys in order of x, linear between; outside them refused, or the end held with ends=\"hold\""),
+    call("days", "days(row.start, \"2027-07-01\")", "the days from one date to another, part days where they give times; below 0 where the second is before the first"),
+    call("add_days", "add_days(row.start, 14)", "the date so many days on; a number below 0 goes back"),
+    call("month", "month(row.start)", "a date's month in words that sort: \"2027-05\""),
+    call("year", "year(row.start)", "a date's year, a number"),
     call("nearest", "lookup(\"Dragline factors\", \"dragline\", method=m, dip=nearest(unit.dip))", "a key of lookup or interpolate read off its column of numbers at the row value nearest it"),
     call("between", "lookup(\"Dragline factors\", \"dragline\", method=m, zone_thickness=between(t))", "a key of lookup or interpolate read between the two row values either side, weighted by how near; outside them refused"),
 ];

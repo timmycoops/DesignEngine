@@ -244,6 +244,11 @@ impl Command for RemoveColumn {
         let mut t: Table = (**table).clone();
         if let Some(at) = t.calculated.iter().position(|c| c.name == p.column) {
             t.calculated.remove(at);
+            // Another formula may read it, or be averaged by it (Table calculations plan, TC1).
+            if let Some(c) = t.calculated.iter().find(|c| zd_core::formula_reads(&c.script, &p.column)) {
+                return Err(CommandError::Invalid(format!("{}'s formula reads {}: change it there first", c.name, p.column)));
+            }
+            t.check_rules().map_err(|e| CommandError::Invalid(format!("{} can't go: {e}", p.column)))?;
         } else {
             let at = table.columns.iter().position(|c| c.name == p.column).ok_or_else(|| CommandError::Invalid(format!("{} has no column {}", object.name, p.column)))?;
             if table.columns[at].kind.is_written() {
@@ -333,32 +338,36 @@ impl Command for CalculateInTable {
         if table.column(name).is_some() {
             return Err(CommandError::Invalid(format!("{name} is a column of the table's values already: name the calculated column something else")));
         }
-        if let Some(w) = c.rule.weight() {
-            let column = table.beside(name, &w.field).unwrap_or(&w.field);
-            if !matches!(table.column(column).map(|t| &t.values), Some(ColumnValues::Number(_))) {
-                return Err(CommandError::Invalid(format!("{name} is weighted by {column}, which isn't a column of numbers in the table")));
-            }
-            if table.column(column).and_then(|t| t.rule.as_ref()) != Some(&zd_core::FieldRule::AddsUp) {
-                return Err(CommandError::Invalid(format!("{name} can't be weighted by {column}: a weight has to add up (tonnes, a volume), and {column} doesn't")));
-            }
-        }
-        // Its parameter tables read as the run reads them, each recorded as an input; the scripts it loads bound by name.
+        // Its parameter tables read as the run reads them, each recorded as an input; the scripts it loads and the tables
+        // it looks up bound by name; one line written out as the formula it stands for.
         for &id in &c.parameters {
             if !matches!(inputs.object(id)?.body, Body::ParameterTable(_)) {
-                return Err(CommandError::Invalid("a calculated column reads parameter tables only".into()));
+                return Err(CommandError::Invalid("a calculated column reads parameter tables as p only: look another table up by its name".into()));
             }
         }
-        let (scripts, _) = super::bind_loads(inputs.objects(), &[c.script.as_str()]).map_err(CommandError::Invalid)?;
-        let (lookups, named) = super::bind_lookups(inputs.objects(), &[c.script.as_str()]).map_err(CommandError::Invalid)?;
+        let c = zd_core::CalculatedColumn { name: name.to_string(), ..c.clone() };
+        let c = &crate::table_calc::bound(project, &c).map_err(CommandError::Invalid)?;
         super::check_curves(inputs.objects(), &[c.script.as_str()]).map_err(CommandError::Invalid)?;
-        for &id in scripts.iter().chain(&lookups) {
+        for &id in c.scripts.iter().chain(&c.lookups) {
             inputs.object(id)?;
         }
-        let mut c = c.clone();
-        c.scripts = scripts;
-        c.lookups = lookups;
-        c.lookup_names = named.into_iter().map(|(n, _)| n).collect();
-        let c = &c;
+        // Renamed: no other formula may still read it by the name it had.
+        let old = p.replaces.as_deref().unwrap_or(name);
+        if old != name {
+            if table.calculated.iter().any(|d| d.name == name) {
+                return Err(CommandError::Invalid(format!("the table has a calculated column {name} already: name this one something else")));
+            }
+            if let Some(reader) = table.calculated.iter().find(|d| d.name != old && zd_core::formula_reads(&d.script, old)) {
+                return Err(CommandError::Invalid(format!("{}'s formula reads {old}: change it there before renaming it", reader.name)));
+            }
+        }
+        // The table as it will be, the column in its place.
+        let mut kept = table.clone();
+        kept.calculated.retain(|d| d.name != old);
+        let mut ruled = kept.clone();
+        ruled.calculated.push(c.clone());
+        ruled.check_rules().map_err(CommandError::Invalid)?;
+        let table = &kept;
         let checked = crate::table_calc::check(table, c, inputs);
         if !checked.problems.is_empty() {
             let said: Vec<String> = checked.problems.iter().map(|p| match p.line {
@@ -368,9 +377,7 @@ impl Command for CalculateInTable {
             return Err(CommandError::Invalid(format!("{name}: {}", said.join("; "))));
         }
         let mut t: Table = (**holder).clone();
-        let mut column = c.clone();
-        column.name = name.to_string();
-        let old = p.replaces.as_deref().unwrap_or(name);
+        let column = c.clone();
         let made = match t.calculated.iter().position(|d| d.name == old) {
             Some(at) => {
                 t.calculated[at] = column;

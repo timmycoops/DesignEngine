@@ -551,7 +551,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
       return ratio === null || waste === null || coal === null || coal === 0 ? Infinity : Math.max(w, Math.abs(ratio - waste / coal) / Math.abs(waste / coal));
     }, 0);
     const leafRow = (await tableGrid({ of: 'table', table: baseTable.id }, { columns: [], limit: 1 })).rows.find((r) => r.kind === 'leaf');
-    const traced = leafRow && leafRow.row !== null ? await calcTrace(baseTable.id, ratioColumn, leafRow.row, 'a leaf') : null;
+    const traced = leafRow && leafRow.row !== null ? await calcTrace(baseTable.id, ratioColumn, { row: leafRow.row }, 'a leaf') : null;
     await undo();
     const calcGone = (await tableGrid({ of: 'table', table: baseTable.id }, { columns: [], limit: 1 })).every.every((c) => c.name !== 'waste_to_coal');
     expect("a calculated waste-to-coal column: every strip's is its own waste over its coal, traced on a leaf it sets itself, one undo takes it off", calcRows.length > 2 && calcWorst <= 1e-12 && !!traced?.sets.some(([k]) => k === 'waste_to_coal') && calcGone, {

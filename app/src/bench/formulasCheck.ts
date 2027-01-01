@@ -1,0 +1,139 @@
+// `--formulas <project.zdp>`: a table's formulas typed as Tim would (Table calculations plan, TC1; decision 0150). The
+// project (the demo pit saved by testdata/synthetic/workflow_demo.py) is opened at the Base table's Grid, and from
+// + Calculated: a revenue a line, a cost whose rate is looked up in a plain table, a margin reading both, a word from a test; each put on, saved formulas
+// opened again as the line typed; the total's figures against the grid's own stored columns added up here; a strip and a
+// row shown how they were worked out; two that would read each other refused by name; and all of it undone. With
+// `--pictures <folder>`, the window at each stage.
+import { EditorView } from '@codemirror/view';
+import type { DockviewApi } from 'dockview-react';
+import { calcCheck, openProject, type ProjectSummary, runCommand, tableGrid, undo, writePicture } from '../bridge';
+import type { Viewport } from '../viewport/Viewport';
+import { openItem } from '../workspace/tablesSide';
+import { showPanel } from '../workspace/Workspace';
+import { tablePart } from './tablePart';
+import { windowPicture } from './windowPicture';
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+type Show = (summary: ProjectSummary) => Promise<void> | undefined;
+
+async function until<T>(get: () => T | null | undefined | false, ms = 15_000): Promise<T | null> {
+  for (let k = 0; k < ms / 100; k++) {
+    const got = get();
+    if (got) return got;
+    await wait(100);
+  }
+  return null;
+}
+
+const setValue = (el: HTMLInputElement, value: string) => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+const COAL = 'ROM\\Coal\\tonnes';
+const WASTE = 'ROM\\Waste\\volume';
+
+export async function checkFormulas(path: string, log: (line: string) => void, show: Show, dock: () => DockviewApi | null, viewport: Viewport | null = null) {
+  const results: Record<string, unknown> = {};
+  const failures: string[] = [];
+  const expect = (what: string, ok: boolean, detail?: unknown) => {
+    results[what] = detail === undefined ? ok : { ok, detail };
+    if (!ok) failures.push(what);
+    log(`formulas: ${what}: ${ok ? 'yes' : 'NO'}${detail === undefined ? '' : ` (${JSON.stringify(detail)})`}`);
+  };
+  const picture = async (name: string) => {
+    if (!viewport) return;
+    await wait(500);
+    log(`formulas: ${await writePicture(name, await windowPicture(viewport))}`);
+  };
+  const api = dock();
+  if (!api) return { error: 'no dock' };
+  const summary = await openProject(path);
+  await show(summary);
+  const base = summary.objects.find((o) => o.kind === 'table' && o.name === 'Reserves Base');
+  if (!base) return { error: 'the project holds no Reserves Base' };
+  showPanel(api, 'case');
+  openItem('case', base.id);
+  (await until(() => tablePart(base.id, '[data-slot="view-grid"]'), 30_000))?.click();
+  const q = <T extends HTMLElement = HTMLElement>(sel: string) => tablePart<T>(base.id, sel);
+  const form = () => q('[data-slot="calculated-editor"]');
+  const button = (says: RegExp) => [...(form()?.querySelectorAll('button') ?? [])].find((b) => says.test(b.textContent ?? ''));
+  const script = () => EditorView.findFromDOM(form()!)!;
+  const type = (words: string) => script().dispatch({ changes: { from: 0, to: script().state.doc.length, insert: words }, userEvent: 'input.paste' });
+  const problems = () => form()?.querySelector('[data-slot="calculated-problems"]')?.textContent ?? '';
+  const head = (name: string) => [...document.querySelectorAll<HTMLElement>('th[data-col]')].find((h) => h.dataset.col === name);
+
+  /** Types a new formula and puts it on the table. */
+  const put = async (name: string, line: string, by?: RegExp) => {
+    (await until(() => [...(q('[data-slot="add-column"]')?.querySelectorAll('button') ?? [])].find((b) => /Calculated/.test(b.textContent ?? ''))))?.click();
+    if (!(await until(form))) return 'the editor did not open';
+    setValue(form()!.querySelector<HTMLInputElement>('input[aria-label="The calculated column\'s name"]')!, name);
+    type(line);
+    await wait(900);
+    if (by) button(by)?.click();
+    await wait(900);
+    if (problems()) return problems();
+    await picture(`formulas-${name}`);
+    button(/Put on the table/)?.click();
+    return (await until(() => !form() && head(name), 20_000)) ? null : `${name} was not put on`;
+  };
+
+  expect('revenue, a line', (await put('revenue', `row["${COAL.replaceAll('\\', '\\\\')}"] * 104 / 1000`, /^Sum$/)) === null, problems());
+  await runCommand('table.import', { name: 'Costs', csv: 'what,rate\nwaste,7.2\ncoal,30\n' });
+  expect('cost, its rate looked up in a plain table', (await put('cost', `row["${WASTE.replaceAll('\\', '\\\\')}"] * lookup("Costs", "rate", what="waste") / 1000`, /^Sum$/)) === null, problems());
+  expect('margin reads both by name', (await put('margin', 'row.revenue - row.cost', /^Sum$/)) === null, problems());
+  expect('a word is found by trying it', (await put('pays', '"yes" if row.margin > 0 else "no"')) === null, problems());
+
+  // The total against the run's own columns; the margin of every strip its own revenue less its cost.
+  const g = await tableGrid({ of: 'table', table: base.id }, { group: ['pit', 'strip'], open: [['Pit']], columns: [COAL, WASTE, 'revenue', 'cost', 'margin', 'pays'] });
+  const off = g.rows.filter((r) => r.kind !== 'leaf').reduce((w, r) => {
+    const [coal, waste, , , margin] = r.cells as (number | null)[];
+    const want = ((coal ?? 0) * 104 - (waste ?? 0) * 7.2) / 1000;
+    return Math.max(w, Math.abs((margin ?? NaN) - want) / Math.max(1, Math.abs(want)));
+  }, 0);
+  expect("every strip's margin and the total's are its own coal and waste's (to 1 part in 1e9)", g.rows.length > 2 && off < 1e-9 && g.said.length === 0, { rows: g.rows.length, off, said: g.said });
+
+  // Opened again from its head: the line as it was typed.
+  const open = async (name: string) => {
+    head(name)?.querySelector<HTMLElement>('button, [role="button"]')?.click();
+    return until(() => form() && script().state.doc.toString());
+  };
+  await picture('formulas-grid');
+  const again = await open('margin');
+  expect('opened again it is the line typed', again === 'row.revenue - row.cost', { again });
+
+  // How a group, then a row, was worked out.
+  for (const [kind, what] of [['group', 'a group'], ['leaf', 'a row']] as const) {
+    // A level opened at a time, each waited for: a second press would close it.
+    for (let k = 0; kind === 'leaf' && k < 8 && !q('tr[data-row="leaf"]'); k++) {
+      const shut = [...(q('[data-slot="reserves-grid"]')?.querySelectorAll<HTMLElement>('tr[data-row="group"] button[aria-label^="Open "]') ?? [])];
+      const rows = [...(q('[data-slot="reserves-grid"]')?.querySelectorAll('tr') ?? [])].length;
+      shut[0]?.click();
+      await until(() => [...(q('[data-slot="reserves-grid"]')?.querySelectorAll('tr') ?? [])].length !== rows, 3_000);
+    }
+    const row = await until(() => q(`tr[data-row="${kind}"]`));
+    row?.click();
+    await wait(400);
+    button(/worked out/)?.click();
+    const trace = await until(() => form()?.querySelector('[data-slot="calculated-trace"]')?.textContent);
+    expect(`how ${what} was worked out`, !!trace && /margin = /.test(trace) && (kind === 'group' ? /worked out on each of [\d,]+ rows, then added up/.test(trace) : /ƒ revenue/.test(trace) && /ƒ cost/.test(trace)), { trace });
+    await picture(`formulas-worked-${kind}`);
+  }
+  form()?.querySelector<HTMLElement>('button[aria-label="Close the calculated column"]')?.click();
+
+  // Revenue made to read margin: each reads the other.
+  await until(() => !form());
+  await open('revenue');
+  type('row.margin + row.cost');
+  const ring = await until(() => problems(), 5_000);
+  const now = (await tableGrid({ of: 'table', table: base.id }, { columns: [], limit: 1 })).every.find((c) => c.name === 'revenue')?.calculated;
+  const asked = ring || !now ? null : await calcCheck(base.id, { ...now, script: 'row.margin + row.cost' }, 'revenue').then((c) => c.problems, (e) => String(e));
+  expect('two that would read each other are refused, both named', !!ring && /read each other/.test(ring) && /margin/.test(ring) && /revenue/.test(ring), { ring, asked });
+  await picture('formulas-ring');
+  form()?.querySelector<HTMLElement>('button[aria-label="Close the calculated column"]')?.click();
+
+  for (let k = 0; k < 5; k++) await undo();
+  const left = (await tableGrid({ of: 'table', table: base.id }, { columns: [], limit: 1 })).every.filter((c) => c.kind === 'calculated').map((c) => c.name);
+  expect('undone, they are off the table', !left.some((n) => ['revenue', 'cost', 'margin', 'pays'].includes(n)), { left });
+  return { ...results, failures };
+}

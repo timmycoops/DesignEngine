@@ -75,6 +75,31 @@ export function useParameterTables(): { name: string; columns: ScriptName[]; fil
   return tables;
 }
 
+/** What a calculated column's formula may look up (decision 0150): the parameter tables, and every other table by its own
+ * columns, matched on any of its words. `own` is the table the formula is on, which it reads by `row`. */
+export function useLookupTables(own: string | null): { name: string; columns: ScriptName[]; filters: string[]; rows?: boolean }[] {
+  const { summary } = useWorkspace();
+  const parameters = useParameterTables();
+  const [tables, setTables] = useState<{ name: string; columns: ScriptName[]; filters: string[]; rows: boolean }[]>([]);
+  const ids = useMemo(() => (summary?.objects ?? []).filter((o) => o.kind === 'table' && !o.objects_own && o.id !== own).map((o) => `${o.id}@${o.revision}`), [summary, own]);
+  const key = ids.join(',');
+  useEffect(() => {
+    let live = true;
+    void Promise.all(ids.map((i) => objectDetails(i.split('@')[0]).catch(() => null))).then((all) => {
+      if (!live) return;
+      setTables(
+        all.flatMap((d) =>
+          d?.measures.kind === 'table' ? [{ name: d.name, columns: d.measures.columns.map((c) => ({ name: c.name, unit: c.text ? 'words' : (c.unit ?? '') })), filters: d.measures.columns.filter((c) => c.text && /^\w+$/.test(c.name)).map((c) => c.name), rows: true }] : [],
+        ),
+      );
+    });
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return useMemo(() => [...parameters, ...tables], [parameters, tables]);
+}
+
 export { allocationGuide, guideFor } from './scriptGuide';
 
 /** A formula's names as its check gives them: fields with units, labels, parameters (words marked). */

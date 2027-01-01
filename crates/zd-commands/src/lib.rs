@@ -7,6 +7,8 @@
 //! `result` as new, a new object on a layer with the original left as it was (decision 0091); a cut makes new objects.
 
 pub mod builtin;
+mod calc_lookups;
+mod calc_order;
 mod command;
 mod control;
 mod note;

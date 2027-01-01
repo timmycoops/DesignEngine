@@ -49,9 +49,25 @@ fn problems_of(e: &str) -> Vec<FormulaProblem> {
         .collect()
 }
 
-fn calculated(b: &BriefFor) -> CalculatedColumn {
+/// The calculated column a brief is for, ready to check: written out where it's one line, what it loads and looks up
+/// bound, and whether it gives words found by trying it.
+fn calculated(project: &Project, table: &zd_core::Table, b: &BriefFor) -> Result<CalculatedColumn, String> {
     let name = if b.name.trim().is_empty() { "value".to_string() } else { b.name.trim().to_string() };
-    CalculatedColumn { name, unit: String::new(), script: b.source.clone(), rule: zd_core::FieldRule::AddsUp, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new() }
+    let held = table.calculated.iter().find(|c| c.name == name);
+    let typed = CalculatedColumn {
+        name,
+        unit: String::new(),
+        script: b.source.clone(),
+        words: false,
+        rule: held.map_or(zd_core::FieldRule::AddsUp, |c| c.rule.clone()),
+        parameters: held.map_or_else(Vec::new, |c| c.parameters.clone()),
+        scripts: Vec::new(),
+        lookups: Vec::new(),
+        lookup_names: Vec::new(),
+    };
+    let mut column = crate::table_calc::bound(project, &typed)?;
+    column.words = crate::table_calc::check(table, &column, project).gives_words.unwrap_or(false);
+    Ok(column)
 }
 
 fn calc_table(project: &Project, b: &BriefFor) -> Result<zd_core::Table, CommandError> {
@@ -60,7 +76,7 @@ fn calc_table(project: &Project, b: &BriefFor) -> Result<zd_core::Table, Command
             Body::Table(t) => Ok((**t).clone()),
             _ => Err(CommandError::Invalid("a calculated column goes on a table".into())),
         },
-        _ => Ok(crate::table_grid::objects_table(project, &crate::objects_own::solids(project), Some(crate::objects_own::OBJECTS_DENSITY))),
+        _ => Ok(crate::objects_own::objects_table_with(project, &crate::objects_own::solids(project), Some(crate::objects_own::OBJECTS_DENSITY))),
     }
 }
 
@@ -79,9 +95,10 @@ pub fn check_script(project: &Project, b: &BriefFor) -> Result<Vec<FormulaProble
         },
         ScriptKind::Calculated => {
             let table = calc_table(project, b)?;
-            let mut column = calculated(b);
-            column.scripts = super::bind_loads(project.objects(), &[b.source.as_str()]).map(|(ids, _)| ids).unwrap_or_default();
-            crate::table_calc::check(&table, &column, project).problems
+            match calculated(project, &table, b) {
+                Ok(column) => crate::table_calc::check(&table, &column, project).problems,
+                Err(e) => vec![FormulaProblem { message: e, line: None }],
+            }
         }
         ScriptKind::Object => match try_object(project, b, 1) {
             Ok(_) => Vec::new(),
@@ -166,14 +183,12 @@ pub fn try_script(project: &Project, b: &BriefFor, row: usize) -> Result<Tried, 
             if row >= table.rows() {
                 return Err(CommandError::Invalid(format!("the table has {} rows", table.rows())));
             }
-            let mut column = calculated(b);
-            column.scripts = super::bind_loads(project.objects(), &[b.source.as_str()]).map(|(ids, _)| ids).unwrap_or_default();
-            let calc = crate::table_calc::compile(&table, &column, project).map_err(|p| CommandError::Invalid(p.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; ")))?;
+            let column = calculated(project, &table, b).map_err(CommandError::Invalid)?;
             let label = match table.column("name").map(|c| &c.values) {
                 Some(zd_core::ColumnValues::Text(v)) => v[row].clone().unwrap_or_default(),
                 _ => format!("row {}", row + 1),
             };
-            let trace = crate::table_calc::trace_row(&table, &calc, row, &label);
+            let trace = crate::table_calc::trace(&table, &column, &[row], &label, project).map_err(CommandError::Invalid)?;
             let mut said = vec![format!("on {label}:")];
             said.extend(trace.lines.iter().map(|l| format!("line {}: {}  →  {}", l.line, l.text.trim(), l.values.iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>().join(", "))));
             said.extend(trace.sets.iter().map(|(n, v)| format!("sets {n} = {v}")));
