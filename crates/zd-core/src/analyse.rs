@@ -27,6 +27,27 @@ pub struct TableView {
     /// The field each group's rows are sorted by; the groups' own order without.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort: Option<ViewSort>,
+    /// Its rows split by when a scenario's last run dug them, over the groups (decision 0153); none for as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ByPeriod>,
+}
+
+/// A table's rows split by when they were dug (decision 0153): by a scenario's last run, a month, quarter or year at a
+/// time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ByPeriod {
+    /// The scenario, by id.
+    pub scenario: ObjectId,
+    pub every: Every,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Every {
+    Month,
+    Quarter,
+    Year,
 }
 
 /// A view's sort: a field, and whether largest first.

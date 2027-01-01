@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use zd_core::ranges;
-use zd_core::{Body, Change, ChartKind, ColumnValues, Object, ObjectId, ObjectKind, Table, TableChart, TableView, ViewSort};
+use zd_core::{Body, ByPeriod, Change, ChartKind, ColumnValues, Object, ObjectId, ObjectKind, Table, TableChart, TableView, ViewSort};
 
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
@@ -34,6 +34,11 @@ fn holds_words(table: &Table, name: &str) -> bool {
 
 fn holds(table: &Table, name: &str) -> bool {
     holds_numbers(table, name) || holds_words(table, name)
+}
+
+/// Whether the grid can show a field of this name: one the table holds, or a formula's.
+fn shows(table: &Table, name: &str) -> bool {
+    holds(table, name) || table.calculated.iter().any(|c| c.name == name)
 }
 
 /// The words checked against the table's ranges and kept with each range by id.
@@ -83,6 +88,9 @@ pub struct SaveViewParams {
     pub columns: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort: Option<ViewSort>,
+    /// The scenario whose last run its rows are split by, and a month, quarter or year at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ByPeriod>,
 }
 
 impl Command for SaveView {
@@ -101,6 +109,7 @@ impl Command for SaveView {
                 Field::new("group", FieldType::Texts, "Word columns grouped by, outermost first"),
                 Field::new("columns", FieldType::Texts, "The fields shown, in order; none for every field"),
                 Field::new("sort", FieldType::Text, "The field each group's rows are sorted by, and whether largest first"),
+                Field::new("by", FieldType::Text, "The scenario whose last run its rows are split by, and every month, quarter or year"),
             ],
             outputs: vec![Field::object("table", ObjectKind::Table, "The table with the view")],
         }
@@ -116,15 +125,21 @@ impl Command for SaveView {
                 return Err(CommandError::Invalid(format!("{} has no column of words {g} to group by", object.name)));
             }
         }
-        if let Some(c) = p.columns.iter().find(|c| !holds(table, c)) {
+        if let Some(c) = p.columns.iter().find(|c| !shows(table, c)) {
             return Err(CommandError::Invalid(format!("{} has no field {c}", object.name)));
         }
         if let Some(s) = &p.sort
-            && !holds(table, &s.column)
+            && !shows(table, &s.column)
         {
             return Err(CommandError::Invalid(format!("{} has no field {} to sort by", object.name, s.column)));
         }
-        let view = TableView { id, name: name.clone(), when: kept_words(table, &p.when)?, group: p.group.clone(), columns: p.columns.clone(), sort: p.sort.clone() };
+        if let Some(by) = &p.by {
+            let o = inputs.object(by.scenario)?;
+            if !matches!(o.body, Body::Schedule(_)) {
+                return Err(CommandError::WrongKind { id: o.id, expected: ObjectKind::Schedule, found: o.kind() });
+            }
+        }
+        let view = TableView { id, name: name.clone(), when: kept_words(table, &p.when)?, group: p.group.clone(), columns: p.columns.clone(), sort: p.sort.clone(), by: p.by };
         view.check().map_err(CommandError::Invalid)?;
         let mut next = table.clone();
         match next.views.iter_mut().find(|v| v.id == id) {

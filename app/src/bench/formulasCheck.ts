@@ -5,12 +5,14 @@
 // row shown how they were worked out; a running margin best row first, from the example that starts one, its last row the
 // whole margin whatever the grid filters to (TC2, decision 0151); two that would read each other refused by name; and all of it undone.
 // Then a scenario on the table, run, and its dates and digger ticked in From the schedule: on the grid as its output has them, and moved
-// by a run again with the grid left as it was (TC3, decision 0152). With
+// by a run again with the grid left as it was (TC3, decision 0152). Then the grid split by month against the Schedule side's own months,
+// a month shown how it was worked out, and the run's output opened as a table, a formula on it there after a run again (TC4, decision 0153). With
 // `--pictures <folder>`, the window at each stage.
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
-import { calcCheck, openProject, type ProjectSummary, projectSummary, runCommand, tableGrid, undo, writePicture } from '../bridge';
+import { calcCheck, openProject, type ProjectSummary, projectSummary, runCommand, scheduleResults, tableGrid, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
+import { focusPart, openSchedule } from '../workspace/scheduleSide';
 import { openItem } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
 import { tablePart } from './tablePart';
@@ -224,5 +226,55 @@ export async function checkFormulas(path: string, log: (line: string) => void, s
   const moved = await until(() => shows().includes(String(c2[2])) && !shows().includes(then), 10_000);
   expect('run again, the grid on screen moves to the new dates by itself', had && !!moved && c2[2] !== c1[2] && matches(c2, o2), { then, now: c2[2], had });
   await picture('formulas-run-again');
+
+  // By month, as picked on the side: each month's coal and waste against the Schedule side's own, and all of them the whole.
+  const pick = (sel: HTMLSelectElement | null, value: string) => {
+    if (!sel) return;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(sel, value);
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const months = () => [...(q('[data-slot="reserves-grid"]')?.querySelectorAll<HTMLElement>('tr[data-row="group"]') ?? [])].filter((r) => /^\d{4}-\d{2}$/.test(r.dataset.path ?? ''));
+  pick(q<HTMLSelectElement>('[data-slot="when-dug"] select'), 'month');
+  await until(() => months().length > 0, 20_000);
+  const by = { scenario, every: 'month' as const };
+  const split = await tableGrid({ of: 'table', table: base.id }, { group: [], columns: [COAL, WASTE], by });
+  const view = (await scheduleResults(scenario))!;
+  const theirs = view.periods.find((p) => p.what === 'by month')!;
+  const process = (name: string) => theirs.done[view.processes.findIndex((p) => p.name === name)];
+  const [coals, wastes] = [process('Coal dig'), process('Waste dig')];
+  const apart = theirs.labels.reduce((w, label, k) => {
+    const mine = split.rows.find((r) => r.depth === 1 && r.label === label)?.cells ?? [];
+    return Math.max(w, Math.abs(Number(mine[0] ?? 0) - coals[k]) / Math.max(1, coals[k]), Math.abs(Number(mine[1] ?? 0) - wastes[k]) / Math.max(1, wastes[k]));
+  }, 0);
+  const monthsSum = split.rows.filter((r) => r.depth === 1).reduce((w, r) => w + Number(r.cells[0]), 0);
+  const tableSum = Number(split.rows[0].cells[0]);
+  expect("by month, the coal and waste are the Schedule side's own (to 1 part in 1e6) and add to the whole (1e9)", months().length >= theirs.labels.length && apart < 1e-6 && Math.abs(monthsSum - tableSum) < 1e-9 * tableSum, { months: months().length, labels: theirs.labels.length, apart, monthsSum, tableSum, said: split.said, shown: months()[0]?.textContent });
+  await picture('formulas-by-month');
+  months()[0]?.click();
+  await open('coal_dig_done');
+  button(/worked out/)?.click();
+  const inMonth = await until(() => form()?.querySelector('[data-slot="calculated-trace"]')?.textContent);
+  expect('a month is shown how it was worked out', !!inMonth && /[A-Z][a-z]{2} 20\d\d/.test(form()?.textContent ?? ''), { inMonth });
+  await picture('formulas-month-worked');
+  form()?.querySelector<HTMLElement>('button[aria-label="Close the calculated column"]')?.click();
+
+  // The run's output as a table of its own, from the Output page; a formula on it is there after the next run.
+  await runCommand('table.calculate', { table: out.id, column: { name: 'load_cost', unit: '$k', script: 'row["Done\\\\Coal dig"] * 30 / 1000', rule: { by: 'sum' } } });
+  await show(await projectSummary());
+  openSchedule(scenario);
+  focusPart(scenario, 'results');
+  (await until(() => document.querySelector<HTMLElement>('[data-slot="schedule-result"][data-what="output"]'), 20_000))?.click();
+  const costHead = () => [...document.querySelectorAll<HTMLElement>('th[data-col="load_cost"]')].find((h) => h.offsetParent !== null);
+  (await until(() => tablePart(out.id, '[data-slot="view-grid"]'), 20_000))?.click();
+  expect('the output opens as a table with its formula', !!(await until(costHead, 20_000)), { shown: document.querySelector('[data-slot="tables-item-view"]')?.textContent?.slice(0, 200) });
+  const cost = async () => Number((await tableGrid({ of: 'table', table: out.id }, { group: [], columns: ['load_cost'], limit: 1 })).rows[0].cells[0]);
+  const costBefore = await cost();
+  await runCommand('table.set_rows', { table: rates, columns: ['unit', 'process', 'rate'], rows: [['EX1', 'Waste dig', '3000'], ['LD1', 'Coal dig', '1500']] });
+  await runCommand('schedule.run', { schedule: scenario });
+  await show(await projectSummary());
+  await wait(1_500);
+  const costAfter = await cost();
+  expect('run again, its formula is still there and worked out again', !!costHead() && costBefore > 0 && Math.abs(costAfter - costBefore) < 1e-9 * costBefore, { costBefore, costAfter });
+  await picture('formulas-output-table');
   return { ...results, failures };
 }

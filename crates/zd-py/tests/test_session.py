@@ -544,6 +544,15 @@ def a_scenario_is_read_by_name():
     months = s.output_periods("Base", by="month")
     assert months["labels"] == ["2027-03"] and months["processes"]["Coal dig"]["values"] == [10000], months
     assert months["worked"]["EX1"] == [20], months["worked"]
+    # The reserves table by month (0153): everything dug in March, the total its own; a formula on the output is there
+    # after the next run, 10,000 t at 30 $/t being 300 $k.
+    grid = s.table_grid(table, {"columns": [waste, coal], "by": {"scenario": scenario, "every": "month"}})
+    assert grid["period"] == "Month", grid
+    assert [(r["label"], r["cells"]) for r in grid["rows"] if r["kind"] == "group"] == [("2027-03", [20000, 10000])], grid["rows"]
+    s.run("table.calculate", table=base["output"]["id"], column={"name": "load_cost", "unit": "$k", "script": 'row["Done\\Coal dig"] * 30 / 1000', "rule": {"by": "sum"}})
+    s.run("schedule.run", schedule=scenario)
+    again = s.scenarios()[0]["output"]["id"]
+    assert s.table_grid(again, {"columns": ["load_cost"]})["rows"][0]["cells"] == [300], "the formula stays on the output"
     # With no rule along the strip, so the path says which block goes first.
     rules = s.scenario_table("Base", "Dependencies")
     names = list(rules["columns"])

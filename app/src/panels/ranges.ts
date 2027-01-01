@@ -1,7 +1,7 @@
 // A table's ranges in the app (Ranges plan, workstream 3b; decision 0113): their names in filter words, the nodes to
 // pick them from, and a grid asked to show one. The engine keeps a range named in any filter as `range: <id>`; the app
 // shows and takes names, and the commands that keep words put the ids back.
-import type { RangeView } from '../bridge';
+import type { ByPeriod, RangeView } from '../bridge';
 
 /** The key filter words name ranges by. */
 export const RANGE_KEY = 'range';
@@ -100,6 +100,7 @@ export interface GridAsk {
   group?: string[];
   columns?: string[];
   sort?: { column: string; descending?: boolean };
+  by?: ByPeriod;
 }
 
 let pending: GridAsk | null = null;

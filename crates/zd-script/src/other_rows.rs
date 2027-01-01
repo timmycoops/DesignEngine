@@ -39,6 +39,8 @@ pub struct RowSets {
     worked: Vec<String>,
     /// The table's other columns, whose values aren't here: the source didn't say they're read.
     not_here: Vec<String>,
+    /// Where the formula is worked out on parts of these rows, the row each part is of.
+    parts_of: Option<Arc<Vec<u32>>>,
     kept: RwLock<Kept>,
 }
 
@@ -155,7 +157,27 @@ impl RowSets {
     /// `order` is every row in the table's own order; `worked` those of its columns formulas gave, and `not_here` the
     /// table's other columns, left out.
     pub fn new(table: Arc<Table>, order: Vec<u32>, worked: Vec<String>, not_here: Vec<String>) -> Self {
-        RowSets { table, order, worked, not_here, kept: RwLock::default() }
+        RowSets { table, order, worked, not_here, parts_of: None, kept: RwLock::default() }
+    }
+
+    /// For a formula worked out on parts of these rows (decision 0153): a part reads the other rows whole, from where its
+    /// own row is.
+    pub fn for_parts(self, of: Arc<Vec<u32>>) -> Self {
+        RowSets { parts_of: Some(of), ..self }
+    }
+
+    /// The table's own row, or rows, a formula is on.
+    fn whole(&self, here: &Here) -> Here {
+        match (&self.parts_of, here) {
+            (None, h) => h.clone(),
+            (Some(of), Here::Row(r)) => Here::Row(of[*r as usize]),
+            (Some(of), Here::Group(rows)) => {
+                let mut rows: Vec<u32> = rows.iter().map(|&r| of[r as usize]).collect();
+                rows.sort_unstable();
+                rows.dedup();
+                Here::Group(rows.into())
+            }
+        }
     }
 
     /// A column by its name, its case aside, or why it can't be read.
@@ -536,6 +558,7 @@ impl Asked<'_> {
 
     /// The rows asked for, from where the formula is.
     fn pick(&self, own: &Arc<RowSets>, here: &Here, lookups: &crate::Lookups, log: Option<Log>) -> Result<Picked, String> {
+        let here = &own.whole(here);
         let stepped = self.upto || self.last.is_some() || self.next.is_some();
         if self.upto && self.last.is_some() {
             return Err("upto=True is every row so far and last= only so many of them: give one".into());

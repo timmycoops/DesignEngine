@@ -4,7 +4,7 @@ import { EditableCell, type MenuLine, RightClickMenu } from '@/design-system/kit
 import { ROW_HEIGHT, useRowWindow } from '@/design-system/DataTable';
 import { cn } from 'cn';
 import { type ColumnColours, ColourDot } from './ColourThis';
-import { fmt, unitName } from './format';
+import { fmt, periodWords, unitName } from './format';
 import { BASIS_TAGS, BASIS_WORDS, cellText, columnTip, heldText, needsBasis, pastedLines, type Sort } from './tableGrid';
 import { levelsFirst } from './levelWords';
 
@@ -177,7 +177,7 @@ export function TableGrid({
                     >
                       {r.open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
                       {colours && <ColourDot colour={colours.dot(groupedBy?.[r.path.length - 1] ?? '', r.label, false)} />}
-                      {r.label}
+                      {grid.period && r.depth === 1 ? periodWords(r.label) : r.label}
                     </button>
                   ) : (
                     <span className={cn(r.kind === 'leaf' && 'pl-3.5')}>{r.label}</span>

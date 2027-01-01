@@ -10,11 +10,12 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use zd_core::{AttrValue, Body, ColumnValues, ObjectId, Project, Table, TableColumn};
+use zd_core::{AttrValue, Body, ByPeriod, ColumnValues, ObjectId, Project, Table, TableColumn};
 use zd_core::FieldRule;
 
 use crate::reserves_view::{add_up_column, children_of, levels, natural, rows_fitting};
 use crate::table_calc::{ParameterLookup, Worked};
+use crate::table_periods::{Periods, needed};
 
 /// The most leaf rows a grid gives; past that the rest are counted in [`Grid::cut`], and a group is opened to see them.
 pub const GRID_LEAVES: usize = 5_000;
@@ -40,6 +41,10 @@ pub struct GridAsk {
     /// The most leaf rows given; [`GRID_LEAVES`] when none.
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Its rows split by when a scenario's last run dug them, over `group`: a group's path starts with its period
+    /// (decision 0153).
+    #[serde(default)]
+    pub by: Option<ByPeriod>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -126,6 +131,10 @@ pub struct Grid {
     /// The table's levels, top down, as `words` gives them.
     pub levels: Vec<String>,
     pub rows: Vec<GridRow>,
+    /// What its outermost groups are, where it's split by when its rows were dug: `Month`. A row dug over two of them is
+    /// a leaf in each.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period: Option<String>,
     /// The leaves the filter keeps.
     pub leaves: usize,
     /// Leaf rows under open groups left out past the limit.
@@ -168,33 +177,89 @@ pub fn grid_with(table: &Table, ask: &GridAsk, lookup: ParameterLookup<'_>) -> R
         if words.is_empty() { format!("row {}", r + 1) } else { words.join(" ") }
     };
     let worked = Worked::out(table, &wanted, &fitting, &label, lookup);
-    let empty: Vec<TableColumn> = worked.refused.iter().map(|(n, _)| TableColumn::number(n, "", vec![None; table.rows()])).collect();
-    let said = worked.notes();
-    let find = |n: &str| table.column(n).or_else(|| worked.column(n)).or_else(|| empty.iter().find(|v| v.name == n));
-    let shown: Vec<&TableColumn> = if ask.columns.is_empty() {
-        table.columns.iter().chain(table.calculated.iter().filter(|c| table.column(&c.name).is_none()).filter_map(|c| find(&c.name))).collect()
+    let mut said = worked.notes();
+    let names: Vec<String> = if ask.columns.is_empty() {
+        table.columns.iter().map(|c| c.name.clone()).chain(table.calculated.iter().filter(|c| table.column(&c.name).is_none()).map(|c| c.name.clone())).collect()
     } else {
-        ask.columns.iter().map(|n| find(n).ok_or_else(|| format!("the table has no column {n}"))).collect::<Result<_, _>>()?
+        ask.columns.clone()
     };
-    let mut group_words = Vec::new();
     for g in &ask.group {
         match table.column(g).map(|c| &c.values) {
-            Some(ColumnValues::Text(v)) => group_words.push(v.iter().map(|w| w.clone().unwrap_or_default()).collect::<Vec<_>>()),
+            Some(ColumnValues::Text(_)) => {}
             Some(ColumnValues::Number(_)) => return Err(format!("{g} holds numbers: group by a column of words")),
             None => return Err(format!("the table has no column {g} to group by")),
         }
     }
-    let sort = match &ask.sort {
-        Some(s) => Some((find(&s.column).ok_or_else(|| format!("the table has no column {} to sort by", s.column))?, s.descending)),
-        None => None,
+    let empty = refused_columns(&worked, table.rows());
+    let shown = Shown::of(table, &worked, &empty, &names, ask)?;
+    let total = |cells| GridRow { kind: RowKind::Total, path: Vec::new(), label: "All".into(), depth: 0, leaves: fitting.len(), open: true, row: None, words: None, cells };
+    let (rows, cut, period) = match ask.by {
+        None => {
+            let mut build = Build::new(table, &shown, &worked, ask, &ask.group, &levels);
+            build.rows.push(total(build.cells(&fitting)));
+            build.under(Vec::new(), &fitting);
+            (build.rows, build.cut, None)
+        }
+        Some(by) => {
+            let periods = Periods::of(table, by, lookup)?;
+            let asked = |n: &str| names.iter().any(|c| c == n) || ask.group.iter().any(|g| g == n) || ask.sort.as_ref().is_some_and(|s| s.column == n);
+            let parts = periods.parts(&fitting, &needed(table, &worked, &asked), worked.reads_a_run());
+            let all: Vec<usize> = (0..parts.of.len()).collect();
+            let on_parts = Worked::on_parts(&parts, &wanted, &all, &|i| label(parts.of[i] as usize), lookup, &worked);
+            let empty = refused_columns(&on_parts, all.len());
+            let split = Shown::of(&parts.table, &on_parts, &empty, &names, ask)?;
+            let group: Vec<String> = std::iter::once(periods.column.clone()).chain(ask.group.iter().cloned()).collect();
+            let mut build = Build { of: Some((&parts.of, &parts.period)), ..Build::new(&parts.table, &split, &on_parts, ask, &group, &levels) };
+            // The whole is the table's own, never its parts added up, so the periods are checked against it.
+            let whole = Build::new(table, &shown, &worked, ask, &ask.group, &levels).cells(&fitting);
+            build.under(Vec::new(), &all);
+            said.extend(periods.notes(&parts, &|n| names.iter().any(|c| c == n), &not_adding_up(&split.columns, &build.rows, &whole)));
+            let (mut rows, cut) = (build.rows, build.cut);
+            rows.insert(0, total(whole));
+            (rows, cut, Some(periods.column))
+        }
     };
-    let open: BTreeSet<&Vec<String>> = ask.open.iter().collect();
-    let mut build = Build { table, shown: &shown, worked: &worked, group: &ask.group, words: &group_words, levels: &levels, sort, open, budget: ask.limit.unwrap_or(GRID_LEAVES), cut: 0, rows: Vec::new() };
-    build.rows.push(GridRow { kind: RowKind::Total, path: Vec::new(), label: "All".into(), depth: 0, leaves: fitting.len(), open: true, row: None, words: None, cells: build.cells(&fitting) });
-    build.under(Vec::new(), &fitting);
-    let (rows, cut) = (build.rows, build.cut);
-    let columns = shown.iter().map(|c| table.calculated.iter().find(|d| d.name == c.name && table.column(&c.name).is_none()).map_or_else(|| grid_column(c), calc_column)).collect();
-    Ok(Grid { columns, every, groups, levels, rows, leaves: fitting.len(), cut, said })
+    let columns = shown.columns.iter().map(|c| table.calculated.iter().find(|d| d.name == c.name && table.column(&c.name).is_none()).map_or_else(|| grid_column(c), calc_column)).collect();
+    Ok(Grid { columns, every, groups, levels, rows, period, leaves: fitting.len(), cut, said })
+}
+
+/// How far a column's periods may be from its whole before it's said: the rounding of adding up a large mine's rows.
+const ADDS_UP: f64 = 1e-9;
+
+/// The columns that add up whose outermost groups don't come to the whole: each one's name, their sum and the whole.
+fn not_adding_up(columns: &[&TableColumn], rows: &[GridRow], whole: &[Option<Cell>]) -> Vec<(String, f64, f64)> {
+    let number = |c: &Option<Cell>| if let Some(Cell::Number(x)) = c { *x } else { 0.0 };
+    let adds = columns.iter().enumerate().filter(|(_, c)| c.rule == Some(FieldRule::AddsUp));
+    adds.filter_map(|(k, c)| {
+        let each = || rows.iter().filter(|r| r.depth == 1).map(|r| number(&r.cells[k]));
+        let (sum, whole) = (each().sum::<f64>(), number(&whole[k]));
+        let size = each().map(f64::abs).sum::<f64>().max(whole.abs());
+        ((sum - whole).abs() > ADDS_UP * size).then(|| (c.name.clone(), sum, whole))
+    })
+    .collect()
+}
+
+/// The columns whose formulas can't be worked out, with no values.
+fn refused_columns(worked: &Worked<'_>, rows: usize) -> Vec<TableColumn> {
+    worked.refused.iter().map(|(n, _)| TableColumn::number(n, "", vec![None; rows])).collect()
+}
+
+/// The columns a grid shows and the one it's sorted by, of a table or of its parts.
+struct Shown<'a> {
+    columns: Vec<&'a TableColumn>,
+    sort: Option<(&'a TableColumn, bool)>,
+}
+
+impl<'a> Shown<'a> {
+    fn of(table: &'a Table, worked: &'a Worked<'_>, empty: &'a [TableColumn], names: &[String], ask: &GridAsk) -> Result<Shown<'a>, String> {
+        let find = |n: &str| table.column(n).or_else(|| worked.column(n)).or_else(|| empty.iter().find(|v| v.name == n));
+        let columns = names.iter().map(|n| find(n).ok_or_else(|| format!("the table has no column {n}"))).collect::<Result<_, _>>()?;
+        let sort = match &ask.sort {
+            Some(s) => Some((find(&s.column).ok_or_else(|| format!("the table has no column {} to sort by", s.column))?, s.descending)),
+            None => None,
+        };
+        Ok(Shown { columns, sort })
+    }
 }
 
 /// The rows under one of the grid's groups: those the filter keeps whose words in `group` are `path`, down as far as it
@@ -209,7 +274,10 @@ struct Build<'a> {
     /// The calculated columns worked out: a group's value is its own rule's, not a stored column's.
     worked: &'a Worked<'a>,
     group: &'a [String],
-    words: &'a [Vec<String>],
+    /// Each group column's words.
+    words: Vec<Vec<String>>,
+    /// Where its rows are the parts of a table's rows, the row each is of and the period it was dug in.
+    of: Option<(&'a [u32], &'a [u32])>,
     levels: &'a [String],
     sort: Option<(&'a TableColumn, bool)>,
     open: BTreeSet<&'a Vec<String>>,
@@ -218,7 +286,20 @@ struct Build<'a> {
     rows: Vec<GridRow>,
 }
 
-impl Build<'_> {
+impl<'a> Build<'a> {
+    fn new(table: &'a Table, shown: &'a Shown<'a>, worked: &'a Worked<'a>, ask: &'a GridAsk, group: &'a [String], levels: &'a [String]) -> Build<'a> {
+        let words = |g: &String| match table.column(g).map(|c| &c.values) {
+            Some(ColumnValues::Text(v)) => v.iter().map(|w| w.clone().unwrap_or_default()).collect(),
+            _ => vec![String::new(); table.rows()],
+        };
+        Build { table, shown: &shown.columns, worked, group, words: group.iter().map(words).collect(), of: None, levels, sort: shown.sort, open: ask.open.iter().collect(), budget: ask.limit.unwrap_or(GRID_LEAVES), cut: 0, rows: Vec::new() }
+    }
+
+    /// The table's row, where these are the parts of its rows.
+    fn row_of(&self, row: usize) -> usize {
+        self.of.map_or(row, |(of, _)| of[row] as usize)
+    }
+
     /// A group's cells: each number column added up by its rule over the leaves, a word column's words where they agree.
     fn cells(&self, leaves: &[usize]) -> Vec<Option<Cell>> {
         self.shown
@@ -258,7 +339,10 @@ impl Build<'_> {
                     let cells = self.cells(&under);
                     (w, under, cells)
                 }).collect();
-            if let Some(k) = self.sort_index() {
+            if let Some((_, period)) = self.of.filter(|_| depth == 0) {
+                // The periods in their own order, whatever the rows are sorted by, and what wasn't dug last.
+                children.sort_by_key(|c| period[c.1[0]]);
+            } else if let Some(k) = self.sort_index() {
                 let descending = self.sort.is_some_and(|s| s.1);
                 children.sort_by(|a, b| order(a.2[k].as_ref(), b.2[k].as_ref(), descending));
             }
@@ -269,12 +353,12 @@ impl Build<'_> {
                 let open = self.open.contains(&p);
                 let label = if word.is_empty() { "(none)".to_string() } else { word };
                 // Grouped down to one leaf with nothing of its own left to say (every level grouped by, bench and all):
-                // the group is the leaf, picked and typed in as one, not a group over a row that repeats it.
-                if innermost && under.len() == 1 && self.own_words(under[0]).is_none() && self.budget > 0 {
+                // the group is the leaf, picked and typed in as one, not a group over a row that repeats it. A period never is.
+                if innermost && !(depth == 0 && self.of.is_some()) && under.len() == 1 && self.own_words(under[0]).is_none() && self.budget > 0 {
                     let row = under[0];
                     let words: Vec<String> = self.levels.iter().map(|l| word_at(self.table, l, row)).collect();
                     self.budget -= 1;
-                    self.rows.push(GridRow { kind: RowKind::Leaf, path: path.clone(), label, depth: depth + 1, leaves: 1, open: false, row: Some(row), words: Some(words), cells: self.leaf_cells(row) });
+                    self.rows.push(GridRow { kind: RowKind::Leaf, path: path.clone(), label, depth: depth + 1, leaves: 1, open: false, row: Some(self.row_of(row)), words: Some(words), cells: self.leaf_cells(row) });
                     continue;
                 }
                 self.rows.push(GridRow { kind: RowKind::Group, path: p.clone(), label, depth: depth + 1, leaves: under.len(), open, row: None, words: None, cells });
@@ -294,7 +378,7 @@ impl Build<'_> {
         for &row in &rows[..take] {
             let words: Vec<String> = self.levels.iter().map(|l| word_at(self.table, l, row)).collect();
             let label = self.leaf_label(row, &words);
-            self.rows.push(GridRow { kind: RowKind::Leaf, path: path.clone(), label, depth: depth + 1, leaves: 1, open: false, row: Some(row), words: Some(words), cells: self.leaf_cells(row) });
+            self.rows.push(GridRow { kind: RowKind::Leaf, path: path.clone(), label, depth: depth + 1, leaves: 1, open: false, row: Some(self.row_of(row)), words: Some(words), cells: self.leaf_cells(row) });
         }
     }
 
@@ -311,7 +395,7 @@ impl Build<'_> {
         }
         // Nothing of its own left (its groups say it all): its full words, never a row number a planner can't read.
         let all: Vec<&str> = words.iter().filter(|w| !w.is_empty()).map(String::as_str).collect();
-        if all.is_empty() { format!("row {}", row + 1) } else { all.join(" ") }
+        if all.is_empty() { format!("row {}", self.row_of(row) + 1) } else { all.join(" ") }
     }
 
     /// What a leaf has to say for itself under its groups: its name where the table has one (a row an object), else its

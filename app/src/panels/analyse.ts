@@ -2,7 +2,7 @@
 // what it waits for, what a click on a mark picks, and the drawing ECharts is given. The engine works out every mark by
 // its field's own rule; nothing here adds a value up.
 import { amountsAxis, type Ink, measureAxis, namesAxis, room } from '../design-system/chartParts.ts';
-import type { AnalyseLists, ChartKind, ChartView, MarkRows, TableChart } from '../bridge.ts';
+import type { ByPeriod, AnalyseLists, ChartKind, ChartView, MarkRows, TableChart } from '../bridge.ts';
 import { timeWords } from './format.ts';
 import { pivotField, pivotLevels } from './pivotTable.ts';
 
@@ -124,8 +124,8 @@ export function saveChartParams(table: string, draft: Draft, chart?: string): Re
 }
 
 /** `table.save_view`'s parameters from what the grid shows. */
-export function gridViewParams(table: string, name: string, grid: { when: Record<string, string>; group: string[]; columns: string[]; sort: { column: string; descending: boolean } | null }, view?: string): Record<string, unknown> {
-  return { table, ...(view ? { view } : {}), name: name.trim(), when: grid.when, group: grid.group, columns: grid.columns, ...(grid.sort ? { sort: grid.sort } : {}) };
+export function gridViewParams(table: string, name: string, grid: { when: Record<string, string>; group: string[]; columns: string[]; sort: { column: string; descending: boolean } | null; by?: ByPeriod | null }, view?: string): Record<string, unknown> {
+  return { table, ...(view ? { view } : {}), name: name.trim(), when: grid.when, group: grid.group, columns: grid.columns, ...(grid.sort ? { sort: grid.sort } : {}), ...(grid.by ? { by: grid.by } : {}) };
 }
 
 /** What a click on the drawing picks, for the engine: a bar, step or bin by its series and place; a scatter's point by its row. */

@@ -322,6 +322,16 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
     // The Objects table's own calculated columns (Table setup plan, decision 9): a table of no rows, marked.
     // The revision a new formula left its values at (decision 0152).
     results.only_added_to = Some((zd_core::ObjectId::new(), 3, 5));
+    // A saved view split by when its rows were dug (decision 0153).
+    results.views.push(zd_core::TableView {
+        id: zd_core::ObjectId::new(),
+        name: "Coal by month".into(),
+        when: [("seam".to_string(), "U".to_string())].into(),
+        group: vec!["strip".into()],
+        columns: vec!["ash".into()],
+        sort: None,
+        by: Some(zd_core::ByPeriod { scenario: zd_core::ObjectId::new(), every: zd_core::Every::Month }),
+    });
     let objects_own = Table { columns: vec![], calculated: results.calculated.clone(), objects: true, ..Default::default() };
     p.apply(RunId::new(), vec![Change::Create { name: "assumptions".into(), layer: "parameters".into(), attributes: Attributes::new(), body: Body::ParameterTable(Arc::new(parameters)) }])
         .unwrap();

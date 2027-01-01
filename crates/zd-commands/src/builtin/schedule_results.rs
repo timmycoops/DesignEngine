@@ -374,23 +374,51 @@ impl RunRead<'_> {
     }
 }
 
+/// A run's units in the fleet's order, as it kept their clocks; any only in its tasks after.
+fn units_of(output: &zd_core::Object, log_units: &[String]) -> Vec<String> {
+    let mut units: Vec<String> = match output.attributes.get(UNIT_CLOCKS_ATTRIBUTE) {
+        Some(AttrValue::Text(w)) => w.lines().filter_map(|l| l.split_once('\t').map(|(n, _)| n.to_string())).collect(),
+        _ => Vec::new(),
+    };
+    for u in log_units {
+        if !units.contains(u) {
+            units.push(u.clone());
+        }
+    }
+    units
+}
+
+/// A run's periods, and each of its tasks' share in each it was dug in, split at an edge as the Schedule pages split it
+/// (0153): what a table's rows are split by.
+pub(crate) fn run_split(project: &Project, id: ObjectId, output: &zd_core::Object, log: &Table, kind: zd_sched::PeriodKind) -> Result<(Vec<String>, zd_script::SplitTasks), String> {
+    let start = first_day(log).ok_or_else(|| format!("{} doesn't say when its tasks start", output.name))?;
+    let log_units = words(log, "Unit");
+    let units = units_of(output, &log_units);
+    let at: HashMap<&str, u32> = units.iter().enumerate().map(|(k, u)| (u.as_str(), k as u32)).collect();
+    let unit: Vec<u32> = log_units.iter().map(|u| at.get(u.as_str()).copied().unwrap_or(0)).collect();
+    let none = vec![0u32; log.rows()];
+    let (from, to, hours) = (numbers(log, "Start hour"), numbers(log, "Finish hour"), numbers(log, "Hours"));
+    let trucks = KeptTrucks::of(output, log);
+    let spans = TaskSpans { unit: &unit, process: &none, leaf: &none, start: &from, finish: &to, done: &hours, hours: &hours, trucks: trucks.as_ref().map(|t| t.tasks()) };
+    let edges = zd_sched::kind_edges(kind, &zd_sched::Timeline { start }, to.iter().copied().fold(0.0, f64::max));
+    let mut split = zd_script::SplitTasks { from: Vec::with_capacity(log.rows() + 1), shares: Vec::with_capacity(log.rows()) };
+    zd_sched::periods::each_share(spans, &edges.edges, &unit_clocks(project, id, output, &units), |_| true, |task, period, share| {
+        // The tasks come in their order.
+        split.from.resize(task + 1, split.shares.len() as u32);
+        split.shares.push((period as u32, share));
+    });
+    split.from.resize(log.rows() + 1, split.shares.len() as u32);
+    Ok((edges.labels, split))
+}
+
 /// A schedule's last run; none until it's run.
 pub(crate) fn run_read<'a>(held: Option<&SetupCache>, project: &'a Project, id: ObjectId) -> Result<Option<RunRead<'a>>, String> {
     let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
     let Body::Schedule(_) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let Some((output, log)) = output_of(project, &o.name) else { return Ok(None) };
 
-    // Units in the fleet's order, as the run kept their clocks; any only in the log after.
-    let mut units: Vec<String> = match output.attributes.get(UNIT_CLOCKS_ATTRIBUTE) {
-        Some(AttrValue::Text(w)) => w.lines().filter_map(|l| l.split_once('\t').map(|(n, _)| n.to_string())).collect(),
-        _ => Vec::new(),
-    };
     let log_units = words(log, "Unit");
-    for u in &log_units {
-        if !units.contains(u) {
-            units.push(u.clone());
-        }
-    }
+    let units = units_of(output, &log_units);
     let done_cols = named(log, "Done\\");
     let process_names: Vec<String> = done_cols.iter().map(|(n, _)| n.to_string()).collect();
     // The scheduled table's levels, as the log's word columns between Process and the first Done name them; the

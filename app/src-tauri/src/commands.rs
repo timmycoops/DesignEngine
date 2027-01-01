@@ -2459,12 +2459,27 @@ pub async fn calc_check(object: Option<ObjectId>, column: zd_core::CalculatedCol
 }
 
 /// The rows a trace is asked on: one row of the table, or a group of the grid as it's shown, by the filter, what it's
-/// grouped by and the words down to it.
+/// grouped by and the words down to it; and, where the grid is split by when its rows were dug (decision 0153), the
+/// period it's in, as the grid names it.
+#[derive(serde::Deserialize)]
+pub struct TraceOn {
+    #[serde(flatten)]
+    rows: TraceRows,
+    #[serde(default)]
+    dug: Option<DugIn>,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
-pub enum TraceOn {
+enum TraceRows {
     Row { row: usize },
     Group { when: std::collections::BTreeMap<String, String>, group: Vec<String>, path: Vec<String> },
+}
+
+#[derive(serde::Deserialize)]
+struct DugIn {
+    by: zd_core::ByPeriod,
+    period: String,
 }
 
 /// A calculated column as edited, traced on one row of its table or on a group of them, line by line. Nothing is kept.
@@ -2475,16 +2490,19 @@ pub async fn calc_trace(object: Option<ObjectId>, column: zd_core::CalculatedCol
         let app = app.lock();
         let project = app.session.project();
         let table = without(calc_table(&app.session, object, solid)?, replaces.as_deref());
-        let rows = match on {
-            TraceOn::Row { .. } if object.is_none() => vec![0],
-            TraceOn::Row { row } => vec![row],
-            TraceOn::Group { when, group, path } => zd_commands::table_grid::rows_under(&table, &when, &group, &path),
+        let rows = match on.rows {
+            TraceRows::Row { .. } if object.is_none() => vec![0],
+            TraceRows::Row { row } => vec![row],
+            TraceRows::Group { when, group, path } => zd_commands::table_grid::rows_under(&table, &when, &group, &path),
         };
         if rows.iter().any(|&r| r >= table.rows()) {
             return Err(format!("the table has {} rows", table.rows()));
         }
         let column = zd_commands::table_calc::bound(project, &column)?;
-        zd_commands::table_calc::trace(&table, &column, &rows, &label, project)
+        match on.dug {
+            Some(d) => zd_commands::table_calc::trace_in(&table, &column, &rows, &label, project, d.by, &d.period),
+            None => zd_commands::table_calc::trace(&table, &column, &rows, &label, project),
+        }
     })
     .await?
 }

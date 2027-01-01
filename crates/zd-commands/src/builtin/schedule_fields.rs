@@ -54,6 +54,13 @@ pub(crate) fn report_fields(project: &Project, id: ObjectId) -> Result<Vec<Repor
     }
 }
 
+/// A scenario's processes as its table of them has them now; none where that can't be read.
+pub(crate) fn scenario_processes(project: &Project, setup: &zd_core::Schedule) -> Vec<zd_sched::Process> {
+    let Some((_, t)) = setup.processes.and_then(|p| table_of(project, p)) else { return Vec::new() };
+    let worked = crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w);
+    zd_sched::inputs::processes_from_table(worked.as_ref().unwrap_or(t)).unwrap_or_default()
+}
+
 /// Each leaf's row of the table, by its words on the run's levels, case-blind; none where the table hasn't it.
 pub(crate) fn leaf_rows(worked: &Table, levels: &[String], leaves: &[Vec<String>]) -> Vec<Option<usize>> {
     // One key a place, its words end to end: a large mine has 140,000 of them, and a string a word took most of the time.
@@ -121,15 +128,7 @@ pub(crate) fn reported(project: &Project, id: ObjectId, output: &Object, levels:
     let task_row: Vec<Option<usize>> = tasks.leaf.iter().map(|l| leaf_row.get(*l as usize).copied().flatten()).collect();
 
     // The field each process digs, from the scenario's processes.
-    let process_field: HashMap<String, String> = s
-        .processes
-        .and_then(|p| table_of(project, p))
-        .and_then(|(_, t)| {
-            let worked = crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w);
-            zd_sched::inputs::processes_from_table(worked.as_ref().unwrap_or(t)).ok()
-        })
-        .map(|ps| ps.into_iter().map(|p| (p.name.to_lowercase(), p.field)).collect())
-        .unwrap_or_default();
+    let process_field: HashMap<String, String> = scenario_processes(project, s).into_iter().map(|p| (p.name.to_lowercase(), p.field)).collect();
     let of = TasksCarrying { table_name: &table_object.name, table, worked, processes, process_field: &process_field, process: &tasks.process, done: &tasks.done, row: &task_row };
     let read = carried(fields, of);
     out.views = read.views;

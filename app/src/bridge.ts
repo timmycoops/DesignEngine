@@ -849,7 +849,7 @@ export interface CalcCheck {
 }
 
 /** What a formula is traced on: a row of its table, or a group of the grid as it's shown (decision 0150). */
-export type TraceOn = { row: number } | { when: Record<string, string>; group: string[]; path: string[] };
+export type TraceOn = ({ row: number } | { when: Record<string, string>; group: string[]; path: string[] }) & { dug?: { by: ByPeriod; period: string } };
 
 /** `object` null: the Objects table (Table setup plan, decision 9). `replaces`: the name it had before this edit. */
 export const calcCheck = (object: string | null, column: CalculatedColumn, replaces: string | null = null) => invoke<CalcCheck>('calc_check', { object, column, replaces });
@@ -867,6 +867,14 @@ export interface ScenarioToRead {
   name: string;
   run: number | null;
   processes: [string, string][];
+  /** The table it schedules, and its last run's output. */
+  table: string | null;
+  output: string | null;
+}
+/** A table's rows split by when a scenario's last run dug them (decision 0153). */
+export interface ByPeriod {
+  scenario: string;
+  every: 'month' | 'quarter' | 'year';
 }
 export const scenariosToRead = () => invoke<ScenarioToRead[]>('scenarios_to_read');
 
@@ -894,6 +902,8 @@ export interface Grid {
   groups: string[];
   levels: string[];
   rows: GridRow[];
+  /** What its outermost groups are, where it's split by when its rows were dug: `Month`. A row dug over two of them is a leaf in each. */
+  period?: string;
   leaves: number;
   /** Leaf rows left out past the limit. */
   cut: number;
@@ -910,6 +920,7 @@ export interface GridAsk {
   columns?: string[];
   sort?: { column: string; descending: boolean } | null;
   limit?: number;
+  by?: ByPeriod | null;
 }
 
 /** What a reserves table was made from that has changed since its run (Tables and scripts plan, decision 4). */
@@ -2468,6 +2479,7 @@ export interface TableView {
   group?: string[];
   columns?: string[];
   sort?: { column: string; descending?: boolean };
+  by?: ByPeriod;
 }
 
 /** A bar, a step of a line or a bin: its value by the field's own rule, the rows under it and the words that pick them. */

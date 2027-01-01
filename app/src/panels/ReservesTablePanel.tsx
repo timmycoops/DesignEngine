@@ -1,7 +1,7 @@
 import { BarChart3, Bookmark, CircleAlert, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Filter, Focus, FolderInput, Footprints, GitCompare, Keyboard, Layers, ListChecks, ListTree, MousePointerSquareDashed, Plus, Scale, Settings2, SlidersHorizontal, Table2, Undo2, Workflow, X } from 'lucide-react';
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ReservesBalance } from './ReservesBalanceView';
-import { type Breakdown, type CalculatedColumn, type ChangedSince, type ColourBy, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList, type TraceOn } from '@/bridge';
+import { type Breakdown, type ByPeriod, type CalculatedColumn, type ChangedSince, type ColourBy, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList, type TraceOn } from '@/bridge';
 import { type When, whenText } from '@/filters';
 import { CellInput, Check, Choice, FilterInput, GroupBy, type Menu, type MenuLine, ObjectMenu, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select, TextButton, TextInput, ok, warning } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
@@ -19,12 +19,14 @@ import { TableGrid } from './TableGridView';
 import { UpdateRecords } from './UpdateRecords';
 import { CalculatedEditor } from './CalculatedEditor';
 import { FromSchedule } from './FromSchedule';
-import { useReadAgain } from './scriptNames';
 import { onFieldsAsk, takeFieldsAsk } from './fieldsAsk';
 import { onGridAsk, onlyRange, rangeAlone, takeGridAsk, withRanges } from './ranges';
 import { useTableRanges } from './RangesView';
 import { AnalyseChart, useTableAnalyse } from './AnalyseView';
 import { gridViewParams } from './analyse';
+import { EVERY_WORDS, pathBelow, pickedOn } from './periodSplit';
+import { useReadAgain, useScenarios } from './scriptNames';
+import { WhenDug } from './WhenDug';
 import { changedWords, type Entry, gridCsv, groupsKept, needsBasis, nextSort, readEntry, type Sort, toggleOpen as toggleGroup } from './tableGrid';
 import { type Across, type Fields, lookOf, onLook, openSheet, type Sheet, type Show, setLook, toggleSheet } from './tableLook';
 import { RibbonButton, RibbonGroup, RibbonRow, type RibbonTab, TABLE_GROUPS } from './TableRibbon';
@@ -133,6 +135,9 @@ export function ReservesTable({
   const [group, setGroup] = useState<string[] | null>(null);
   const [gridOpen, setGridOpen] = useState<string[][]>([]);
   const [gridSort, setGridSort] = useState<Sort>(null);
+  /** Its rows split by when a scenario's last run dug them (decision 0153), over the groups; null for all together. */
+  const [by, setBy] = useState<ByPeriod | null>(null);
+  const scenarios = useScenarios();
   /** A saved view's fields (0117, workstream 3b), in place of the Fields choice's until that's changed. */
   const [viewColumns, setViewColumns] = useState<string[] | null>(null);
   /** The saved view open, by name, and Save view… being named. */
@@ -377,12 +382,12 @@ export function ReservesTable({
   const gridOpenKey = gridOpen.map(keyOf).join('|');
   const gridColumnsKey = gridColumns.join('\u0001');
   // Formulas read other tables and a schedule's last run: with any on the grid, it's asked again when one of those changes.
-  const readKey = useReadAgain((grid?.every ?? []).some((c) => c.kind === 'calculated'), tableId);
+  const readKey = useReadAgain((grid?.every ?? []).some((c) => c.kind === 'calculated') || by !== null, tableId);
   const gridSortKey = gridSort ? `${gridSort.column}|${gridSort.descending}` : '';
   useEffect(() => {
     if (view !== 'grid' || !table || !breakdown) return;
     let live = true;
-    void tableGrid({ of: 'table', table: table.id }, { when, group: groupBy, open: gridOpen, columns: gridColumns, sort: gridSort })
+    void tableGrid({ of: 'table', table: table.id }, { when, group: groupBy, open: gridOpen, columns: gridColumns, sort: gridSort, by })
       .then((g) => {
         if (!live) return;
         setGrid(g);
@@ -402,20 +407,21 @@ export function ReservesTable({
       live = false;
     };
     // The keys stand for the lists they're made from.
-  }, [view, tableKey, whenKey, groupKey, gridOpenKey, gridSortKey, gridColumnsKey, readKey, breakdown !== null]);
+  }, [view, tableKey, whenKey, groupKey, gridOpenKey, gridSortKey, gridColumnsKey, by, readKey, breakdown !== null]);
   // Grouped by the table's levels from the top, a group's words are a node of the tree: picking it shows that node.
   const groupIsLevels = groupBy.every((g, i) => levelsNow[i] === g);
   const pickRow = (r: GridRow) => {
     setSaid(null);
-    if (r.kind !== 'leaf') setPickedRow({ on: { when, group: groupBy, path: r.path }, label: r.path.filter((w) => w).join(' › ') || 'the whole table' });
-    if (table && breakdown) pickNode(table.id, breakdown.levels, r.kind === 'leaf' && r.words ? r.words : groupIsLevels ? r.path : []);
+    const path = pathBelow(r.path, by);
+    const worked = pickedOn(r, when, groupBy, by);
+    if (worked) setPickedRow(worked);
+    if (table && breakdown) pickNode(table.id, breakdown.levels, r.kind === 'leaf' && r.words ? r.words : groupIsLevels ? path : []);
     if (r.kind === 'leaf' && r.words) {
       setNode(r.words);
       setOpen([]);
       setLeaf(r.words);
-      if (r.row !== null) setPickedRow({ on: { row: r.row }, label: r.words.filter((w) => w).join(' ') });
     } else if (groupIsLevels) {
-      setNode(r.path);
+      setNode(path);
       setOpen([]);
       setLeaf(null);
     }
@@ -471,7 +477,7 @@ export function ReservesTable({
     if (!reply.error) setSaid(ok(`${c.name} taken out: one undo puts it back`));
   };
   const changedLine = changed ? changedWords(changed) : '';
-  const rowLit = (r: GridRow) => (r.kind === 'leaf' ? !!r.words && samePath(r.words, node) : groupIsLevels && r.kind === 'group' && samePath(r.path, node));
+  const rowLit = (r: GridRow) => (r.kind === 'leaf' ? !!r.words && samePath(r.words, node) : groupIsLevels && r.kind === 'group' && (!by || r.path.length > 1) && samePath(pathBelow(r.path, by), node));
   // The fields of numbers by their folders, offered as the filter's typed (`ROM\Coal\ash`): never ticked, each leaf's its own.
   const fieldColumns = (breakdown?.fields ?? []).filter((f) => !f.words).map((f) => `${f.column}\t${f.unit}`).join('\n');
   const fieldNames = useMemo(
@@ -565,6 +571,7 @@ export function ReservesTable({
         setGroup(ask.group && ask.group.length > 0 ? ask.group : null);
         setViewColumns(ask.columns && ask.columns.length > 0 ? ask.columns : null);
         setGridSort(ask.sort ? { column: ask.sort.column, descending: !!ask.sort.descending } : null);
+        setBy(ask.by ?? null);
         setGridOpen([]);
         return;
       }
@@ -590,13 +597,14 @@ export function ReservesTable({
     setGroup(v.group && v.group.length > 0 ? v.group : null);
     setViewColumns(v.columns && v.columns.length > 0 ? v.columns : null);
     setGridSort(v.sort ? { column: v.sort.column, descending: !!v.sort.descending } : null);
+    setBy(v.by ?? null);
     setGridOpen([]);
   };
   /** What the grid shows kept by name: its filter, grouping, fields and sort; one of the name already is changed. */
   const saveView = async (name: string) => {
     if (!table) return;
     const was = analyse?.views.find((v) => v.name === name.trim());
-    const reply = await runRecord('table.save_view', gridViewParams(table.id, name, { when, group: groupBy, columns: gridColumns, sort: gridSort }, was?.id));
+    const reply = await runRecord('table.save_view', gridViewParams(table.id, name, { when, group: groupBy, columns: gridColumns, sort: gridSort, by }, was?.id));
     if (reply.error || !reply.record) return setSaid(refused(reply.error ?? 'not saved'));
     setSaid(ok(reply.record.messages.join(' ')));
     setSavingView(null);
@@ -635,7 +643,7 @@ export function ReservesTable({
     const link = document.createElement('a');
     const byGrid = view === 'grid' && grid !== null;
     link.href = URL.createObjectURL(new Blob([byGrid ? gridCsv(grid) : breakdownCsv(breakdown)], { type: 'text/csv' }));
-    link.download = `${table.name}${byGrid ? (groupBy.length ? ` by ${groupBy.join(' ')}` : '') : node.length ? ` ${node.join(' ')}` : ''}${whenKey ? ` where ${whenKey.replace(/[\\/:*?"<>|]/g, ' ')}` : ''}.csv`;
+    link.download = `${table.name}${byGrid ? (by || groupBy.length ? ` by ${[...(by ? [EVERY_WORDS[by.every]] : []), ...groupBy].join(' ')}` : '') : node.length ? ` ${node.join(' ')}` : ''}${whenKey ? ` where ${whenKey.replace(/[\\/:*?"<>|]/g, ' ')}` : ''}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
   };
@@ -1283,6 +1291,16 @@ export function ReservesTable({
                   setGridOpen([]);
                 }}
               />
+              <WhenDug
+                table={tableId}
+                scenarios={scenarios ?? []}
+                by={by}
+                onChange={(next) => {
+                  setBy(next);
+                  setGridOpen([]);
+                  setPickedRow(null);
+                }}
+              />
               <div className="mt-3 flex flex-col gap-1" data-slot="add-column">
                 <button
                   type="button"
@@ -1431,12 +1449,12 @@ export function ReservesTable({
                 onRow={pickRow}
                 lit={rowLit}
                 rowWords={['leaf', 'leaves']}
-                editable={(r, c) => r.kind === 'leaf' && c.kind === 'entered'}
+                editable={(r, c) => !by && r.kind === 'leaf' && c.kind === 'entered'}
                 onEdit={(c, cells) => void enter(c, cells)}
                 onRemove={(c) => void removeColumn(c)}
                 onEditCalc={(c) => c.calculated && setCalcOpen({ editing: c.calculated })}
                 colours={colours}
-                groupedBy={groupBy}
+                groupedBy={grid.period ? [grid.period, ...groupBy] : groupBy}
                 headLines={(c) => [
                   colourLine(c.name),
                   'line',

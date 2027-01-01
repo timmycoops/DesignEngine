@@ -96,6 +96,10 @@ impl ReadById for Within<'_> {
         self.inner.run_of(scenario)
     }
 
+    fn project(&self) -> Option<&Project> {
+        self.inner.project()
+    }
+
     fn within(&self) -> Option<(ObjectId, &[(ObjectId, String)])> {
         Some((self.table, &self.chain))
     }
@@ -118,7 +122,7 @@ type Looked = (Vec<(String, LookedUp)>, Vec<(String, Arc<ScheduleRun>)>);
 /// The tables a calculated column looks up and the scenarios whose last runs it reads, by id, each by the name its
 /// formula has for it, so one renamed since is still read. One since deleted is said; a table's own calculated columns
 /// the formula names are worked out.
-pub(crate) fn looked_up(table: &Table, column: &CalculatedColumn, runs: &Runs, lookup: ParameterLookup<'_>) -> Result<Looked, String> {
+pub(crate) fn looked_up(table: &Table, column: &CalculatedColumn, runs: &Runs<'_>, lookup: ParameterLookup<'_>) -> Result<Looked, String> {
     let mut out = Vec::with_capacity(column.lookups.len());
     let mut schedules = Vec::new();
     for (i, &id) in column.lookups.iter().enumerate() {
