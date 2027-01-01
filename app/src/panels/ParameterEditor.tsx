@@ -494,10 +494,10 @@ export function ParameterEditor({ object, onMade, openCell, onRun, running = fal
             )}
             <RightClickMenu menuFor={menuFor}>
               <table className="mx-3 mt-2 border-separate border-spacing-0" data-slot="parameters-grid">
-                <thead className="sticky top-0 z-10 bg-card">
+                <thead className="sticky top-0 z-20 bg-card">
                   <tr>
-                    <th className="w-7 border-b border-border" aria-label="Row" />
-                    <th className="min-w-56 border-b border-border px-1.5 py-1 text-left font-semibold">Range</th>
+                    <th className="sticky left-0 z-10 w-7 border-b border-border bg-card" aria-label="Row" />
+                    <th className="sticky left-7 z-10 min-w-56 border-b border-border bg-card px-1.5 py-1 text-left font-semibold">Range</th>
                     {values.map((c) => (
                       <th key={c.key} data-param={c.name} data-key={c.key} className={cn('min-w-20 border-b border-border px-0.5 py-0.5 font-normal', c.key === column && 'bg-selection')}>
                         <button
@@ -520,8 +520,8 @@ export function ParameterEditor({ object, onMade, openCell, onRun, running = fal
                     const fit = i !== undefined && fits.has(i);
                     const range = r.cells[RANGE] ?? '';
                     return (
-                      <tr key={r.key} data-row={ri + 1} data-key={r.key} data-fits={fit || undefined} className={cn('group/row', rowsPicked.has(r.key) && 'bg-accent/60')}>
-                        <td className="border-b border-border text-center align-middle">
+                      <tr key={r.key} data-row={ri + 1} data-key={r.key} data-fits={fit || undefined} className={cn('group/row', rowsPicked.has(r.key) && 'bg-accent')}>
+                        <td className={cn('sticky left-0 z-10 border-b border-border bg-card text-center align-middle', rowsPicked.has(r.key) && 'bg-accent')}>
                           <button
                             type="button"
                             className={cn('size-6 rounded-sm text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground', fit && 'font-semibold text-primary', r.saved === null && 'text-edited')}
@@ -532,7 +532,7 @@ export function ParameterEditor({ object, onMade, openCell, onRun, running = fal
                             {ri + 1}
                           </button>
                         </td>
-                        <td className="max-w-80 border-b border-border py-0.5 align-middle" onPasteCapture={onPaste(r.key, RANGE)}>
+                        <td data-slot="parameter-range-cell" className={cn('sticky left-7 z-10 max-w-80 border-b border-border bg-card py-0.5 align-middle', rowsPicked.has(r.key) && 'bg-accent')} onPasteCapture={onPaste(r.key, RANGE)}>
                           <ParameterRange
                             value={range}
                             label={`Row ${ri + 1}, range`}

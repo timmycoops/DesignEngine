@@ -254,8 +254,20 @@ async function checkLook(table: string, expect: (what: string, ok: boolean, deta
     openSheet(table, sheet);
     const box = await until(() => q(`[data-slot="table-sheet"][data-table="${table}"][data-sheet="${sheet}"]`), 10_000);
     await wait(1200);
-    const wide = box ? [...box.querySelectorAll<HTMLElement>('*')].filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX)).length : -1;
+    // A parameter's own columns go across (0157), so its grid alone may scroll, its ranges kept in sight.
+    const ofGrid = box?.querySelector('[data-slot="parameters-grid"]') ?? null;
+    const wide = box ? [...box.querySelectorAll<HTMLElement>('*')].filter((e) => !(ofGrid && e.contains(ofGrid)) && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX)).length : -1;
     expect(`the ${sheet} sheet fits its width, nothing scrolled sideways`, wide === 0, wide);
+    if (ofGrid) {
+      let scroller = ofGrid.parentElement;
+      while (scroller && scroller.scrollWidth <= scroller.clientWidth + 1) scroller = scroller.parentElement;
+      if (scroller) scroller.scrollLeft = scroller.scrollWidth;
+      await wait(200);
+      const at = ofGrid.querySelector('[data-slot="parameter-range-cell"]')?.getBoundingClientRect();
+      const edge = scroller?.getBoundingClientRect();
+      expect("a wide parameter scrolled right across keeps each row's range in sight", !!scroller && scroller.scrollLeft > 0 && !!at && !!edge && at.left >= edge.left - 1 && at.right <= edge.right + 1, { left: at?.left, edge: edge?.left });
+      await picture?.('look-parameters-across');
+    }
     await picture?.(`look-${sheet}`);
   }
   closeSheet(table);
