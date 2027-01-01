@@ -135,6 +135,8 @@ balance closing or not), the Run kept and forgotten, a Run's revisions from its 
 loss settings raised 0.1 and the table run: the line, 539 differences under numbers, Changed only, Put it back taking
 the table back to the revision before.
 
+**Changed 2027-01-01 (0149):** the pivot goes under a chart of bars, on one page.
+
 **ws6, Analyse** (#364). The Analyse ribbon tab in three groups. Look across: Pivot table and Chart, each shown in the table's
 place with the tree beside it, the tree's pick setting what goes in, and kept as the table's view with its look; pressed
 again, Breakdown. Kept with the table: Saved views, Ranges and Checks, each a sheet beside the table. Beside it: Compare

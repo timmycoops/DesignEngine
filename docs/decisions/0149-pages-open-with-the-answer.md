@@ -72,6 +72,11 @@ stages as they were.
 The list opens with how many tables are ready for a schedule, when they were last run, and whose checks fail. Each has its coal, waste and strip
 ratio in the list.
 
+## Chart and pivot
+
+They are one page: the chart, then under a chart of bars the same numbers as a pivot, added up by the engine. What the chart is stacked by goes
+down and what it goes along goes across. The sentence says where a field that adds up is most, or where a quality is highest and lowest.
+
 ## Cases
 
 The sentence says which case comes first by the measure picked, when or by how much, and which comes last. The scenario itself is named where

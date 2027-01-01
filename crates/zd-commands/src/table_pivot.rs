@@ -14,8 +14,8 @@ use zd_core::{ColumnValues, FieldRule, Table};
 use crate::reserves_view::{add_up_column, children_of, levels, rows_fitting};
 use crate::table_calc::{ParameterLookup, Worked};
 
-/// What to pivot: the node whose leaves go in (empty for every leaf), the level down the page, the level across, the
-/// field, and the filter (decision 0088) the leaves must fit.
+/// What to pivot: the node whose leaves go in (empty for every leaf), the level or column of words down the page (empty for
+/// none: the totals across alone), the one across, the field, and the filter (decision 0088) the leaves must fit.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct PivotAsk {
     #[serde(default)]
@@ -62,32 +62,35 @@ pub fn pivot(table: &Table, ask: &PivotAsk) -> Result<Pivot, String> {
 /// A table's pivot, its calculated columns' parameter tables found by `lookup`.
 pub fn pivot_with(table: &Table, ask: &PivotAsk, lookup: ParameterLookup<'_>) -> Result<Pivot, String> {
     let levels = levels(table);
-    let level_at = |name: &str, what: &str| -> Result<usize, String> {
-        levels
-            .iter()
-            .position(|l| l == name)
-            .ok_or_else(|| format!("{name} isn't a level of the table to put {what}: its levels are {}", levels.join(", ")))
+    // A level, or any other column of words, as a chart goes along (0149): the two are one page.
+    let words_of = |name: &str, what: &str| -> Result<Vec<String>, String> {
+        let text = matches!(table.column(name).map(|c| &c.values), Some(ColumnValues::Text(_)));
+        if !text && !levels.iter().any(|l| l == name) {
+            return Err(format!("{name} isn't a level of the table or a column of words to put {what}: its levels are {}", levels.join(", ")));
+        }
+        Ok(words_on_leaves(table, name))
     };
-    let (down, across) = (level_at(&ask.down, "down the page")?, level_at(&ask.across, "across")?);
-    if down == across {
-        return Err(format!("{} is both down the page and across: pick two levels", ask.down));
+    let across_words = words_of(&ask.across, "across")?;
+    let down_words = if ask.down.is_empty() { None } else { Some(words_of(&ask.down, "down the page")?) };
+    if ask.down == ask.across {
+        return Err(format!("{} is both down the page and across: pick two", ask.down));
     }
     if ask.node.len() > levels.len() {
         return Err(format!("the table has {} levels, not {}", levels.len(), ask.node.len()));
     }
-    let words = level_words(table, &levels);
+    let words: Vec<Vec<String>> = levels.iter().take(ask.node.len()).map(|l| words_on_leaves(table, l)).collect();
     let under: Vec<usize> = rows_fitting(table, &ask.when)
         .into_iter()
         .filter(|&i| ask.node.iter().enumerate().all(|(d, w)| words[d][i] == *w))
         .collect();
     let value = FieldValue::of(table, &ask.field, &under, lookup)?;
-    let rows = children_of(Some(table), &levels[down], &words[down], &under);
-    let columns = children_of(Some(table), &levels[across], &words[across], &under);
+    let rows = down_words.map(|w| children_of(Some(table), &ask.down, &w, &under)).unwrap_or_default();
+    let columns = children_of(Some(table), &ask.across, &across_words, &under);
     let column_of: BTreeMap<&str, usize> = columns.iter().enumerate().map(|(k, (w, _))| (w.as_str(), k)).collect();
     let mut meets: Vec<Vec<Vec<usize>>> = vec![vec![Vec::new(); columns.len()]; rows.len()];
     for (r, (_, leaves)) in rows.iter().enumerate() {
         for &i in leaves {
-            meets[r][column_of[words[across][i].as_str()]].push(i);
+            meets[r][column_of[across_words[i].as_str()]].push(i);
         }
     }
     let cells = meets.iter().map(|row| row.iter().map(|leaves| value.over(table, leaves)).collect()).collect();
@@ -161,15 +164,12 @@ impl<'a> FieldValue<'a> {
     }
 }
 
-/// Each level's word on each leaf, "" where it has none.
-fn level_words(table: &Table, levels: &[String]) -> Vec<Vec<String>> {
-    levels
-        .iter()
-        .map(|l| match table.column(l).map(|c| &c.values) {
-            Some(ColumnValues::Text(v)) => v.iter().map(|w| w.clone().unwrap_or_default()).collect(),
-            _ => vec![String::new(); table.rows()],
-        })
-        .collect()
+/// A level's or a column's word on each leaf, "" where it has none.
+fn words_on_leaves(table: &Table, name: &str) -> Vec<String> {
+    match table.column(name).map(|c| &c.values) {
+        Some(ColumnValues::Text(v)) => v.iter().map(|w| w.clone().unwrap_or_default()).collect(),
+        _ => vec![String::new(); table.rows()],
+    }
 }
 
 #[cfg(test)]
@@ -246,6 +246,19 @@ mod tests {
         a.when.insert("seam".into(), "U".into());
         let p = pivot(&made_up(), &a).unwrap();
         assert_eq!((p.rows.len(), p.total, p.leaves), (1, Some(300.0), 2));
+    }
+
+    #[test]
+    fn a_column_of_words_pivots_as_a_level_does_and_none_down_gives_the_totals_alone() {
+        let mut t = made_up();
+        t.columns.push(TableColumn::text("dig", ["EX2", "LD1", "EX2", "LD1"].iter().map(|s| Some(s.to_string())).collect()));
+        let p = pivot(&t, &ask("dig", "strip", "Insitu\\Coal\\volume")).unwrap();
+        // EX2 has both U leaves of strip 1 (100 + 200 m³), LD1 the L leaf (300) and strip 2 (400).
+        assert_eq!(p.rows, ["EX2", "LD1"]);
+        assert_eq!(p.cells, [[Some(300.0), None], [Some(300.0), Some(400.0)]]);
+        let alone = pivot(&t, &ask("", "strip", "Insitu\\Coal\\ash")).unwrap();
+        assert!(alone.rows.is_empty() && alone.cells.is_empty() && alone.row_totals.is_empty());
+        assert_eq!(alone.column_totals, pivot(&t, &ask("seam", "strip", "Insitu\\Coal\\ash")).unwrap().column_totals);
     }
 
     #[test]

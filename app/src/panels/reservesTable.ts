@@ -366,7 +366,7 @@ function coalAndWasteIn(b: Breakdown) {
 }
 
 /** A node's name in a sentence: `Strip 1`, `Block B7`, or `This pit` where it's only called Pit. */
-function nodeName(level: string | undefined, label: string): string {
+export function nodeName(level: string | undefined, label: string): string {
   if (!level) return label;
   const [l, w] = [level.trim().toLowerCase(), label.trim().toLowerCase()];
   if (!w || w === l) return `This ${l}`;

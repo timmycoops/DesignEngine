@@ -101,12 +101,12 @@ export async function checkAnalyse(path: string, log: (line: string) => void, sh
   expect('the table has tonnes and a quality to chart, strip and seam to go along', !!tonnes && !!ash && lists.words.includes('strip') && lists.words.includes('seam'), { tonnes, ash, words: lists.words });
   if (!tonnes || !ash) return { ...results, failures };
 
-  // Base's Pivot table: seams down, strips across, ROM coal tonnes, its total the table's.
+  // Base's chart and pivot, drawn as it opens: ROM coal tonnes along the strips stacked by seam, its total the table's.
   showPanel(api, 'case');
   openItem('case', base.id);
   await pivotSteps(base.id, expect, picture);
 
-  // Its Chart: no charts yet.
+  // None saved yet.
   await onAnalyse(base.id, 'analyse-open');
   const view = await until(() => q('[data-slot="analyse-view"]'), 15_000);
   expect('Chart shows in the table\'s place with the tree beside it, with no charts yet', !!view && view.dataset.table === base.id && !q('[data-slot="analyse-chart-item"]') && !!q(`[data-tool-panel="reserves-table"][data-table="${base.id}"] [role="tree"]`));
@@ -287,49 +287,57 @@ async function copiesAndReport(shown: HTMLElement, table: string, path: string, 
 }
 
 /**
- * Table screen plan ws6: the Pivot table from the Analyse ribbon, in the table's place with the tree beside it. Seams
- * down and strips across of ROM coal tonnes; its total the Breakdown's for the whole table; a strip picked in the tree
- * narrows it to that strip's leaves, down and across kept; ash says it's weighted, not summed; back to Breakdown with the button again.
+ * The chart and its pivot, one page (0149): opened from the Analyse ribbon already drawn, in the table's place with the tree
+ * beside it. Bars of ROM coal tonnes along the strips stacked by seam, the sentence over them and the same numbers under them,
+ * the total the Breakdown's for the whole table; a strip picked in the tree narrows both to its leaves; ash says it's weighted,
+ * not summed; the button again puts the Breakdown back.
  */
 async function pivotSteps(table: string, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
   const within = `[data-tool-panel="reserves-table"][data-table="${table}"]`;
-  const pivot = (sel: string) => q<HTMLElement>(`${within} [data-slot="pivot-view"] ${sel}`);
-  await onAnalyse(table, 'analyse-pivot');
-  const grid = await until(() => pivot('[data-slot="pivot-table"]'), 15_000);
-  const down = pivot('[data-slot="pivot-down"]') as HTMLSelectElement | null;
-  const across = pivot('[data-slot="pivot-across"]') as HTMLSelectElement | null;
-  const field = pivot('[data-slot="pivot-field"]') as HTMLSelectElement | null;
+  const page = (sel: string) => q<HTMLElement>(`${within} [data-slot="analyse-chart"] ${sel}`);
+  const select = (slot: string) => page(`[data-slot="${slot}"]`) as HTMLSelectElement | null;
+  const leads = () => page('[data-slot="chart-opens"]')?.dataset.lead ?? '';
+  const totalNow = () => Number((page('[data-slot="pivot-total"]')?.textContent ?? '').replace(/,/g, ''));
+  await onAnalyse(table, 'analyse-open');
+  const grid = await until(() => page('[data-slot="pivot-table"]'), 15_000);
+  const drawn = await until(() => (Number(canvas()?.dataset.marks) > 0 && echarts.getInstanceByDom(canvas()!) ? canvas() : null), 15_000);
+  const option = drawn ? (echarts.getInstanceByDom(drawn)!.getOption() as { series: { data: (number | null)[] }[] }) : null;
+  const bars = option?.series.reduce((a, s) => a + s.data.reduce<number>((b, v) => b + (v ?? 0), 0), 0) ?? Number.NaN;
   const whole = await reservesBreakdown(table, [], [], false, {});
-  const rom = whole.fields.find((f) => f.column === field?.value)?.values[0] ?? null;
-  const total = Number((pivot('[data-slot="pivot-total"]')?.textContent ?? '').replace(/,/g, ''));
-  expect('Pivot table shows seams down and strips across of ROM coal tonnes, its total the table\'s, the tree beside it', !!grid && down?.value === 'seam' && across?.value === 'strip' && field?.value === 'ROM\\Coal\\tonnes' && typeof rom === 'number' && Math.abs(total - rom) <= 0.05 + 1e-9 * Math.abs(rom) && !!q(`${within} [role="tree"]`), {
-    down: down?.value,
-    across: across?.value,
+  const rom = whole.fields.find((f) => f.column === select('chart-field')?.value)?.values[0] ?? null;
+  const total = totalNow();
+  const near = (v: number) => typeof rom === 'number' && Math.abs(v - rom) <= 0.05 + 1e-9 * Math.abs(rom);
+  expect('Chart and pivot opens drawn: ROM coal tonnes along the strips stacked by seam, the bars and the table under them both the table\'s total', !!grid && select('chart-along')?.value === 'strip' && select('chart-by')?.value === 'seam' && select('chart-field')?.value === 'ROM\\Coal\\tonnes' && near(total) && near(bars) && !!q(`${within} [role="tree"]`), {
+    along: select('chart-along')?.value,
+    by: select('chart-by')?.value,
     rows: grid?.dataset.rows,
     columns: grid?.dataset.columns,
     total,
+    bars,
     breakdown: rom,
   });
-  await picture?.('analyse-0-pivot');
+  expect('it opens with the strip that has the most and the seam with the largest share', /^Strip \S+ has the most ROM coal tonnes, .+ of .+\. Seam \S+ has \d+ % of it all\.$/.test(leads()), leads());
+  await picture?.('analyse-0-chart-and-pivot');
 
-  // A strip picked in the tree: its leaves only, the levels down and across kept.
-  const leavesOf = () => Number((pivot('[data-slot="pivot-line"]')?.textContent ?? '').replace(/,/g, '').match(/^(\d+)/)?.[1] ?? NaN);
+  // A strip picked in the tree: its leaves only, the pickers as they were.
+  const leavesOf = () => Number(page('[data-slot="pivot-view"]')?.dataset.leaves ?? Number.NaN);
   const all = leavesOf();
   const strip = await until(() => [...document.querySelectorAll<HTMLElement>(`${within} [data-slot="reserves-node"]`)].find((n) => JSON.parse(n.dataset.node ?? '[]').length === 2) ?? null, 10_000);
   strip?.click();
   const narrowed = await until(() => (leavesOf() < all ? leavesOf() : null), 10_000);
-  expect('a strip picked in the tree narrows the pivot to its leaves, the levels kept', !!narrowed && narrowed > 0 && (pivot('[data-slot="pivot-across"]') as HTMLSelectElement | null)?.value === 'strip', { all, narrowed, node: strip?.dataset.node });
+  expect('a strip picked in the tree narrows both to its leaves, the pickers kept', !!narrowed && narrowed > 0 && select('chart-along')?.value === 'strip' && page('[data-slot="pivot-table"]')?.dataset.columns === '1', { all, narrowed, node: strip?.dataset.node, lead: leads() });
+  q<HTMLElement>(`${within} [data-slot="reserves-node"][data-path=""]`)?.click();
+  await until(() => (leavesOf() === all ? true : null), 10_000);
 
   // Ash: worked out again on each cell's own leaves.
+  const field = select('chart-field');
   const ashField = [...(field?.options ?? [])].find((o) => /^ROM\\Coal\\as$/.test(o.value))?.value;
   if (ashField) set(field, ashField);
-  const weighted = await until(() => (/weighted/.test(pivot('[data-slot="pivot-line"]')?.textContent ?? '') ? pivot('[data-slot="pivot-line"]') : null), 10_000);
-  expect('a quality is weighted by its rule, not summed', !!ashField && !!weighted, { field: ashField });
-  if (field) set(field, 'ROM\\Coal\\tonnes');
-  q<HTMLElement>(`${within} [data-slot="reserves-node"][data-path=""]`)?.click();
+  const weighted = await until(() => (page('[data-slot="pivot-view"]')?.dataset.addsUp === 'false' ? page('[data-slot="pivot-line"]')?.textContent : null), 10_000);
+  expect('a quality is weighted by its rule, not summed, and the page opens with where it is highest, or that every strip has the same', !!ashField && /weighted/.test(weighted ?? '') && /, highest in Strip | in every strip\.$| in Strip \d+\.$/.test(leads()), { field: ashField, lead: leads() });
 
   // Pressed again: Breakdown back.
-  tablePart(table, '[data-slot="analyse-pivot"]')?.click();
-  const back = await until(() => (!pivot('') && q(`${within} [data-slot="reserves-breakdown"]`) ? true : null), 10_000);
-  expect('Pivot table pressed again puts the Breakdown back', !!back);
+  tablePart(table, '[data-slot="analyse-open"]')?.click();
+  const back = await until(() => (!page('') && q(`${within} [data-slot="reserves-breakdown"]`) ? true : null), 10_000);
+  expect('pressed again it puts the Breakdown back', !!back);
 }

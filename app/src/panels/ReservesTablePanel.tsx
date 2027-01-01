@@ -1,4 +1,4 @@
-import { BarChart3, Bookmark, CircleAlert, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Filter, Focus, FolderInput, Footprints, GitCompare, Grid3x3, Keyboard, Layers, ListChecks, ListTree, MousePointerSquareDashed, Plus, Scale, Settings2, SlidersHorizontal, Table2, Undo2, Workflow, X } from 'lucide-react';
+import { BarChart3, Bookmark, CircleAlert, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Filter, Focus, FolderInput, Footprints, GitCompare, Keyboard, Layers, ListChecks, ListTree, MousePointerSquareDashed, Plus, Scale, Settings2, SlidersHorizontal, Table2, Undo2, Workflow, X } from 'lucide-react';
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ReservesBalance } from './ReservesBalanceView';
 import { type Breakdown, type CalculatedColumn, type ChangedSince, type ColourBy, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList, type TraceOn } from '@/bridge';
@@ -22,7 +22,6 @@ import { onFieldsAsk, takeFieldsAsk } from './fieldsAsk';
 import { onGridAsk, onlyRange, rangeAlone, takeGridAsk, withRanges } from './ranges';
 import { useTableRanges } from './RangesView';
 import { AnalyseChart, useTableAnalyse } from './AnalyseView';
-import { PivotView } from './PivotView';
 import { gridViewParams } from './analyse';
 import { changedWords, type Entry, gridCsv, groupsKept, needsBasis, nextSort, readEntry, type Sort, toggleOpen as toggleGroup } from './tableGrid';
 import { type Across, type Fields, lookOf, onLook, openSheet, type Sheet, type Show, setLook, toggleSheet } from './tableLook';
@@ -50,7 +49,7 @@ const ACROSS: readonly Across[] = ['leaves', 'children'];
 const ACROSS_LABELS: Record<Across, string> = { leaves: 'Leaves', children: 'Children' };
 // The node broken down, fields down the page (decision 0121, decision 4), the table as a grid of its leaves grouped
 // (Tables and scripts plan, decision 1), or its balance of coal and waste (decision 0086).
-const SHOW_LABELS: Record<Show, string> = { breakdown: 'Breakdown', grid: 'Grid', balance: 'Balance', pivot: 'Pivot table', chart: 'Chart' };
+const SHOW_LABELS: Record<Show, string> = { breakdown: 'Breakdown', grid: 'Grid', balance: 'Balance', chart: 'Chart' };
 /** A column across is this wide, so only those on screen need drawing (decision 0121, question 1). */
 const COLUMN_WIDTH = 104;
 const FIELD_WIDTH = 224;
@@ -710,12 +709,6 @@ export function ReservesTable({
   // A step only put on hasn't made its numbers wrong: it hasn't written any.
   const onlyWaiting = !!changed && changed.blocks === 0 && changed.others.length === 0 && changed.gone === 0;
   const until = onlyWaiting ? 'Run works out what it writes' : 'its numbers may not be theirs until it runs again';
-  // Analyse's Pivot table or Chart (decision 10), in the table's place with the tree beside it; pressed again, Breakdown.
-  const analyseView = (to: 'pivot' | 'chart', icon: ReactNode, words: string, tip: string, slot: string) => (
-    <RibbonButton icon={icon} pressed={onTable && view === to} disabled={empty} title={tip} onClick={() => setView(onTable && view === to ? 'breakdown' : to)} slot={slot}>
-      {words}
-    </RibbonButton>
-  );
   // Breakdown, Grid or Balance (decision 0121, decision 2), each a button as the prototype has them.
   const viewButton = (to: Show, icon: ReactNode, tip: string) => (
     <RibbonButton icon={icon} pressed={onTable && view === to} title={tip} onClick={() => setView(to)} slot={`view-${to}`}>
@@ -1208,8 +1201,17 @@ export function ReservesTable({
             {ribbonTab === 'analyse' && (
               <>
                 <RibbonGroup name="Look across" className="flex-row items-center gap-0.5">
-                  {analyseView('pivot', <Grid3x3 />, 'Pivot table', "A level down, a level across and one field, over the leaves under the node picked: each cell and total added up by the field's own rule", 'analyse-pivot')}
-                  {analyseView('chart', <BarChart3 />, 'Chart', 'Its saved charts, and + Chart, drawn over the leaves under the node picked', 'analyse-open')}
+                  {/* In the table's place with the tree beside it; pressed again, Breakdown. */}
+                  <RibbonButton
+                    icon={<BarChart3 />}
+                    pressed={onTable && view === 'chart'}
+                    disabled={empty}
+                    title="A field along the strips or any level, stacked by another, over the leaves under the node picked: the chart, then the same numbers as a pivot table"
+                    onClick={() => setView(onTable && view === 'chart' ? 'breakdown' : 'chart')}
+                    slot="analyse-open"
+                  >
+                    Chart and pivot
+                  </RibbonButton>
                 </RibbonGroup>
                 <RibbonGroup name="Kept with the table" className="flex-row items-center gap-0.5">
                   {sheetButton('views', <Bookmark />, 'Saved views', 'Its saved views of the Grid: a filter, groups, fields and sort kept by name', 'analyse-views')}
@@ -1571,9 +1573,8 @@ export function ReservesTable({
             )}
           </div>
           </RightClickMenu>
-          {/* Analyse's Pivot table and Chart (decision 0121, decision 10) in the table's place, the tree's pick setting what goes in. */}
-          {view === 'pivot' && breakdown && <PivotView table={tableId} node={node} when={when} levels={breakdown.levels} fields={breakdown.fields} crumbs={pickedWords} />}
-          {view === 'chart' && table && <AnalyseChart table={table} pick={pickWords} crumbs={pickedWords} />}
+          {/* Analyse's chart and pivot, one page (decisions 0121 and 0149), in the table's place, the tree's pick setting what goes in. */}
+          {view === 'chart' && table && breakdown && <AnalyseChart table={table} levels={breakdown.levels} node={node} when={when} pick={pickWords} crumbs={pickedWords} />}
         </div>
       </div>
       </div>

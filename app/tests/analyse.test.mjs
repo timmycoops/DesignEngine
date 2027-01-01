@@ -17,7 +17,10 @@ test('a new chart is bars of the first field that adds up, along the first level
   assert.equal(d.kind, 'bars');
   assert.deepEqual(d.fields, ['tonnes']);
   assert.equal(d.along, 'strip');
+  assert.equal(d.by, '', 'no levels given: along alone');
   assert.equal(d.name, '');
+  const levelled = newDraft(lists, ['pit', 'strip', 'block', 'seam'], ['Pit']);
+  assert.deepEqual([levelled.along, levelled.by], ['strip', 'seam'], 'along the strips, stacked by seam');
 });
 
 test('the form says what it waits for, in a planner’s words', () => {

@@ -4,6 +4,7 @@
 import { amountsAxis, type Ink, measureAxis, namesAxis, room } from '../design-system/chartParts.ts';
 import type { AnalyseLists, ChartKind, ChartView, MarkRows, TableChart } from '../bridge.ts';
 import { timeWords } from './format.ts';
+import { pivotField, pivotLevels } from './pivotTable.ts';
 
 /** The categorical colours in fixed order, light and dark (validated: adjacent pairs clear colour-blind and normal sight). */
 export const SERIES_LIGHT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
@@ -30,10 +31,14 @@ export interface Draft {
   when: Record<string, string>;
 }
 
-/** A new chart: bars of the first field that adds up, along the table's first level. */
-export function newDraft(lists: Pick<AnalyseLists, 'fields' | 'words'>): Draft {
-  const field = lists.fields.find((f) => f.adds_up) ?? lists.fields[0];
-  return { name: '', kind: 'bars', fields: field ? [field.name] : [], along: lists.words[0] ?? '', by: '', step: '', countRows: false, when: {} };
+/**
+ * A new chart, drawn at once (0149): bars of ROM coal tonnes, or its first field that adds up, along the strips and stacked by
+ * seam where the table has them below the node picked; with no levels given, along its first column of words.
+ */
+export function newDraft(lists: Pick<AnalyseLists, 'fields' | 'words'>, levels: string[] = [], node: string[] = []): Draft {
+  const field = pivotField(lists.fields);
+  const { down, across } = levels.length > 0 ? pivotLevels(levels, node) : { down: '', across: lists.words[0] ?? '' };
+  return { name: '', kind: 'bars', fields: field ? [field] : [], along: across || down, by: across ? down : '', step: '', countRows: false, when: {} };
 }
 
 /** A saved chart in the form. */

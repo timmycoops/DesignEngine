@@ -1,11 +1,11 @@
 /**
- * How a table looks on its tab (decision 0121, decision 12): Breakdown, Grid or Balance (or, from Analyse, its Pivot table or
+ * How a table looks on its tab (decision 0121, decision 12): Breakdown, Grid or Balance (or, from Analyse, its
  * Chart), its leaves or children across,
  * the total column, Follow the pick, which fields, the node picked and the folders closed. Display state, kept per table
  * and saved with the project beside the Tables side's tabs (`table_tabs`), never a revision.
  */
 
-export type Show = 'breakdown' | 'grid' | 'balance' | 'pivot' | 'chart';
+export type Show = 'breakdown' | 'grid' | 'balance' | 'chart';
 export type Across = 'leaves' | 'children';
 export type Fields = 'key' | 'all';
 /**
@@ -57,7 +57,7 @@ export function setLook(table: string, change: Partial<TableLook>) {
   notify();
 }
 
-const SHOWS: readonly Show[] = ['breakdown', 'grid', 'balance', 'pivot', 'chart'];
+const SHOWS: readonly Show[] = ['breakdown', 'grid', 'balance', 'chart'];
 export const SHEETS: readonly Sheet[] = ['levels', 'fields', 'parameters', 'dataflow', 'plant', 'inputs', 'checks', 'ready', 'views', 'ranges', 'report', 'compare'];
 
 /** Each sheet's width as it first opens: Levels shows its levels and a level's positions side by side. */
@@ -92,7 +92,8 @@ export function lookToKeep(look: TableLook): Partial<TableLook> {
 export function lookRead(saved: unknown): TableLook {
   const s = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>;
   return {
-    show: SHOWS.includes(s.show as Show) ? (s.show as Show) : LOOK.show,
+    // The pivot table was a page of its own until 0149: it's under the chart now.
+    show: s.show === 'pivot' ? 'chart' : SHOWS.includes(s.show as Show) ? (s.show as Show) : LOOK.show,
     across: ACROSSES.includes(s.across as Across) ? (s.across as Across) : LOOK.across,
     total: typeof s.total === 'boolean' ? s.total : LOOK.total,
     follow: typeof s.follow === 'boolean' ? s.follow : LOOK.follow,
