@@ -14,6 +14,7 @@ import { useColourThis, useNameFills } from './ColourThis';
 import { legendFor, placesBy } from './colourSums';
 import { datesSaid, fmt, numbered, periodWords, timeWords, unitName } from './format';
 import { focusPart } from '@/workspace/scheduleSide';
+import { hideKey } from './playSums';
 import { dugInAll, outputBars, outputLead } from './outputSums';
 import { byStart, leafSpans, leafState, startedBy, stripRatio, underWay } from './scheduleNow';
 import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, PERIOD_KEYS, PERIOD_WORDS, periodAt, periodSpan, taskColours } from './schedulePeriods';
@@ -286,13 +287,14 @@ function Legend({ keys, fills, of, walks }: { keys: string[]; fills: readonly st
   );
 }
 
+const NONE_HIDDEN: ReadonlySet<string> = new Set();
 /** Room at the left of a period's bars for a figure such as 1,200,000. */
 const BARS_LEFT = 66;
 /**
  * A bar chart a process and a reporting field, one over another, each on its own axis and unit; the picked period a band laid over the bars,
  * moved without drawing them again (the date passes six months a quarter second on the large mine's 123 years).
  */
-export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; onPick: (k: number) => void; each?: number }) {
+export function PeriodBars({ view, periods, pick, onPick, each = 150, hidden = NONE_HIDDEN }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; onPick: (k: number) => void; each?: number; hidden?: ReadonlySet<string> }) {
   const onPickNow = useRef(onPick);
   onPickNow.current = onPick;
   const band = useRef<HTMLDivElement>(null);
@@ -314,9 +316,9 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
   });
   // A chart a process, then a chart a reporting field (0130, S4), each its own axis and unit.
   const charts = [
-    ...view.processes.map((pr, p) => ({ name: `${pr.name}, ${unitName(pr.unit)}`, data: periods.done[p] as (number | null)[] })),
-    ...view.fields.map((f, j) => ({ name: f.unit ? `${f.name}, ${unitName(f.unit)}` : f.name, data: periods.fields[j] ?? [] })),
-  ];
+    ...view.processes.map((pr, p) => ({ key: hideKey('process', pr.name), field: false, at: p, name: `${pr.name}, ${unitName(pr.unit)}`, data: periods.done[p] as (number | null)[] })),
+    ...view.fields.map((f, j) => ({ key: hideKey('field', f.name), field: true, at: view.processes.length + j, name: f.unit ? `${f.name}, ${unitName(f.unit)}` : f.name, data: periods.fields[j] ?? [] })),
+  ].filter((c) => !hidden.has(c.key));
   const n = charts.length;
   const processFills = useNameFills('Process', view.processes.map((p) => p.name));
   useEffect(() => {
@@ -338,21 +340,21 @@ export function PeriodBars({ view, periods, pick, onPick, each = 150 }: { view: 
             nameGap: 8,
             nameTextStyle: { color: ink.words, fontSize: 12, align: 'left', padding: [0, 0, 0, 6 - BARS_LEFT] },
             splitNumber: each < 130 ? 2 : 4,
-            label: { formatter: (v: number) => fmt(v, p >= view.processes.length && Math.abs(v) < 1_000 ? (Math.abs(v) < 10 ? 2 : 1) : 0) },
-            scale: p >= view.processes.length,
+            label: { formatter: (v: number) => fmt(v, ch.field && Math.abs(v) < 1_000 ? (Math.abs(v) < 10 ? 2 : 1) : 0) },
+            scale: ch.field,
           }),
         ),
-        series: charts.map((ch, p) => ({ type: 'bar', name: ch.name, xAxisIndex: p, yAxisIndex: p, data: ch.data.map((x) => (x == null ? '-' : x)), itemStyle: { color: processFills[p] ?? colours[p % colours.length], opacity: 0.8 } })),
+        series: charts.map((ch, p) => ({ type: 'bar', name: ch.name, xAxisIndex: p, yAxisIndex: p, data: ch.data.map((x) => (x == null ? '-' : x)), itemStyle: { color: processFills[ch.at] ?? colours[ch.at % colours.length], opacity: 0.8 } })),
       },
       { notMerge: true },
     );
-  }, [view, periods, each, processFills]);
+  }, [view, periods, each, processFills, hidden]);
   useEffect(() => {
     if (chart.current) place(chart.current);
   }, [pick]);
   return (
     <div className="relative w-full">
-      <div ref={box} className="w-full" style={{ height: Math.max(1, n) * each }} data-slot="schedule-period-bars" data-periods={periods.labels.length} data-processes={view.processes.length} data-fields={view.fields.length} data-pick={pick} />
+      <div ref={box} className="w-full" style={{ height: Math.max(1, n) * each }} data-slot="schedule-period-bars" data-periods={periods.labels.length} data-processes={view.processes.length} data-fields={view.fields.length} data-charts={n} data-pick={pick} />
       <div ref={band} className="pointer-events-none absolute inset-y-0 rounded-sm bg-primary/20 ring-1 ring-primary/60" data-slot="schedule-period-band" />
     </div>
   );
