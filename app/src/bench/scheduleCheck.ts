@@ -17,6 +17,7 @@ import * as THREE from 'three/webgpu';
 import { newProject, openProject, projectSummary, type ProjectSummary, runCommand, saveProject, scheduleOutlines, scheduleResults, scheduleSetup, scheduleSolidLeaves, scheduleTask, setLooks, snapRay, undo, type Vec3, writePicture } from '../bridge';
 import type { SectionView } from '../viewport/section';
 import type { Viewport } from '../viewport/Viewport';
+import { dateHour, goToHour } from '@/workspace/scheduleDate';
 import { itemNow } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
 import { focusPart, openSchedule, pickedSchedule, pickSchedule } from '../workspace/scheduleSide';
@@ -743,6 +744,21 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   expect('Output offers the five ticked, and a row a shift, without a run', byOffered === 'Shift, Day, Month, Quarter, Year' && !!everyShift, { byOffered, everyShift });
   q('[data-slot="schedule-periods"]')?.scrollIntoView();
   await picture?.('schedule-6r-by-shift');
+  // Past where the shifts stop, no shift is at the date. Then to a shift in the middle: its row in sight.
+  const upto = () => q('[data-slot="schedule-upto"]')?.parentElement?.textContent ?? '';
+  const rowsBox = () => q<HTMLElement>('[data-slot="schedule-period-rows"]');
+  const nowInSight = () => {
+    const [b, r] = [rowsBox()?.getBoundingClientRect(), q('[data-slot="schedule-period-row"][data-now="yes"]')?.getBoundingClientRect()];
+    return !!b && !!r && r.top >= b.top && r.bottom <= b.bottom + 1;
+  };
+  const before = { said: upto(), rows: document.querySelectorAll('[data-slot="schedule-period-row"]').length, scrolled: rowsBox()?.scrollTop };
+  expect('past the last shift, it says they have stopped', /after its shifts stop on/.test(before.said) && before.rows > 5, before);
+  const was = dateHour();
+  goToHour(100 * 12);
+  await until(() => (nowInSight() ? true : null), 5000);
+  expect('at a shift in the middle, its row is in sight', nowInSight() && /in .*18 Feb|in .*19 Feb|in .*20 Feb/.test(upto()), { said: upto(), scrolled: rowsBox()?.scrollTop, now: rowsBox()?.dataset.now });
+  await picture?.('schedule-6s-by-shift-middle');
+  goToHour(was);
   byChoice().find((b) => b.textContent?.trim() === 'Month')?.click();
   showCard('Reporting');
   await until(() => q('[data-slot="reporting-sheets"]'));

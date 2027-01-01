@@ -135,19 +135,22 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
   const colourThis = useColourThis();
   const { hour, kind } = useScheduleDate();
   const periods = shownBy(view, kind);
-  const pick = periods ? periodAt(periods.edges, hour) : 0;
+  // None once its shifts, days or weeks have stopped.
+  const past = !!periods && periods.until < view.end_hour && hour > periods.until;
+  const pick = !periods ? 0 : past ? -1 : periodAt(periods.edges, hour);
 
   if (!periods) return <div className="p-3 text-muted-foreground">The output has no tasks to cut into periods: run it again.</div>;
   // A year has every leaf: shifts, days and weeks may stop before the last of them.
   const leaves = (view.periods.find((p) => p.what === 'by year') ?? periods).dug.reduce((a, b) => a + b, 0);
   const label = periods.labels[pick] ?? '';
+  const dug = dugTo(periods, past ? periods.labels.length - 1 : pick);
   const tasks = `${numbered(view.unit_hours.reduce((n, u) => n + u.tasks, 0), 'task')} on ${numbered(view.units.length, 'unit')}`;
   const upto = (
     <p className="shrink-0 text-muted-foreground">
       <span className="font-medium text-foreground">{timeWords(view.start)}</span> to <span className="font-medium text-foreground">{timeWords(view.end)}</span>
-      {look.show !== 'summary' && ` · ${tasks}`} · at {hourWhen(view.start, hour)}, in <span className="font-medium text-foreground">{periodWords(label)}</span>:{' '}
-      <span data-slot="schedule-upto" data-dug={dugTo(periods, pick)}>
-        {dugTo(periods, pick).toLocaleString('en-AU')} of {leaves.toLocaleString('en-AU')} leaves dug by its end
+      {look.show !== 'summary' && ` · ${tasks}`} · at {hourWhen(view.start, hour)}, {past ? `after its ${PERIOD_WORDS[periods.what].toLowerCase()}s stop on ${hourWhen(view.start, periods.until)}` : <>in <span className="font-medium text-foreground">{periodWords(label)}</span></>}:{' '}
+      <span data-slot="schedule-upto" data-dug={dug}>
+        {dug.toLocaleString('en-AU')} of {leaves.toLocaleString('en-AU')} leaves dug by {past ? 'then' : 'its end'}
       </span>
     </p>
   );
@@ -171,7 +174,7 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
       {look.show === 'summary' && (
         <>
           <ByPeriod view={view} periods={periods} />
-          <GanttCard view={view} look={look} span={periodSpan(periods, pick)} hour={hour} />
+          <GanttCard view={view} look={look} span={past ? [hour, hour] : periodSpan(periods, pick)} hour={hour} />
           <section className="flex shrink-0 flex-col gap-1" style={{ height: Math.min(periods.labels.length * ROW + 52, 440) }} data-slot="schedule-periods">
             <h3 className="font-semibold">
               Every {PERIOD_WORDS[periods.what].toLowerCase()}
@@ -213,6 +216,9 @@ function Opening({ view, tasks, children }: { view: ScheduleResultsView; tasks: 
   );
 }
 
+/** More bars than this have no room for a number over each: it's in the tip. */
+const MOST_NUMBERED = 40;
+
 /** The run's waste as a bar a period, its number over each where they fit; a bar's click takes the date to its start. */
 function ByPeriod({ view, periods }: { view: ScheduleResultsView; periods: PeriodsView }) {
   const bars = useMemo(() => outputBars(view, periods), [view, periods]);
@@ -233,7 +239,7 @@ function ByPeriod({ view, periods }: { view: ScheduleResultsView; periods: Perio
         tooltip: tipAt((k) => `<b>${escaped(names[k] ?? '')}</b><br/>${fmt(bars.values[k] ?? 0, places)} ${bars.unit}`),
         xAxis: namesAxis(ink, names),
         yAxis: amountsAxis(ink, { label: { formatter: (v: number) => fmt(v, v > 0 && v < 10 ? 1 : 0) } }),
-        series: [{ type: 'bar', name: bars.what, data: bars.values, barMaxWidth: 64, barCategoryGap: '28%', itemStyle: { color: fill, borderRadius: [3, 3, 0, 0] }, label: { show: true, position: 'top', color: ink.words, fontSize: 12, formatter: (p: { value: number }) => (p.value > 0 ? fmt(p.value, places) : '') }, labelLayout: { hideOverlap: true } }],
+        series: [{ type: 'bar', name: bars.what, data: bars.values, barMaxWidth: 64, barCategoryGap: '28%', itemStyle: { color: fill, borderRadius: [3, 3, 0, 0] }, label: { show: bars.values.length <= MOST_NUMBERED, position: 'top', color: ink.words, fontSize: 12, formatter: (p: { value: number }) => (p.value > 0 ? fmt(p.value, places) : '') }, labelLayout: { hideOverlap: true } }],
       },
       { notMerge: true },
     );
@@ -634,7 +640,7 @@ function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView
     <Rows
       count={periods.labels.length}
       columns={columns}
-      target={pick}
+      target={pick < 0 ? null : pick}
       follow={follow}
       slot="schedule-period-rows"
       data={{ now: periods.labels[pick] ?? '' }}
@@ -660,7 +666,7 @@ function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView
         </>
       }
       row={(k) => (
-        <div className={rowClass(k === pick, k < pick)} style={{ gridTemplateColumns: columns }} onClick={() => goToHour(periods.edges[k])} title="Click: the date to its start" data-slot="schedule-period-row" data-now={k === pick ? 'yes' : 'no'}>
+        <div className={rowClass(k === pick, pick < 0 || k < pick)} style={{ gridTemplateColumns: columns }} onClick={() => goToHour(periods.edges[k])} title="Click: the date to its start" data-slot="schedule-period-row" data-now={k === pick ? 'yes' : 'no'}>
           <span>{periodWords(periods.labels[k])}</span>
           <span>{timeWords(periods.from[k])}</span>
           <span>{timeWords(periods.to[k])}</span>
