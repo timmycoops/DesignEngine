@@ -9,9 +9,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use zd_core::{AttrValue, Body, Object, ObjectId, Project, Table};
+use zd_core::{AttrValue, Body, ColumnValues, Object, ObjectId, Project, Table, TableColumn};
 
-use crate::table_calc::{self, CalcSaid};
+use crate::table_calc::{CalcSaid, Worked};
 use crate::table_grid::objects_table;
 
 /// What the Objects table's own is named, on the `tables` layer, when the first calculated column makes it; and the name
@@ -45,28 +45,18 @@ pub fn objects_table_with(project: &Project, ids: &[ObjectId], density: Option<&
 
 /// Each calculated column of the Objects table worked out on these objects, by name, a value an object (none where its
 /// formula stopped on it), and what each said where it stopped.
-pub fn calculated_values(project: &Project, ids: &[ObjectId]) -> (BTreeMap<String, Vec<Option<f64>>>, Vec<CalcSaid>) {
+pub fn calculated_values(project: &Project, ids: &[ObjectId]) -> (BTreeMap<String, TableColumn>, Vec<CalcSaid>) {
     let table = objects_table_with(project, ids, Some(OBJECTS_DENSITY));
-    let mut values = BTreeMap::new();
-    let mut said = Vec::new();
     let rows: Vec<usize> = (0..table.rows()).collect();
     let names = table.column("name");
     let label = |r: usize| match names.map(|c| &c.values) {
-        Some(zd_core::ColumnValues::Text(v)) => v[r].clone().unwrap_or_default(),
+        Some(ColumnValues::Text(v)) => v[r].clone().unwrap_or_default(),
         _ => format!("row {}", r + 1),
     };
-    for column in &table.calculated {
-        match table_calc::compile(&table, column, project) {
-            Ok(calc) => {
-                let (v, s) = table_calc::leaf_values(&table, &calc, &rows, &label);
-                if s.stopped > 0 {
-                    said.push(s);
-                }
-                values.insert(column.name.clone(), v);
-            }
-            Err(problems) => said.push(CalcSaid { column: column.name.clone(), stopped: ids.len(), first: problems.first().map(|p| p.message.clone()) }),
-        }
-    }
+    let worked = Worked::out(&table, &|_| true, &rows, &label, project);
+    let values = table.calculated.iter().filter_map(|c| worked.column(&c.name)).map(|c| (c.name.clone(), c.clone())).collect();
+    let refused = worked.refused.iter().map(|(name, why)| CalcSaid { column: name.clone(), stopped: ids.len(), first: Some(why.clone()) });
+    let said = worked.said.iter().cloned().chain(refused).collect();
     (values, said)
 }
 
@@ -85,10 +75,14 @@ pub fn blocks_with_calculated(project: &Project, blocks: &[ObjectId]) -> HashMap
         let mut attributes = object.attributes.clone();
         let mut took = false;
         for (name, v) in &values {
-            if let Some(x) = v[k]
+            let value = match &v.values {
+                ColumnValues::Number(v) => v[k].map(AttrValue::Number),
+                ColumnValues::Text(v) => v[k].clone().map(AttrValue::Text),
+            };
+            if let Some(value) = value
                 && !attributes.keys().any(|a| a.eq_ignore_ascii_case(name))
             {
-                attributes.insert(name.clone(), AttrValue::Number(x));
+                attributes.insert(name.clone(), value);
                 took = true;
             }
         }
@@ -110,18 +104,14 @@ pub fn with_calculated<'a>(project: &Project, blocks: &[ObjectId], get: &'a dyn 
 }
 
 /// The Objects table as a table script reads it (decision 10): a row a solid, its attributes and measures, and each
-/// calculated column worked out as a column of numbers.
+/// calculated column worked out as a column.
 pub fn objects_rows(project: &Project) -> Table {
     let ids = solids(project);
     let mut t = objects_table(project, &ids, Some(OBJECTS_DENSITY));
-    let units: BTreeMap<String, String> = match objects_own(project).map(|o| &o.body) {
-        Some(Body::Table(own)) => own.calculated.iter().map(|c| (c.name.clone(), c.unit.clone())).collect(),
-        _ => BTreeMap::new(),
-    };
     let (values, _) = calculated_values(project, &ids);
-    for (name, v) in values {
+    for (name, column) in values {
         if t.column(&name).is_none() {
-            t.columns.push(zd_core::TableColumn::number(&name, units.get(&name).map_or("", String::as_str), v));
+            t.columns.push(column);
         }
     }
     t

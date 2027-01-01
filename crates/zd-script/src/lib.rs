@@ -18,6 +18,8 @@ mod handles;
 pub mod library;
 pub mod help;
 mod checks;
+mod dates;
+mod looked_rows;
 mod lookups;
 mod tables;
 
@@ -35,7 +37,7 @@ use starlark::PrintHandler;
 
 pub use alloc::{Allocated, AllocationInput, Ends, MoveMade, NeighbourBlock, SplitMade};
 pub use handles::{Event, Placed};
-pub use lookups::Lookups;
+pub use lookups::{LookedUp, Lookups, RowsTable};
 pub use tables::{TableWork, add_up_from_words};
 
 /// How to write a formula, for the formula panel and for an AI asked to write one (decision 0077, 7d and 7e).
@@ -116,6 +118,19 @@ impl Declared {
     pub fn is_label(&self, name: &str) -> bool {
         self.labels.iter().any(|l| l == name)
     }
+}
+
+/// The names a formula reads of its unit by dot, `row.cost` or `row.above.cost`, each once in the order first read,
+/// whether a dataflow or a table has them or not (Table calculations plan, TC1): what says which other formulas a
+/// calculated column needs worked out first. A name only set isn't read; one in quotes, or worked out as it runs, isn't
+/// seen here.
+pub fn names_read(source: &str) -> Vec<String> {
+    check::signature(source).map_or_else(Vec::new, |(_, unit, _)| check::names_read(source, &unit))
+}
+
+/// What a formula calls its unit: `row` in `def formula(row, p):`. None where it defines no formula.
+pub fn unit_name(source: &str) -> Option<String> {
+    check::signature(source).map(|(_, unit, _)| unit).filter(|u| !u.is_empty())
 }
 
 /// Named values, shared between the units that have them (a section's add-ups, a parameter row's values).
@@ -210,6 +225,7 @@ const FILE: &str = "formula.star";
 fn globals() -> Globals {
     GlobalsBuilder::extended_by(&[LibraryExtension::StructType, LibraryExtension::Map, LibraryExtension::Filter, LibraryExtension::Print, LibraryExtension::Json])
         .with(library::library)
+        .with(dates::date_globals)
         .with(tables::table_globals)
         .with(checks::check_globals)
         .with(lookups::lookup_globals)

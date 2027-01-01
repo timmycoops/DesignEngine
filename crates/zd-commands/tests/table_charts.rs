@@ -315,6 +315,7 @@ fn a_chart_on_a_calculated_column_adds_up_by_its_rule() {
         script: "def formula(row):
     row.ash_plus = row.ash + 1
 ".into(),
+        words: false,
         rule: FieldRule::WeightedBy(WeightBy { field: "tonnes".into(), times: None }),
         parameters: Vec::new(),
         scripts: Vec::new(),

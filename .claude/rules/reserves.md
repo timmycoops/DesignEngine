@@ -47,7 +47,7 @@ Decisions: 0065 to 0075 and 0077 (workflows, reserves dataflow, working sections
   columns into objects' attributes or a table's entered columns, its report (`match_records`) shown first. A table's
   calculated columns (`CalculatedColumn`, `table_calc.rs`) are dataflow formulas on a row, `def formula(row, p):`,
   kept as scripts and worked out by `grid_with`, a group from its inputs or its rows by a rule; `table.calculate` puts
-  one on. A `Script` object is Starlark loaded by name, `load("name", "f")`; a dataflow and a calculated column keep
+  one on. One reads others, words and dates, and looks up any table with `on=` a date (0150): every reader works them through `table_calc::Worked`, in the order `calc_order.rs` finds, never its own loop; what each looks up is bound by `table_calc::bound` (`calc_lookups.rs`), and a formula typed as one line is written out there and shown as the line again by `panels/calcFormula.ts`. A `Script` object is Starlark loaded by name, `load("name", "f")`; a dataflow and a calculated column keep
   the ids of the scripts they load (`bind_loads` on save), so a run reads and records their revisions. A table script,
   `def run(t, p):`, works on a whole table through Rust calls (`t.group`, `t.where`, `t.join`, `t.total`,
   `zd_script::TableWork`, `GridWork`): as a task, `table.script` (a new table, or entered columns on its own rows), or

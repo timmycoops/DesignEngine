@@ -134,7 +134,7 @@ impl Command for SaveScript {
 }
 
 /// Parameter tables by the names scripts look them up by.
-pub type NamedTables = Vec<(String, Arc<zd_core::ParameterTable>)>;
+pub type NamedTables = Vec<(String, zd_script::LookedUp)>;
 
 /// The parameter tables `sources` look up by name (the Build Plan's "Schedule quantities plan", decision 1): their ids,
 /// in the order first named, and the tables by name for the script. A name no parameter table of the project has is
@@ -157,12 +157,12 @@ pub fn bind_lookups<'a>(objects: impl IntoIterator<Item = &'a Arc<Object>>, sour
             return Err(format!("can't look up {name}: the project has no parameter table of that name"));
         };
         ids.push(id);
-        named.push((name, t.clone()));
+        named.push((name, t.clone().into()));
     }
     Ok((ids, named))
 }
 
-/// The parameter tables a dataflow or calculated column looks up, read by id: each by its name, for the script. One since
+/// The parameter tables a dataflow looks up, read by id: each by its name, for the script. One since
 /// deleted is said.
 pub fn lookups_by_id(get: &dyn Fn(ObjectId) -> Option<Arc<Object>>, ids: &[ObjectId], names: &[String]) -> Result<NamedTables, String> {
     let mut out = Vec::with_capacity(ids.len());
@@ -174,7 +174,7 @@ pub fn lookups_by_id(get: &dyn Fn(ObjectId) -> Option<Arc<Object>>, ids: &[Objec
         let Body::ParameterTable(t) = &object.body else { return Err(format!("{} isn't a parameter table", object.name)) };
         // The name the script looks it up by (Table setup plan, decision 4), so a table renamed since is still read.
         let name = names.get(i).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| object.name.clone());
-        out.push((name, t.clone()));
+        out.push((name, t.clone().into()));
     }
     Ok(out)
 }

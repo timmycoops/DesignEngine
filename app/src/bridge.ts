@@ -831,6 +831,8 @@ export interface CalculatedColumn {
   name: string;
   unit?: string;
   script: string;
+  /** Whether it gives words (a stage, a date) rather than a number (decision 0150). */
+  words?: boolean;
   /** How it adds up over a group (decision 6, the Nodes and fields plan's one rule): worked out again from the group's
    * own inputs, or its rows' values by a rule. */
   rule: FieldRule;
@@ -838,17 +840,23 @@ export interface CalculatedColumn {
   parameters?: string[];
 }
 
-/** A calculated column checked against its table: each problem on its line, and the names it may use (no values). */
+/** A calculated column checked against its table: each problem on its line as typed, the names it may use (no values),
+ * those of them that are formulas, and whether it gives words, found by trying it (null where it gave nothing). */
 export interface CalcCheck {
   problems: { message: string; line: number | null }[];
-  names: { fields: [string, string][]; labels: string[]; parameters: [string, string, boolean][] };
+  names: { fields: [string, string][]; labels: string[]; parameters: [string, string, boolean][]; calculated: string[] };
+  gives_words: boolean | null;
 }
 
-/** `object` null: the Objects table (Table setup plan, decision 9). */
-export const calcCheck = (object: string | null, column: CalculatedColumn) => invoke<CalcCheck>('calc_check', { object, column });
-/** A calculated column traced on one row of its table, line by line; nothing kept. */
-/** On the Objects table (`object` null), traced on `solid`'s row. */
-export const calcTrace = (object: string | null, column: CalculatedColumn, row: number, label: string, solid: string | null = null) => invoke<FormulaTrace>('calc_trace', { object, column, row, label, solid });
+/** What a formula is traced on: a row of its table, or a group of the grid as it's shown (decision 0150). */
+export type TraceOn = { row: number } | { when: Record<string, string>; group: string[]; path: string[] };
+
+/** `object` null: the Objects table (Table setup plan, decision 9). `replaces`: the name it had before this edit. */
+export const calcCheck = (object: string | null, column: CalculatedColumn, replaces: string | null = null) => invoke<CalcCheck>('calc_check', { object, column, replaces });
+/** A calculated column traced on one row of its table, or a group of them, line by line; nothing kept. On the Objects
+ * table (`object` null), traced on `solid`'s row. */
+export const calcTrace = (object: string | null, column: CalculatedColumn, on: TraceOn, label: string, solid: string | null = null, replaces: string | null = null) =>
+  invoke<FormulaTrace>('calc_trace', { object, column, replaces, on, label, solid });
 /** The parameter tables a reserves table's dataflow reads, by id and name. */
 export const calcParameters = (object: string | null) => invoke<[string, string][]>('calc_parameters', { object });
 
@@ -4024,7 +4032,7 @@ export const tableSetupView = (table: string) => invoke<SetupView>('table_setup_
 /** The Objects table's calculated columns (Table setup plan, decision 9) worked out on these objects: a value each. */
 export interface ObjectsCalculated {
   columns: CalculatedColumn[];
-  values: (number | null)[][];
+  values: (number | string | null)[][];
   said: { column: string; stopped: number; first: string | null }[];
 }
 export const objectsCalculated = (objects: string[]) => invoke<ObjectsCalculated>('objects_calculated', { objects });
@@ -4283,6 +4291,8 @@ export interface BenchConfig {
   fields: string | null;
   /** With `--library <project.zdp>`, the Tables side's tables and library driven (Recipe and library plan, 2b). */
   library: string | null;
+  /** With `--formulas <project.zdp>`, a table's formulas typed, read and worked through (Table calculations plan, TC1). */
+  formulas: string | null;
   /** With `--ranges <project.zdp>`, a table's ranges driven (Ranges plan, 3b). */
   ranges: string | null;
   /** With `--analyse <project.zdp>`, a table's Analyse tab driven (Build a table plan, 3b). */

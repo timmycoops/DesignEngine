@@ -89,7 +89,9 @@ pub fn recipe_of(project: &Project, table: &Table) -> RecipeRefs {
         }
     }
     for c in &table.calculated {
-        for &t in c.parameters.iter().chain(&c.lookups) {
+        // A table of rows it looks up is the project's data, not part of the recipe.
+        let data = |id: &ObjectId| matches!(project.object(*id).map(|o| &o.body), Some(crate::Body::Table(_)));
+        for &t in c.parameters.iter().chain(&c.lookups).filter(|id| !data(id)) {
             push(&mut r.tables, t);
         }
     }

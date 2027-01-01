@@ -46,8 +46,11 @@ export interface ScriptNames {
   columns?: ScriptName[];
   /** The project's scripts, for `load("…")`. */
   scripts?: string[];
-  /** The project's parameter tables, for `lookup("…", "…", key=…)` (Schedule quantities plan, decision 1). */
-  tables?: { name: string; columns: ScriptName[]; filters: string[] }[];
+  /** What a formula typed as one line, with no `def`, calls its row (decision 0150). */
+  row?: string;
+  /** The tables `lookup("…", "…", key=…)` reads: parameter tables (Schedule quantities plan, decision 1), and for a
+   * calculated column any table, its `filters` what it's matched on (decision 0150). */
+  tables?: { name: string; columns: ScriptName[]; filters: string[]; rows?: boolean }[];
   calls?: ScriptCalls | null;
 }
 
@@ -71,12 +74,13 @@ export function scriptCompletions(names: () => ScriptNames) {
     const n = names();
     const line = ctx.state.doc.lineAt(ctx.pos);
     const before = line.text.slice(0, ctx.pos - line.from);
-    const { handle, p } = handles(ctx.state.doc.toString(), n.kind);
+    const written = handles(ctx.state.doc.toString(), n.kind);
+    const { handle, p } = written.handle === null && n.row ? { handle: n.row, p: 'p' } : written;
     const calls = n.calls;
 
     // lookup("…"): the project's parameter tables; then the table's columns; then the keys it filters on.
     let m = /(?:lookup|interpolate)\(\s*"([^"]*)$/.exec(before);
-    if (m) return { from: ctx.pos - m[1].length, options: (n.tables ?? []).map((t) => ({ label: t.name, type: 'namespace', detail: 'parameter table', info: `columns: ${t.columns.map((c) => c.name).join(', ') || 'none'}\nfilters: ${t.filters.join(', ') || 'none'}` })), validFor: /^[^"]*$/ };
+    if (m) return { from: ctx.pos - m[1].length, options: (n.tables ?? []).map((t) => ({ label: t.name, type: 'namespace', detail: t.rows ? 'table' : 'parameter table', info: `columns: ${t.columns.map((c) => c.name).join(', ') || 'none'}\n${t.rows ? 'matched on' : 'filters'}: ${t.filters.join(', ') || 'none'}` })), validFor: /^[^"]*$/ };
     // interpolate("…", value, x="…", y="…"): the curve's columns; then its keys, x=, y= and ends=.
     m = /interpolate\(\s*"([^"]+)"[^()]*\b[xy]\s*=\s*"([^"]*)$/.exec(before);
     if (m) {
@@ -96,7 +100,7 @@ export function scriptCompletions(names: () => ScriptNames) {
     m = /lookup\(\s*"([^"]+)"\s*,\s*"[^"]*"\s*(?:,[^()]*)?,\s*(\w*)$/.exec(before);
     if (m) {
       const t = (n.tables ?? []).find((x) => x.name === m![1]);
-      if (t) return { from: ctx.pos - m[2].length, options: [...t.filters.map((f) => ({ label: `${f}=`, type: 'variable', detail: 'key' })), { label: 'default=', type: 'keyword', detail: 'where no row fits' }], validFor: /^\w*=?$/ };
+      if (t) return { from: ctx.pos - m[2].length, options: [...t.filters.map((f) => ({ label: `${f}=`, type: 'variable', detail: 'key' })), { label: 'on=', type: 'keyword', detail: 'the row in force that day' }, { label: 'default=', type: 'keyword', detail: 'where no row fits' }], validFor: /^\w*=?$/ };
     }
     // check(…) and required(…) in a table script (decision 0101, workstream 3): a column's name in quotes is the table's;
     // after a comma, their own words.

@@ -116,6 +116,30 @@ pub fn names_in_quotes(script: &str, column: &str) -> bool {
     quoted(column).iter().any(|q| script.contains(q.as_str()))
 }
 
+/// Whether a formula reads a column of its own row in quotes: `row["ROM ratio"]`, `row.above["cost"]` or
+/// `getattr(row, "cost", 0)`. Not where it's only set, nor a name in quotes that's another thing's (a lookup's column).
+pub(crate) fn read_in_quotes(script: &str, column: &str) -> bool {
+    let Some(row) = zd_script::unit_name(script) else { return false };
+    let code: String = script.lines().map(without_comment).collect::<Vec<_>>().join("\n");
+    // The name just before: the row, or a part of it (`row.above`).
+    let its_own = |before: &str| {
+        let at = before.rfind(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.'))).map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
+        before[at..].strip_prefix(row.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    quoted(column).iter().any(|q| {
+        code.match_indices(q.as_str()).any(|(at, w)| {
+            let (before, after) = (code[..at].trim_end(), code[at + w.len()..].trim_start());
+            if let Some(before) = before.strip_suffix('[') {
+                let set = after.strip_prefix(']').is_some_and(|a| a.trim_start().starts_with('=') && !a.trim_start().starts_with("=="));
+                return its_own(before.trim_end()) && !set;
+            }
+            let Some(before) = before.strip_suffix(',') else { return false };
+            let asked = before.trim_end();
+            its_own(asked) && ["getattr", "hasattr"].iter().any(|f| asked.rfind('(').is_some_and(|open| asked[..open].trim_end().ends_with(f)))
+        })
+    })
+}
+
 /// Whether a formula may read a column of its row that its source doesn't name: by a name worked out as it runs
 /// (`row[name]`, `getattr(row, name)`), or in a function its row is handed to. It's then given every column: one it isn't
 /// given reads as empty, and nothing would say so.
@@ -245,7 +269,12 @@ pub fn run_in_batches(formula: &Formula, input: &ColumnInput) -> (Vec<UnitSets>,
 /// Where a formula stopped, as a note says it: the row's or object's label, the line and why.
 pub fn stopped_words(label: &str, p: &Problem) -> String {
     let at = p.line.map_or(String::new(), |l| format!("line {l}: "));
-    format!("{label} ({at}{})", p.message)
+    format!("{label} ({at}{})", in_words(&p.message))
+}
+
+/// Why a formula stopped, with Starlark's word for a blank cell put in a planner's.
+pub fn in_words(message: &str) -> String {
+    if message.contains("`NoneType`") { "something it reads is blank there: write (row.x or 0) to take a blank as 0".into() } else { message.to_string() }
 }
 
 #[cfg(test)]

@@ -229,7 +229,7 @@ fn model_with(project: &zd_core::Project, table: &Table, heights: &[Option<[f64;
         name: c.name.clone(),
         unit: c.unit.clone(),
         kind: zd_core::ColumnKind::Calculated,
-        text: false,
+        text: c.words,
         rule: Some(c.rule.clone()),
         basis: None,
         needs_basis: false,

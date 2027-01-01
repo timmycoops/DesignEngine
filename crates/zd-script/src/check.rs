@@ -156,6 +156,11 @@ pub(crate) fn signature_of(source: &str, function: &str) -> Option<(usize, Strin
 /// reading it; `+=` reads it first. Labels, block attributes and parameters aren't fields; a name worked out as it runs
 /// (`unit.above[m]`) can't be read off the source.
 pub(crate) fn fields_read(source: &str, declared: &Declared, unit: &str) -> Vec<String> {
+    names_read(source, unit).into_iter().filter(|n| declared.is_field(n)).collect()
+}
+
+/// As [`fields_read`], every name read by dot, a field of the dataflow or not.
+pub(crate) fn names_read(source: &str, unit: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for c in chains(source) {
         let [head, rest @ ..] = c.parts.as_slice() else { continue };
@@ -168,7 +173,7 @@ pub(crate) fn fields_read(source: &str, declared: &Declared, unit: &str) -> Vec<
             [name, ..] => name,
             [] => continue,
         };
-        if declared.is_field(name) && !out.contains(name) {
+        if !out.contains(name) {
             out.push(name.clone());
         }
     }

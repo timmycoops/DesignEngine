@@ -1,7 +1,7 @@
 import { BarChart3, Bookmark, CircleAlert, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Filter, Focus, FolderInput, Footprints, GitCompare, Grid3x3, Keyboard, Layers, ListChecks, ListTree, MousePointerSquareDashed, Plus, Scale, Settings2, SlidersHorizontal, Table2, Undo2, Workflow, X } from 'lucide-react';
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ReservesBalance } from './ReservesBalanceView';
-import { type Breakdown, type CalculatedColumn, type ChangedSince, type ColourBy, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList } from '@/bridge';
+import { type Breakdown, type CalculatedColumn, type ChangedSince, type ColourBy, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList, type TraceOn } from '@/bridge';
 import { type When, whenText } from '@/filters';
 import { CellInput, Check, Choice, FilterInput, GroupBy, type Menu, type MenuLine, ObjectMenu, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select, TextInput, ok, warning } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
@@ -160,8 +160,9 @@ export function ReservesTable({
     take();
     return onFieldsAsk(take);
   }, [tableId]);
-  /** The leaf picked in the grid, by its row: what a calculated column's formula runs on. */
-  const [pickedRow, setPickedRow] = useState<{ row: number; label: string } | null>(null);
+  /** The row picked in the grid, a leaf or a group as it's filtered and grouped: what a calculated column's formula is
+   * worked through on. */
+  const [pickedRow, setPickedRow] = useState<{ on: TraceOn; label: string } | null>(null);
   /**
    * What's on screen alone, and what to put back: the table's layers (Show), or a node's solids (Isolate its solids) with
    * what it hid or showed. One at a time: a press of either puts the last back first.
@@ -392,12 +393,13 @@ export function ReservesTable({
   const groupIsLevels = groupBy.every((g, i) => levelsNow[i] === g);
   const pickRow = (r: GridRow) => {
     setSaid(null);
+    if (r.kind !== 'leaf') setPickedRow({ on: { when, group: groupBy, path: r.path }, label: r.path.filter((w) => w).join(' › ') || 'the whole table' });
     if (table && breakdown) pickNode(table.id, breakdown.levels, r.kind === 'leaf' && r.words ? r.words : groupIsLevels ? r.path : []);
     if (r.kind === 'leaf' && r.words) {
       setNode(r.words);
       setOpen([]);
       setLeaf(r.words);
-      if (r.row !== null) setPickedRow({ row: r.row, label: r.words.filter((w) => w).join(' ') });
+      if (r.row !== null) setPickedRow({ on: { row: r.row }, label: r.words.filter((w) => w).join(' ') });
     } else if (groupIsLevels) {
       setNode(r.path);
       setOpen([]);
@@ -1384,7 +1386,7 @@ export function ReservesTable({
             <CalculatedEditor
               key={calcOpen.editing?.name ?? '+'}
               table={table.id}
-              numbers={(grid?.every ?? []).filter((c) => !c.text && c.kind !== 'calculated').map((c) => c.name)}
+              numbers={(grid?.every ?? []).filter((c) => !c.text && (c.kind !== 'calculated' || c.rule?.by === 'sum')).map((c) => c.name)}
               editing={calcOpen.editing}
               picked={pickedRow}
               onClose={() => setCalcOpen(null)}

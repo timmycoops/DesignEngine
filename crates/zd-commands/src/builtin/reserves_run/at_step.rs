@@ -457,7 +457,7 @@ fn first_changed(was: &Prepared, now: &Prepared, asked: &[BTreeSet<String>]) -> 
         .named
         .iter()
         .zip(&now.declared.lookups.named)
-        .filter(|((na, a), (nb, b))| na != nb || (!Arc::ptr_eq(a, b) && a != b))
+        .filter(|((na, a), (nb, b))| na != nb || a != b)
         .map(|((name, _), _)| name.as_str())
         .collect();
     if was.declared.lookups.named.len() != now.declared.lookups.named.len() {

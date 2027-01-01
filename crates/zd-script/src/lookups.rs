@@ -19,18 +19,45 @@ use starlark_derive::{starlark_module, starlark_value};
 use zd_core::{AttrValue, Attributes, Graded, GradedKey, ParamValue, ParameterTable};
 
 use crate::handles::{Event, to_starlark};
+use crate::looked_rows::{On, parameter_on};
+pub use crate::looked_rows::RowsTable;
 use crate::ScriptValue;
 
-/// The parameter tables a script may look up: its own, read in order by `p.at`, and those it names, by name.
+/// The tables a script may look up: its own parameter tables, read in order by `p.at`, and those it names, by name.
 #[derive(Debug, Clone, Default)]
 pub struct Lookups {
     pub own: Vec<Arc<ParameterTable>>,
-    pub named: Vec<(String, Arc<ParameterTable>)>,
+    pub named: Vec<(String, LookedUp)>,
+}
+
+/// A table looked up by name: a parameter table's rows are rules, the first that fits taken; any other table's are
+/// things, found by their own words (Table calculations plan, TC1).
+#[derive(Debug, Clone)]
+pub enum LookedUp {
+    Parameters(Arc<ParameterTable>),
+    Rows(Arc<RowsTable>),
+}
+
+/// The same table, or one of the same rows.
+impl PartialEq for LookedUp {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (LookedUp::Parameters(a), LookedUp::Parameters(b)) => Arc::ptr_eq(a, b) || a == b,
+            (LookedUp::Rows(a), LookedUp::Rows(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl From<Arc<ParameterTable>> for LookedUp {
+    fn from(t: Arc<ParameterTable>) -> Self {
+        LookedUp::Parameters(t)
+    }
 }
 
 impl Lookups {
     /// A named table, its name as written, else case aside.
-    fn named(&self, name: &str) -> Option<&(String, Arc<ParameterTable>)> {
+    fn named(&self, name: &str) -> Option<&(String, LookedUp)> {
         self.named.iter().find(|(n, _)| n == name).or_else(|| self.named.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)))
     }
 }
@@ -205,10 +232,13 @@ fn record_keys<'v>(name: &str, table: &ParameterTable, record: Value<'v>, given:
 
 #[starlark_module]
 pub(crate) fn lookup_globals(builder: &mut GlobalsBuilder) {
-    /// A parameter table's value by its name and the keys given: `lookup("Rates", "bcm_per_hour", equipment="DL1",
-    /// bench_height=unit.thickness)`. The first row that fits every key it filters on; `default=` where none does. A
-    /// row or unit passed after the column gives every key the table filters on from its own values (0122, D2b):
-    /// `lookup("Area settings", "lag_days", row)`; keys given by name win.
+    /// A table's value by its name and the keys given: `lookup("Rates", "bcm_per_hour", equipment="DL1",
+    /// bench_height=unit.thickness)`. Of a parameter table, the first row that fits every key it filters on; of any other
+    /// table a calculated column names, the rows whose own cells are the keys, refused where they don't agree (Table
+    /// calculations plan, TC1). `default=` where none does. A row or unit passed after the column gives every key the
+    /// table is matched on from its own values (0122, D2b): `lookup("Area settings", "lag_days", row)`; keys given by
+    /// name win. `on=` a date reads the row in force that day, its dates in `from`, `date` or `start`, or the column
+    /// `dated=` names.
     fn lookup<'v>(
         table: &str,
         column: &str,
@@ -218,55 +248,118 @@ pub(crate) fn lookup_globals(builder: &mut GlobalsBuilder) {
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let run = lookups_of(eval).ok_or_else(|| anyhow::anyhow!("lookup reads the parameter tables of a dataflow, a calculated column or a table script"))?;
-        let Some((name, t)) = run.lookups.named(table) else {
+        let Some((name, looked)) = run.lookups.named(table) else {
             let named: Vec<&str> = run.lookups.named.iter().map(|(n, _)| n.as_str()).collect();
             anyhow::bail!(
                 "no parameter table named {table} is looked up here{}: name it in quotes, lookup(\"{table}\", …), and save, so it's found by name",
                 if named.is_empty() { String::new() } else { format!(" (it looks up {})", named.join(", ")) }
             );
         };
+        let log = run.log.clone();
+        let note = |what: String, value: ScriptValue| {
+            if let Some(log) = &log {
+                log.lock().expect("trace log").push(Event::Read { what, value });
+            }
+        };
+        let (has_column, matched_on) = match looked {
+            LookedUp::Parameters(t) => (t.column(column).is_some(), t.filters.clone()),
+            LookedUp::Rows(t) => (t.has(column), t.matched_on()),
+        };
+        // `on` and `dated` are keys as any other where the table is matched on a column of that name.
         let mut pairs = keys.entries;
+        let is_key = |k: &str| matched_on.iter().any(|f| f.eq_ignore_ascii_case(k)) || matches!(looked, LookedUp::Rows(t) if t.has(k));
+        let mut take = |k: &str| (!is_key(k)).then(|| pairs.iter().position(|(n, _)| n == k)).flatten().map(|at| pairs.remove(at).1);
+        let dated = match take("dated") {
+            None => None,
+            Some(v) => Some(v.unpack_str().ok_or_else(|| anyhow::anyhow!("dated= names the column that holds the dates, in quotes, not {}", v.to_repr()))?.to_string()),
+        };
+        let on = match take("on") {
+            None if dated.is_some() => anyhow::bail!("dated= says which column holds the dates: give the day too, on="),
+            None => None,
+            // No date, so no row is in force: the default's place, as where no row fits.
+            Some(v) if v.is_none() && has_column && matches!(default, NoneOr::Other(_)) => {
+                let NoneOr::Other(d) = default else { unreachable!("matched above") };
+                note(format!("lookup {name}: {column} (no date), its default"), ScriptValue::Text(d.to_repr()));
+                return Ok(d);
+            }
+            Some(v) => Some(On { at: crate::dates::read_on(v)?, words: v.unpack_str().unwrap_or_default().trim().to_string(), dated }),
+        };
         if let NoneOr::Other(record) = record {
-            pairs.extend(record_keys(name, t, record, &pairs, eval.heap())?);
+            pairs.extend(match looked {
+                LookedUp::Parameters(t) => record_keys(name, t, record, &pairs, eval.heap())?,
+                LookedUp::Rows(t) => row_keys(name, &t.matched_on(), record, &pairs, eval.heap())?,
+            });
         }
         let (keys, graded) = split_keys(&pairs)?;
-        let log = run.log.clone();
         if !graded.is_empty() {
+            let LookedUp::Parameters(t) = looked else {
+                anyhow::bail!("{name} is a table of rows: nearest and between read a parameter table");
+            };
+            if on.is_some() {
+                anyhow::bail!("on= and a key read nearest or between can't be asked together of {name}");
+            }
             let read: Result<zd_core::OnGrid, String> = match t.column(column) {
                 None => Err(look_up(name, t, column, &keys).expect_err("a column the table hasn't")),
                 Some(_) => t.read_graded(&keys, &graded, column, zd_core::CurveEnds::Refuse).map_err(|why| format!("{name}: {why} ({})", all_keys_words(&keys, &graded))),
             };
             return match read {
                 Ok(on) => {
-                    if let Some(log) = &log {
-                        log.lock().expect("trace log").push(Event::Read { what: format!("lookup {name} {}: {column} ({})", rows_words(&on.rows), all_keys_words(&keys, &graded)), value: ScriptValue::Number(on.value) });
-                    }
+                    note(format!("lookup {name} {}: {column} ({})", rows_words(&on.rows), all_keys_words(&keys, &graded)), ScriptValue::Number(on.value));
                     Ok(eval.heap().alloc(on.value))
                 }
                 Err(why) => match default {
-                    NoneOr::Other(d) if t.column(column).is_some() => Ok(d),
+                    NoneOr::Other(d) if has_column => Ok(d),
                     _ => Err(anyhow::anyhow!(why)),
                 },
             };
         }
-        match look_up(name, t, column, &keys) {
+        let asked = match &on {
+            None => keys_words(&keys),
+            Some(on) if keys.is_empty() => format!("on {}", on.words),
+            Some(on) => format!("{}, on {}", keys_words(&keys), on.words),
+        };
+        let found = match (looked, &on) {
+            (LookedUp::Parameters(t), None) => look_up(name, t, column, &keys),
+            (LookedUp::Parameters(t), Some(_)) if t.column(column).is_none() => look_up(name, t, column, &keys),
+            (LookedUp::Parameters(t), Some(on)) => parameter_on(name, t, column, &keys, on),
+            (LookedUp::Rows(t), on) => t.look_up(name, column, &keys, on.as_ref()),
+        };
+        match found {
             Ok((row, value)) => {
-                if let Some(log) = &log {
-                    log.lock().expect("trace log").push(Event::Read { what: format!("lookup {name} row {}: {column} ({})", row + 1, keys_words(&keys)), value: value.clone() });
-                }
+                note(format!("lookup {name} row {}: {column} ({asked})", row + 1), value.clone());
                 Ok(to_starlark(&value, eval.heap()))
             }
+            // Only for a row that isn't there: a date that can't be read, or rows that don't agree, are said.
             Err(why) => match default {
-                NoneOr::Other(d) if t.column(column).is_some() => {
-                    if let Some(log) = &log {
-                        log.lock().expect("trace log").push(Event::Read { what: format!("lookup {name}: {column} ({}), its default", keys_words(&keys)), value: ScriptValue::Text(d.to_repr()) });
-                    }
+                NoneOr::Other(d) if has_column && why.starts_with("no row of ") => {
+                    note(format!("lookup {name}: {column} ({asked}), its default"), ScriptValue::Text(d.to_repr()));
                     Ok(d)
                 }
                 _ => Err(anyhow::anyhow!(why)),
             },
         }
     }
+}
+
+/// The keys a row handed over whole gives a table of rows: each of its levels the row has a value of, none given by name.
+fn row_keys<'v>(name: &str, matched_on: &[String], record: Value<'v>, given: &[(String, Value<'v>)], heap: starlark::values::Heap<'v>) -> anyhow::Result<Vec<(String, Value<'v>)>> {
+    if record.is_none() {
+        return Ok(Vec::new());
+    }
+    let names = record.dir_attr();
+    let mut out = Vec::new();
+    for level in matched_on.iter().filter(|l| !given.iter().any(|(k, _)| k.eq_ignore_ascii_case(l))) {
+        if let Some(attr) = names.iter().find(|n| *n == level).or_else(|| names.iter().find(|n| n.eq_ignore_ascii_case(level)))
+            && let Ok(Some(v)) = record.get_attr(attr, heap)
+            && !v.is_none()
+        {
+            out.push((level.clone(), v));
+        }
+    }
+    if out.is_empty() && given.is_empty() {
+        anyhow::bail!("the row has none of what {name} is matched on ({}): give the keys by name", matched_on.join(", "));
+    }
+    Ok(out)
 }
 
 /// A curve read in a script (Schedule quantities plan, decision 2): `interpolate("Yield curve", unit.ash, x="ash",
@@ -284,8 +377,11 @@ pub(crate) fn curve_globals(builder: &mut GlobalsBuilder) {
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<f64> {
         let run = lookups_of(eval).ok_or_else(|| anyhow::anyhow!("interpolate reads the parameter tables of a dataflow, a calculated column or a table script"))?;
-        let Some((name, t)) = run.lookups.named(table) else {
+        let Some((name, looked)) = run.lookups.named(table) else {
             anyhow::bail!("no parameter table named {table} is read here: name it in quotes, interpolate(\"{table}\", …), and save, so it's found by name");
+        };
+        let LookedUp::Parameters(t) = looked else {
+            anyhow::bail!("{name} is a table of rows: a curve is read off a parameter table");
         };
         let ends = match ends {
             "refuse" => zd_core::CurveEnds::Refuse,
@@ -363,7 +459,7 @@ mod tests {
     #[test]
     fn a_rate_is_looked_up_by_a_worked_value() {
         let script = "def formula(unit):\n    unit.rate = lookup(\"Rates\", \"bcm_per_hour\", equipment=\"DL1\", bench_height=unit.thickness)\n    unit.hours = unit.volume / unit.rate\n";
-        let f = Formula::compile(script, names(Lookups { own: Vec::new(), named: vec![("Rates".into(), rates())] })).unwrap();
+        let f = Formula::compile(script, names(Lookups { own: Vec::new(), named: vec![("Rates".into(), rates().into())] })).unwrap();
         let ran = f.run(&unit(48_000.0, 12.0), &[0]).unwrap();
         assert_eq!(number(ran[0].get("rate")), 2_400.0);
         assert_eq!(number(ran[0].get("hours")), 20.0);
@@ -376,7 +472,7 @@ mod tests {
     /// a table not looked up here, are said too.
     #[test]
     fn a_lookup_no_row_gives_is_said_or_takes_its_default() {
-        let lookups = || Lookups { own: Vec::new(), named: vec![("Rates".into(), rates())] };
+        let lookups = || Lookups { own: Vec::new(), named: vec![("Rates".into(), rates().into())] };
         let stops = |script: &str| Formula::compile(script, names(lookups())).unwrap().run(&unit(1.0, 20.0), &[0]).unwrap_err().message;
         let why = stops("def formula(unit):\n    unit.rate = lookup(\"Rates\", \"bcm_per_hour\", equipment=\"DL1\", bench_height=unit.thickness)\n");
         assert_eq!(why, "no row of Rates gives bcm_per_hour for bench_height 20, equipment DL1");
@@ -407,7 +503,7 @@ mod tests {
     #[test]
     fn a_factor_is_looked_up_nearest_on_one_key_and_between_on_another() {
         let factors = Arc::new(ParameterTable::from_csv("when method,dip (deg),zone_thickness (m),dragline\n2 zone,5,20,0.5\n2 zone,5,30,0.6\n2 zone,15,20,0.4\n2 zone,15,30,0.55\n").unwrap());
-        let lookups = || Lookups { own: vec![factors.clone()], named: vec![("Dragline factors".into(), factors.clone())] };
+        let lookups = || Lookups { own: vec![factors.clone()], named: vec![("Dragline factors".into(), factors.clone().into())] };
         let script = "def formula(unit):\n    unit.rate = lookup(\"Dragline factors\", \"dragline\", method=\"2 zone\", dip=nearest(12), zone_thickness=between(unit.thickness))\n";
         let f = Formula::compile(script, names(lookups())).unwrap();
         let got = number(f.run(&unit(1.0, 24.0), &[0]).unwrap()[0].get("rate"));

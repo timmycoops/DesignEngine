@@ -146,7 +146,7 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
   }, [key, ownRevision]);
   const calcOf = useMemo(() => {
     const at = new Map((calc?.ids ?? []).map((id, k) => [id, k]));
-    return (id: string, column: number): number | null => {
+    return (id: string, column: number): number | string | null => {
       const k = at.get(id);
       return k === undefined ? null : (calc?.of.values[column]?.[k] ?? null);
     };
@@ -248,7 +248,7 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
       // The Objects table's calculated columns (decision 9): worked out, read only, ƒ in the head to open the formula.
       ...(kind === 'solid'
         ? calcColumns.map((cc, k) =>
-            helper.accessor((r) => calcOf(r.id, k) ?? Number.NEGATIVE_INFINITY, {
+            helper.accessor((r) => calcOf(r.id, k) ?? (cc.words ? '' : Number.NEGATIVE_INFINITY), {
               id: `c:${cc.name}`,
               header: () => (
                 <button type="button" className="italic hover:underline" title={`${cc.name}: calculated on each solid's row, never stored; open its formula`} onClick={() => setCalcOpen({ editing: cc })}>
@@ -257,7 +257,7 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
               ),
               cell: (c) => {
                 const v = calcOf(c.row.original.id, k);
-                return <span className="block text-right italic tabular-nums">{v === null ? '' : fmt(v, 3)}</span>;
+                return typeof v === 'string' ? <span className="block italic">{v}</span> : <span className="block text-right italic tabular-nums">{v === null ? '' : fmt(v, 3)}</span>;
               },
             }),
           )
@@ -271,7 +271,7 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
   const pickedSolid = useMemo(() => {
     const id = selection[selection.length - 1];
     const r = id ? rows.find((x) => x.id === id) : undefined;
-    return r ? { row: 0, label: r.name, solid: r.id } : null;
+    return r ? { on: { row: 0 }, label: r.name, solid: r.id } : null;
   }, [selection, rows]);
 
   const deleteShown = async () => {

@@ -1344,7 +1344,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
     let scheduled = s.table.and_then(table_named);
     let table = scheduled.as_ref().map(|(name, t)| {
         let levels = zd_core::leaves::levels(t);
-        let calculated = t.calculated.iter().map(|c| ScheduledField { name: c.name.clone(), unit: c.unit.clone(), calculated: true });
+        let calculated = t.calculated.iter().filter(|c| !c.words).map(|c| ScheduledField { name: c.name.clone(), unit: c.unit.clone(), calculated: true });
         ScheduledView {
             id: s.table.expect("found"),
             name: name.clone(),

@@ -290,6 +290,7 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
             script: "def formula(row):
     row.ash_doubled = row.ash * 2
 ".into(),
+            words: false,
             rule: zd_core::FieldRule::WeightedBy(zd_core::WeightBy::field("volume")),
             parameters: vec![],
             scripts: vec![],

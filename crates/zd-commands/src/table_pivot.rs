@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use zd_core::{ColumnValues, FieldRule, Table};
 
 use crate::reserves_view::{add_up_column, children_of, levels, rows_fitting};
-use crate::table_calc::{self, ParameterLookup};
+use crate::table_calc::{ParameterLookup, Worked};
 
 /// What to pivot: the node whose leaves go in (empty for every leaf), the level down the page, the level across, the
 /// field, and the filter (decision 0088) the leaves must fit.
@@ -117,7 +117,7 @@ pub fn pivot_with(table: &Table, ask: &PivotAsk, lookup: ParameterLookup<'_>) ->
 struct FieldValue<'a> {
     unit: String,
     rule: Option<FieldRule>,
-    calc: Option<(table_calc::Calc<'a>, Vec<Option<f64>>)>,
+    worked: Option<Worked<'a>>,
     name: String,
     said: Vec<String>,
 }
@@ -131,21 +131,22 @@ impl<'a> FieldValue<'a> {
             if column.rule.is_none() && !under.is_empty() && add_up_column(table, field, under).is_none() {
                 return Err(format!("{field} has no rule to add up by: set one in Fields"));
             }
-            return Ok(FieldValue { unit: column.unit.clone(), rule: column.rule.clone(), calc: None, name: field.into(), said: Vec::new() });
+            return Ok(FieldValue { unit: column.unit.clone(), rule: column.rule.clone(), worked: None, name: field.into(), said: Vec::new() });
         }
         let Some(c) = table.calculated.iter().find(|c| c.name == field) else { return Err(format!("the table has no field {field}")) };
-        let calc = table_calc::compile(table, c, lookup).map_err(|p| format!("{field}: {}", p.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; ")))?;
-        let label = |r: usize| format!("row {}", r + 1);
-        let (values, stops) = table_calc::leaf_values(table, &calc, under, &label);
-        let mut said = Vec::new();
-        if stops.stopped > 0 {
-            said.push(format!("{field}: no value on {} row{}, {}", stops.stopped, if stops.stopped == 1 { "" } else { "s" }, stops.first.unwrap_or_default()));
+        if c.words {
+            return Err(format!("{field} holds words: pick a field of numbers to pivot"));
         }
-        Ok(FieldValue { unit: c.unit.clone(), rule: Some(c.rule.clone()), calc: Some((calc, values)), name: field.into(), said })
+        let worked = Worked::out(table, &|n| n == field, under, &|r| format!("row {}", r + 1), lookup);
+        if let Some(why) = worked.why_not(field) {
+            return Err(format!("{field}: {why}"));
+        }
+        let said = worked.notes();
+        Ok(FieldValue { unit: c.unit.clone(), rule: Some(c.rule.clone()), worked: Some(worked), name: field.into(), said })
     }
 
     fn adds_up(&self) -> bool {
-        matches!(self.rule, Some(FieldRule::AddsUp)) || (self.rule.is_none() && self.calc.is_none())
+        matches!(self.rule, Some(FieldRule::AddsUp)) || (self.rule.is_none() && self.worked.is_none())
     }
 
     /// The field over some leaves; none where there are none.
@@ -153,8 +154,8 @@ impl<'a> FieldValue<'a> {
         if leaves.is_empty() {
             return None;
         }
-        match &self.calc {
-            Some((calc, values)) => table_calc::group_value(table, calc, leaves, values),
+        match &self.worked {
+            Some(worked) => worked.group_number(&self.name, leaves),
             None => add_up_column(table, &self.name, leaves),
         }
     }

@@ -14,7 +14,7 @@ use zd_core::{AttrValue, Body, ColumnValues, ObjectId, Project, Table, TableColu
 use zd_core::FieldRule;
 
 use crate::reserves_view::{add_up_column, children_of, levels, natural, rows_fitting};
-use crate::table_calc::{self, Calc, ParameterLookup};
+use crate::table_calc::{ParameterLookup, Worked};
 
 /// The most leaf rows a grid gives; past that the rest are counted in [`Grid::cut`], and a group is opened to see them.
 pub const GRID_LEAVES: usize = 5_000;
@@ -73,6 +73,14 @@ pub struct GridColumn {
 pub enum Cell {
     Number(f64),
     Text(String),
+}
+
+/// A column's values as cells, a row each, an empty word as none.
+pub fn cells_of(values: &ColumnValues) -> Vec<Option<Cell>> {
+    match values {
+        ColumnValues::Number(v) => v.iter().map(|x| x.map(Cell::Number)).collect(),
+        ColumnValues::Text(v) => v.iter().map(|w| w.clone().filter(|w| !w.is_empty()).map(Cell::Text)).collect(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -135,7 +143,7 @@ fn grid_column(c: &TableColumn) -> GridColumn {
 fn calc_column(c: &zd_core::CalculatedColumn) -> GridColumn {
     let mut parts: Vec<String> = c.name.split('\\').map(str::to_string).collect();
     let label = parts.pop().unwrap_or_default();
-    GridColumn { name: c.name.clone(), label, folders: parts, unit: c.unit.clone(), text: false, rule: Some(c.rule.clone()), basis: None, kind: zd_core::ColumnKind::Calculated, calculated: Some(c.clone()) }
+    GridColumn { name: c.name.clone(), label, folders: parts, unit: c.unit.clone(), text: c.words, rule: Some(c.rule.clone()), basis: None, kind: zd_core::ColumnKind::Calculated, calculated: Some(c.clone()) }
 }
 
 /// The table as a grid: a total row, a subtotal a group of each `group` column under its parent, and the leaves under
@@ -152,35 +160,19 @@ pub fn grid_with(table: &Table, ask: &GridAsk, lookup: ParameterLookup<'_>) -> R
     let levels = levels(table);
     let mut every: Vec<GridColumn> = table.columns.iter().map(grid_column).collect();
     every.extend(table.calculated.iter().map(calc_column));
-    let groups: Vec<String> = every.iter().filter(|c| c.text && !c.name.contains('\\')).map(|c| c.name.clone()).collect();
+    let groups: Vec<String> = every.iter().filter(|c| c.text && c.calculated.is_none() && !c.name.contains('\\')).map(|c| c.name.clone()).collect();
     // The calculated columns asked for, shown or sorted by, worked on the leaves kept; one that can't is said, empty.
     let wanted = |n: &str| ask.columns.is_empty() || ask.columns.iter().any(|c| c == n) || ask.sort.as_ref().is_some_and(|s| s.column == n);
     let label = |r: usize| {
         let words: Vec<String> = levels.iter().map(|l| word_at(table, l, r)).filter(|w| !w.is_empty()).collect();
         if words.is_empty() { format!("row {}", r + 1) } else { words.join(" ") }
     };
-    let mut virtuals: Vec<TableColumn> = Vec::new();
-    let mut calcs: Vec<(String, Calc<'_>, Vec<Option<f64>>)> = Vec::new();
-    let mut said = Vec::new();
-    for c in table.calculated.iter().filter(|c| wanted(&c.name)) {
-        match table_calc::compile(table, c, lookup) {
-            Ok(calc) => {
-                let (values, stops) = table_calc::leaf_values(table, &calc, &fitting, &label);
-                if stops.stopped > 0 {
-                    said.push(format!("{}: no value on {} row{}, {}", c.name, stops.stopped, if stops.stopped == 1 { "" } else { "s" }, stops.first.unwrap_or_default()));
-                }
-                virtuals.push(TableColumn::number(&c.name, &c.unit, values.clone()));
-                calcs.push((c.name.clone(), calc, values));
-            }
-            Err(problems) => {
-                said.push(format!("{}: {}", c.name, problems.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; ")));
-                virtuals.push(TableColumn::number(&c.name, &c.unit, vec![None; table.rows()]));
-            }
-        }
-    }
-    let find = |n: &str| table.column(n).or_else(|| virtuals.iter().find(|v| v.name == n));
+    let worked = Worked::out(table, &wanted, &fitting, &label, lookup);
+    let empty: Vec<TableColumn> = worked.refused.iter().map(|(n, _)| TableColumn::number(n, "", vec![None; table.rows()])).collect();
+    let said = worked.notes();
+    let find = |n: &str| table.column(n).or_else(|| worked.column(n)).or_else(|| empty.iter().find(|v| v.name == n));
     let shown: Vec<&TableColumn> = if ask.columns.is_empty() {
-        table.columns.iter().chain(virtuals.iter()).collect()
+        table.columns.iter().chain(table.calculated.iter().filter(|c| table.column(&c.name).is_none()).filter_map(|c| find(&c.name))).collect()
     } else {
         ask.columns.iter().map(|n| find(n).ok_or_else(|| format!("the table has no column {n}"))).collect::<Result<_, _>>()?
     };
@@ -197,7 +189,7 @@ pub fn grid_with(table: &Table, ask: &GridAsk, lookup: ParameterLookup<'_>) -> R
         None => None,
     };
     let open: BTreeSet<&Vec<String>> = ask.open.iter().collect();
-    let mut build = Build { table, shown: &shown, calcs: &calcs, group: &ask.group, words: &group_words, levels: &levels, sort, open, budget: ask.limit.unwrap_or(GRID_LEAVES), cut: 0, rows: Vec::new() };
+    let mut build = Build { table, shown: &shown, worked: &worked, group: &ask.group, words: &group_words, levels: &levels, sort, open, budget: ask.limit.unwrap_or(GRID_LEAVES), cut: 0, rows: Vec::new() };
     build.rows.push(GridRow { kind: RowKind::Total, path: Vec::new(), label: "All".into(), depth: 0, leaves: fitting.len(), open: true, row: None, words: None, cells: build.cells(&fitting) });
     build.under(Vec::new(), &fitting);
     let (rows, cut) = (build.rows, build.cut);
@@ -205,11 +197,17 @@ pub fn grid_with(table: &Table, ask: &GridAsk, lookup: ParameterLookup<'_>) -> R
     Ok(Grid { columns, every, groups, levels, rows, leaves: fitting.len(), cut, said })
 }
 
+/// The rows under one of the grid's groups: those the filter keeps whose words in `group` are `path`, down as far as it
+/// goes; every row kept for the total.
+pub fn rows_under(table: &Table, when: &BTreeMap<String, String>, group: &[String], path: &[String]) -> Vec<usize> {
+    rows_fitting(table, when).into_iter().filter(|&r| group.iter().zip(path).all(|(g, w)| word_at(table, g, r) == *w)).collect()
+}
+
 struct Build<'a> {
     table: &'a Table,
     shown: &'a [&'a TableColumn],
     /// The calculated columns worked out: a group's value is its own rule's, not a stored column's.
-    calcs: &'a [(String, Calc<'a>, Vec<Option<f64>>)],
+    worked: &'a Worked<'a>,
     group: &'a [String],
     words: &'a [Vec<String>],
     levels: &'a [String],
@@ -226,9 +224,11 @@ impl Build<'_> {
         self.shown
             .iter()
             .map(|c| match &c.values {
-                ColumnValues::Number(_) if let Some((_, calc, values)) = self.calcs.iter().find(|(n, _, _)| *n == c.name) => {
-                    table_calc::group_value(self.table, calc, leaves, values).map(Cell::Number)
-                }
+                _ if self.table.column(&c.name).is_none() => match self.worked.group(&c.name, leaves) {
+                    zd_script::ScriptValue::Number(x) => Some(Cell::Number(x)),
+                    zd_script::ScriptValue::Text(w) => Some(Cell::Text(w)),
+                    _ => None,
+                },
                 ColumnValues::Number(_) => add_up_column(self.table, &c.name, leaves).map(Cell::Number),
                 ColumnValues::Text(v) => {
                     let mut words = leaves.iter().map(|&i| v[i].as_deref().unwrap_or(""));
