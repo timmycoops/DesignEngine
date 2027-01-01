@@ -35,6 +35,7 @@ fn ready(cell: &str, project: Option<&Project>) -> Result<CalculatedColumn, Stri
         scripts: Vec::new(),
         lookups: Vec::new(),
         lookup_names: Vec::new(),
+        measure: false,
     };
     bound(project.ok_or("there's no project to read")?, &c).map_err(|e| in_a_cells_words(&e, cell))
 }

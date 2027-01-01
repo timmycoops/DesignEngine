@@ -152,6 +152,10 @@ pub struct CalculatedColumn {
     /// The name each of `lookups` is looked up by (Table setup plan, decision 4), so a renamed table is still read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lookup_names: Vec<String>,
+    /// Whether it's one of the table's measures (Table calculations plan, TC6, decision 0156): a number written once and
+    /// read everywhere the table's results are, always worked on totals, so its rule is from its inputs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub measure: bool,
 }
 
 impl CalculatedColumn {
@@ -472,8 +476,19 @@ impl Table {
             if self.column(&c.name).is_some() || self.calculated[..i].iter().any(|d| d.name == c.name) {
                 return Err(format!("the column {} is named twice", c.name));
             }
+            if c.measure && c.words {
+                return Err(format!("{} is a measure, which is a number: its formula gives words", c.name));
+            }
+            if c.measure && c.rule != FieldRule::FromInputs {
+                return Err(format!("{} is a measure, which is worked on the totals: a group of it is from its inputs, never added up or averaged", c.name));
+            }
         }
         Ok(())
+    }
+
+    /// Its measures, in the order they were put on.
+    pub fn measures(&self) -> impl Iterator<Item = &CalculatedColumn> {
+        self.calculated.iter().filter(|c| c.measure)
     }
 
     pub fn rows(&self) -> usize {

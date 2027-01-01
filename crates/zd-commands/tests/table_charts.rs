@@ -88,7 +88,7 @@ fn table(s: &Session, id: ObjectId) -> Table {
 }
 
 fn chart(kind: ChartKind, fields: &[&str]) -> TableChart {
-    TableChart { id: ObjectId::new(), name: "c".into(), kind, when: BTreeMap::new(), fields: fields.iter().map(|f| f.to_string()).collect(), along: None, step: None, by: None, count_rows: false }
+    TableChart { id: ObjectId::new(), name: "c".into(), kind, when: BTreeMap::new(), fields: fields.iter().map(|f| f.to_string()).collect(), along: None, period: None, step: None, by: None, count_rows: false }
 }
 
 fn none(_: ObjectId) -> Option<Arc<zd_core::Object>> {
@@ -321,6 +321,7 @@ fn a_chart_on_a_calculated_column_adds_up_by_its_rule() {
         scripts: Vec::new(),
         lookups: Vec::new(),
         lookup_names: Vec::new(),
+        measure: false,
     });
     let mut c = TableChart { along: Some("seam".into()), ..chart(ChartKind::Bars, &["ash_plus"]) };
     c.when = BTreeMap::from([("strip".to_string(), "1, 3".to_string())]);

@@ -570,6 +570,25 @@ pub async fn schedule_try_fleet(schedule: ObjectId, fleet: String, share: String
 }
 
 /// A scenario's levers and cases, each with its last run's figures and whether they're of what's set now (0137, CL2).
+/// The measures of the table a scenario schedules on what its last run dug, or one of its cases' own run, by the periods of
+/// one of its lists ("by month"): asked for after the results, so the pages don't wait on them (decision 0156).
+#[tauri::command]
+pub async fn schedule_measures(schedule: ObjectId, what: String, case: Option<String>, state: State<'_, AppState>) -> Result<zd_commands::table_measures::MeasuresDug, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let project = match played_case(&app, schedule, case.as_deref())? {
+            Some(k) => k.project.clone(),
+            None => {
+                let app = app.lock();
+                live(&app.session, schedule)?;
+                app.session.shared_project()
+            }
+        };
+        zd_commands::builtin::schedule_measures(&project, schedule, &what)
+    })
+    .await?
+}
+
 #[tauri::command]
 pub async fn schedule_cases(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::ScheduleCasesView, String> {
     aside(state.app.clone(), schedule, move |setups, project| zd_commands::builtin::schedule_cases(setups, project, schedule)).await
@@ -2189,6 +2208,20 @@ pub async fn table_grid(source: GridSource, ask: zd_commands::table_grid::GridAs
             },
             // With the Objects table's own calculated columns (Table setup plan, decision 9), worked out as shown.
             GridSource::Objects { objects, density } => zd_commands::table_grid::grid_with(&zd_commands::objects_own::objects_table_with(project, &objects, density.as_deref()), &ask, project),
+        }
+    })
+    .await?
+}
+
+/// A table's measures, each with what the whole table comes to (decision 0156).
+#[tauri::command]
+pub async fn table_measures(table: ObjectId, state: State<'_, AppState>) -> Result<Vec<zd_commands::table_measures::TableMeasure>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        match &live(&app.session, table)?.body {
+            zd_core::Body::Table(t) => Ok(zd_commands::table_measures::table_measures(app.session.project(), t)),
+            _ => Err("not a table".to_string()),
         }
     })
     .await?

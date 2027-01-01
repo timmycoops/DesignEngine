@@ -47,6 +47,18 @@ test('each kind keeps only what it takes', () => {
   assert.deepEqual([scatter.fields, scatter.along, scatter.by], [['tonnes', 'ash'], undefined, 'seam']);
 });
 
+test('a chart along the months a run dug the rows in has no field along, no step, and is kept so', () => {
+  const period = { scenario: 's1', every: 'month' };
+  const d = { ...newDraft(lists), kind: 'line', along: '', period, step: '5', name: 'Ratio by month' };
+  const made = chartOf(d).chart;
+  assert.deepEqual([made.along, made.period, made.step], [undefined, period, undefined]);
+  assert.deepEqual(saveChartParams('t1', d).period, period);
+  assert.deepEqual([draftOf({ ...made, id: 'c1' }).period, draftOf({ ...made, id: 'c1' }).along], [period, '']);
+  assert.equal(draftOf(chartOf(newDraft(lists)).chart).period, null);
+  // A histogram goes along nothing, so it keeps none of it.
+  assert.equal(chartOf({ ...d, kind: 'histogram' }).chart.period, undefined);
+});
+
 test('field boxes: one for bars, across and up for a scatter, a spare one for a line', () => {
   assert.deepEqual(fieldBoxes('bars', ['tonnes', 'ash']), ['tonnes']);
   assert.deepEqual(fieldBoxes('scatter', ['tonnes']), ['tonnes', '']);

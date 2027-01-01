@@ -334,6 +334,8 @@ export interface ObjectSummary {
   objects_own?: boolean;
   /** A table's own layer's id (decision 0110): the solids it took in, the only ones it reads. Tables only. */
   own_layer?: string;
+  /** The revision a table's values have stood since, where only new formulas have been put on it since (0152). */
+  unchanged_since?: number;
 }
 
 export interface ProjectSummary {
@@ -836,6 +838,9 @@ export interface CalculatedColumn {
   /** How it adds up over a group (decision 6, the Nodes and fields plan's one rule): worked out again from the group's
    * own inputs, or its rows' values by a rule. */
   rule: FieldRule;
+  /** Whether it's one of the table's measures (decision 0156): a number written once, worked on the totals of whatever it's
+   * shown for, that the Schedule pages, the cases and the report read from here. */
+  measure?: boolean;
   /** The parameter tables its `p` reads, by id, in order. */
   parameters?: string[];
 }
@@ -1282,6 +1287,8 @@ export interface ScheduleResultsView {
   reporting: { period: string; length: number; to: string; ticked: boolean; count: number }[];
   /** Why the scenario's reporting periods table doesn't read, its default used meanwhile. */
   reporting_said: string | null;
+  /** Whether its table has measures of its own (0156), shown in place of the strip ratio worked out here. */
+  measured: boolean;
   /** False for an older output whose setup no longer checks: its periods split a task by clock hours. */
   by_operating_hours: boolean;
   /** Its reporting fields beyond each process's quantity and the strip ratio, what of them can't be read, and its part. */
@@ -1316,6 +1323,15 @@ export interface TaskWordsView {
 
 /** With a `of`, one of its cases by name: the case's own run, worked out and never saved (0137, CL3). So for all that reads a run. */
 export const scheduleResults = (schedule: string, of?: string | null) => invoke<ScheduleResultsView | null>('schedule_results', { schedule, case: of });
+/** One of a table's measures on what a run dug (0156): a figure a period, and the whole run's. */
+export interface MeasureDug {
+  name: string;
+  unit: string;
+  each: (number | null)[];
+  whole: number | null;
+}
+/** The measures of the table a scenario schedules on its run, or a case's, by the periods of one of its lists (`by month`). */
+export const scheduleMeasures = (schedule: string, what: string, of?: string | null) => invoke<{ measures: MeasureDug[]; said: string[] }>('schedule_measures', { schedule, what, case: of });
 
 /** Whether a scenario is blended (0135), by which periods, what has changed since, and how it's kept up: '' by itself,
  * 'by hand', or 'off'. */
@@ -1771,6 +1787,9 @@ export interface CaseFigures {
   /** What each cost with a rate came to, $; or why they can't be worked out (0139). */
   costs: CaseSeries[];
   not_costed: string | null;
+  /** Its table's measures by month, each on that month's totals, and over its first twelve months; or why they can't be (0156). */
+  measures: { name: string; unit: string; months: (number | null)[]; early: number | null }[];
+  not_measured: string | null;
   /** What its rolling ramps came to (0142); none where it has none. */
   ramps: RunRamps | null;
 }
@@ -1847,6 +1866,8 @@ export interface CaseMeasures {
   in_ramps: number;
   left: number;
   no_way_out: number | null;
+  /** Its table's own measures over those months (0156), worked on their totals. */
+  own: { name: string; unit: string; value: number | null }[];
 }
 export interface CaseRunView {
   kind: 'base' | 'case' | 'low' | 'high';
@@ -1888,7 +1909,7 @@ export interface ScheduleCasesView {
   coal: string[];
   waste: string[];
   /** The levers with the most say first, for each measure. */
-  ranked: Partial<Record<'later' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth' | 'cost' | 'a_bcm' | 'in_ramps' | 'left' | 'no_way_out', string[]>>;
+  ranked: Partial<Record<'later' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth' | 'cost' | 'a_bcm' | 'in_ramps' | 'left' | 'no_way_out' | `own:${string}`, string[]>>;
   /** Whether its cases are blended, so are judged by their product too; and whether that has prices. */
   blended: boolean;
   priced: boolean;
@@ -2484,6 +2505,8 @@ export interface TableChart {
   /** Bars and histogram one field, a line one or more, a scatter two (across, then up). */
   fields: string[];
   along?: string;
+  /** Along the periods a scenario's last run dug the rows in, in place of `along` (0156). */
+  period?: ByPeriod;
   step?: number;
   by?: string;
   count_rows?: boolean;
@@ -2534,6 +2557,14 @@ export interface ChartView {
 
 /** A chart on a table worked out, every mark added up by its field's own rule (decision 0117, workstream 3). */
 export const tableChart = (table: string, chart: TableChart) => invoke<ChartView>('table_chart', { table, chart });
+
+/** One of a table's measures as its list shows it (0156): the whole table's figure, or why there's none. */
+export interface TableMeasure {
+  column: CalculatedColumn;
+  whole: number | null;
+  said: string | null;
+}
+export const tableMeasures = (table: string) => invoke<TableMeasure[]>('table_measures', { table });
 
 /** What to pivot: the node whose leaves go in (none for every leaf), a level down, a level across, one field. */
 export interface PivotAsk {

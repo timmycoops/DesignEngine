@@ -205,7 +205,7 @@ pub fn grid_with(table: &Table, ask: &GridAsk, lookup: ParameterLookup<'_>) -> R
             let asked = |n: &str| names.iter().any(|c| c == n) || ask.group.iter().any(|g| g == n) || ask.sort.as_ref().is_some_and(|s| s.column == n);
             let parts = periods.parts(&fitting, &needed(table, &worked, &asked), worked.reads_a_run());
             let all: Vec<usize> = (0..parts.of.len()).collect();
-            let on_parts = Worked::on_parts(&parts, &wanted, &all, &|i| label(parts.of[i] as usize), lookup, &worked);
+            let on_parts = Worked::on_parts(&parts, &wanted, all.as_slice().into(), &|i| label(parts.of[i] as usize), lookup, &worked);
             let empty = refused_columns(&on_parts, all.len());
             let split = Shown::of(&parts.table, &on_parts, &empty, &names, ask)?;
             let group: Vec<String> = std::iter::once(periods.column.clone()).chain(ask.group.iter().cloned()).collect();

@@ -255,6 +255,26 @@ test("what a case's coal makes, in tonnes and money", () => {
   assert.equal(measuresFor(null).length, 5);
 });
 
+test("the table's own measures take the strip ratio's place, by the name and unit they were given", () => {
+  const own = (r, value) => Object.assign(r.measures, { own: [{ name: 'strip_ratio', unit: 'BCM/t', value }, { name: 'margin', unit: '$k', value: value === null ? null : 18_296 + value }] });
+  const [low, none] = [run('case', 'Low', 3, 2.4e6), run('case', 'None', 1, 2.4e6)];
+  const v = view({ cases: [{ name: 'Low', changes: [], said: [], run: low }, { name: 'None', changes: [], said: [], run: none }], ranked: { later: [], 'own:strip_ratio': ['Trucks', 'Little'] } });
+  own(v.base, 7.645);
+  own(low, 7.145);
+  own(none, null);
+  none.figures.not_measured = 'it reads a table that is gone';
+  assert.deepEqual(measuresFor({ ...v, blended: false, priced: false }), ['finish', 'coal', 'waste', 'own:strip_ratio', 'own:margin', 'waited']);
+  const m = measureOf(v, 'own:strip_ratio');
+  assert.deepEqual([m.words, m.unit], ['strip_ratio, first 12 months', 'BCM/t']);
+  assert.deepEqual([valueWords(m, v.base), valueWords(measureOf(v, 'own:margin'), v.base)], ['7.65 BCM/t', '18,304 $k']);
+  assert.equal(apartWords(m, apart(m, v.base, low)), '0.50 BCM/t lower');
+  // Never said to be better or worse: the app doesn't know what it means.
+  assert.equal(toneOf(m, -1), '');
+  assert.equal(apartWords(m, apart(m, v.base, none), v.base, none), "can't be worked out");
+  assert.deepEqual(leverRows(v, m).map((r) => r.name), ['Trucks', 'Little']);
+  assert.equal(wordsOf(caseLead(v, m)), 'Base has the highest strip_ratio over the first 12 months, 7.65 BCM/t, with nothing changed. Low comes last, 0.50 BCM/t lower than Base.');
+});
+
 test('what a case costs, over its first twelve months and a BCM', () => {
   const costed = (name, cost, a_bcm, more = {}) => {
     const r = run('case', name, 0, 2.4e6);

@@ -13,7 +13,7 @@ use serde::Serialize;
 use zd_core::ObjectId;
 
 use crate::builtin::{COAL, GanttBar, PRODUCT, PictureAt, PicturesTaken, RampFigures, ReportAsk, ReportCases, ReportCheck, ReportGantt, ReportRow, ReportSection, ReportSheet, ReportTasks, RowMade, RowsOf, ScheduleReportView, SheetOf, WASTE, schedule_report_tasks};
-use crate::schedule_report_html::{COALS, GREY, PRODUCTS, PageMade, RATIO_MOST, WASTES, capital, case_said, day, dug_by, is_amount, list, months_words, most_standing, no_way_out_words, part_colours, places_of, steepness_words, thousands, unit_words, when};
+use crate::schedule_report_html::{COALS, GREY, PRODUCTS, PageMade, RATIO_MOST, WASTES, capital, case_said, day, dug_by, is_amount, is_figure, list, months_words, most_standing, no_way_out_words, part_colours, places_of, steepness_words, thousands, unit_words, when};
 use crate::report_html::fixed;
 use crate::schedule_report_sheet::{ReportFrom, ReportPreview};
 use crate::{CommandError, Session};
@@ -456,6 +456,13 @@ fn periods(w: &mut Page<'_>, p: &Placed<'_>, l: &Looks) -> Result<(), XlsxError>
                 Some(format!("=IF({t}{by}=0,\"\",SUMPRODUCT({},{})/{t}{by})", across(row), across(by)))
             }
             RowMade::Alone => None,
+            // A measure's total is its formula on the whole run's totals, which no sum of these makes.
+            RowMade::Measured => {
+                if let Some(t) = r.total {
+                    figure(w, row, total, t, &bold)?;
+                }
+                None
+            }
             RowMade::Sum { .. } | RowMade::Over { .. } => made_here(p, r, total),
         };
         if let Some(f) = formula {
@@ -530,6 +537,16 @@ fn summary(w: &mut Page<'_>, v: &ScheduleReportView, monthly: &Placed<'_>, check
             RowMade::Over { of, per, times } => Some(over(&format!("{}{}", column(c), at[of.as_str()]), &format!("{}{}", column(c), at[per.as_str()]), *times)),
             _ => None,
         };
+        if r.made == RowMade::Measured {
+            let bold = look.clone().bold();
+            for (k, v) in r.values.iter().chain([&r.total]).enumerate() {
+                if let Some(v) = v {
+                    let own = if k < r.values.len() { &look } else { &bold };
+                    figure(w, row, C + k as u16, *v, own)?;
+                }
+            }
+            continue;
+        }
         for (k, v) in r.values.iter().enumerate() {
             let c = C + k as u16;
             let f = ratio(c).unwrap_or_else(|| format!("=SUMIFS({},{},{}${})", monthly.across(monthly.at[r.id.as_str()]), monthly.across(YEARS), column(c), FIRST - 1));
@@ -581,9 +598,10 @@ fn charts(w: &mut Page<'_>, v: &ScheduleReportView, monthly: &Placed<'_>, l: &Lo
             drawn.extend(rows.into_iter().enumerate().map(|(k, r)| Drawn { title: r.name.clone(), rows: vec![r], colours: part_colours(v, &[r], &colours[k % colours.len()..]), most: None }));
         }
     }
-    let ratio: Vec<&ReportRow> = s.rows.iter().filter(|r| r.id == "strip ratio").collect();
-    let most = ratio.first().and_then(|r| r.total).map(|t| t * RATIO_MOST).filter(|m| *m > 0.0 && ratio[0].values.iter().flatten().any(|v| v > m));
-    drawn.push(Drawn { title: "Strip ratio".into(), rows: ratio, colours: vec![GREY.into()], most });
+    for r in s.rows.iter().filter(|r| is_figure(r)) {
+        let most = r.total.map(|t| t * RATIO_MOST).filter(|m| *m > 0.0 && r.values.iter().flatten().any(|v| v > m));
+        drawn.push(Drawn { title: r.name.clone(), rows: vec![r], colours: vec![GREY.into()], most });
+    }
     for (k, Drawn { title, rows, colours, most }) in drawn.iter().filter(|d| !d.rows.is_empty()).enumerate() {
         let amount = is_amount(&rows[0].unit);
         let unit = if amount { thousands(&rows[0].unit) } else { unit_words(&rows[0].unit) };
@@ -606,7 +624,11 @@ fn charts(w: &mut Page<'_>, v: &ScheduleReportView, monthly: &Placed<'_>, l: &Lo
         } else {
             chart.legend().set_hidden();
         }
-        chart.y_axis().set_num_format(if amount { "#,##0," } else { "0.0" }).set_min(0).set_major_gridlines_line(ChartLine::new().set_color(Color::RGB(0xe3e6ea)));
+        let each = || rows.iter().flat_map(|r| r.values.iter().flatten());
+        chart.y_axis().set_num_format(if amount { "#,##0," } else if each().any(|v| v.abs() >= 1e3) { "#,##0" } else { "0.0" }).set_major_gridlines_line(ChartLine::new().set_color(Color::RGB(0xe3e6ea)));
+        if each().all(|v| *v >= 0.0) {
+            chart.y_axis().set_min(0);
+        }
         if let Some(most) = most {
             chart.y_axis().set_max(*most);
         }
@@ -859,6 +881,14 @@ fn cases(w: &mut Page<'_>, c: &ReportCases, l: &Looks) -> Result<(), XlsxError> 
     if c.ramped {
         heads.extend([format!("Coal waiting in ramps, {}", of(&c.coal)), format!("Coal left under the last ramps, {}", of(&c.coal)), "Pieces dug with no way out".into()]);
     }
+    // Measures of the table's own take the place of the app's strip ratio.
+    let own_ratio = c.own.is_empty();
+    if !own_ratio {
+        heads.remove(5);
+    }
+    let across = |k: u16| if own_ratio || k < 5 { k } else { k - 1 };
+    let first_own = heads.len() as u16;
+    heads.extend(c.own.iter().map(|(name, unit)| if unit.is_empty() { name.clone() } else { format!("{name}, {}", unit_words(unit)) }));
     heads.push("What it changes".to_string());
     for (k, words) in heads.iter().enumerate() {
         say(w, TASK_HEADS, k as u16, words, if k == 0 || k + 1 == heads.len() { &l.head } else { &l.head_right })?;
@@ -881,20 +911,27 @@ fn cases(w: &mut Page<'_>, c: &ReportCases, l: &Looks) -> Result<(), XlsxError> 
             }
             for (at, v) in [(3, m.waste), (4, m.coal), (6, m.product), (7, m.worth), (8, m.cost), (10, Some(m.waited)), (11, c.ramped.then_some(m.in_ramps)), (12, c.ramped.then_some(m.left)), (13, m.no_way_out)] {
                 if let Some(v) = v {
-                    figure(w, row, at, v, &whole)?;
+                    figure(w, row, across(at), v, &whole)?;
                 }
             }
             if let Some(v) = m.a_bcm {
-                figure(w, row, 9, v, &ratio)?;
+                figure(w, row, across(9), v, &ratio)?;
             }
-            if m.waste.is_some() && m.coal.is_some() {
+            if own_ratio && m.waste.is_some() && m.coal.is_some() {
                 put(w, row, 5, &over(&format!("D{row}"), &format!("E{row}"), 1.0), m.ratio, &ratio)?;
+            }
+            for (k, (name, _)) in c.own.iter().enumerate() {
+                if let Some(v) = m.own(name) {
+                    figure(w, row, first_own + k as u16, v, if v.abs() < 1_000.0 { &ratio } else { &whole })?;
+                }
             }
         }
         say(w, row, heads.len() as u16 - 1, &case_said(r, k == 0), &l.text)?;
     }
     let ramps: &[f64] = if c.ramped { &[24.0, 30.0, 22.0] } else { &[] };
-    for (k, &width) in [28.0, 17.0, 11.0, 15.0, 15.0, 11.0, 13.0, 15.0, 15.0, 21.0, 19.0].iter().chain(ramps).chain(&[90.0]).enumerate() {
+    let fixed = [28.0, 17.0, 11.0, 15.0, 15.0, 11.0, 13.0, 15.0, 15.0, 21.0, 19.0];
+    let fixed = fixed.iter().enumerate().filter(|(k, _)| own_ratio || *k != 5).map(|(_, x)| x);
+    for (k, &width) in fixed.chain(ramps).chain(&vec![18.0; c.own.len()]).chain(&[90.0]).enumerate() {
         w.widths(k as u16, k as u16, width)?;
     }
     w.ws.set_freeze_panes(TASK_HEADS, 1)?;

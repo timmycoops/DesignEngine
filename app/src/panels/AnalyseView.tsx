@@ -13,12 +13,14 @@ import { ColourThisButton, useColourThis, useNameFills } from './ColourThis';
 import { materialIn } from './colourSums';
 import { setLook } from './tableLook';
 import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, toldApart, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
-import { fmt, unitName } from './format';
+import { fmt, periodWords, unitName } from './format';
 import { pivotAskOf, pivotLead, pivotTsv } from './pivotTable';
 import { PivotTable } from './PivotView';
+import { EVERY, EVERY_WORDS, scenarioFor } from './periodSplit';
 import { askGrid, withRanges } from './ranges';
 import { RowsBox } from './RowsBox';
 import { Words } from './ScheduleTrucks';
+import { useReadAgain, useScenarios } from './scriptNames';
 import { wordsOf } from './truckSums';
 
 echarts.use([BarChart, LineChart, ScatterChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
@@ -228,6 +230,11 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
     };
   }, [table.id]);
   const suggest = useMemo(() => withRanges(filterRows, lists.ranges.map((name) => ({ id: name, name }))) as typeof filterRows, [filterRows, lists.ranges.join()]);
+  const scenarios = useScenarios() ?? [];
+  const ran = scenarios.filter((s) => s.run !== null);
+  const runBy = draft.period?.scenario ?? scenarioFor(table.id, scenarios)?.id;
+  // Along a run's periods, or with a formula that reads other tables: drawn again as they change.
+  const again = useReadAgain(!!draft.period || draft.fields.some((n) => lists.fields.some((f) => f.name === n && f.calculated)), table.id);
   const made = chartOf(draft, saved?.id);
   // Drawn over the leaves under the tree's pick and the table's filter as well as its own; saved with its own alone.
   const picking = Object.keys(pick).length > 0;
@@ -273,7 +280,7 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
       const ask = pivotAskOf(chart);
       // Both at once, so the sentence, the chart and the table are never of different leaves.
       void Promise.all([tableChart(table.id, chart), ask ? tablePivot(table.id, ask) : null])
-        .then(([v, p]) => live && (setView(v), setPivot(p), setError(null)))
+        .then(([v, p]) => live && (setView(chart.period ? { ...v, categories: v.categories.map(periodWords) } : v), setPivot(p), setError(null)))
         .catch((e) => live && (setView(null), setPivot(null), setError(String(e))))
         .finally(() => live && setBusy(false));
     }, 150);
@@ -281,7 +288,7 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
       live = false;
       clearTimeout(t);
     };
-  }, [table.id, chartKey, lists]);
+  }, [table.id, chartKey, lists, again]);
   const clicked = async (series: number, mark: number) => {
     if (!chart || !view) return;
     try {
@@ -350,8 +357,30 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
         {(goesAlong(draft.kind) || splitsBy(draft.kind)) && (
           <Field inline label={goesAlong(draft.kind) ? 'Along' : 'Split by'}>
             {goesAlong(draft.kind) && (
-              <Select className="h-7 w-32" aria-label="What the chart goes along" value={draft.along} onChange={(e) => set({ along: e.target.value })} data-slot="chart-along">
+              <Select className="h-7 w-32" aria-label="What the chart goes along" value={draft.period ? `dug:${draft.period.every}` : draft.along} onChange={(e) => {
+                const every = EVERY.find((v) => `dug:${v}` === e.target.value);
+                set(every && runBy ? { along: '', period: { scenario: runBy, every } } : { along: e.target.value, period: null });
+              }} data-slot="chart-along">
                 {wordOptions('Pick…')}
+                {runBy && (
+                  <optgroup label="When dug">
+                    {EVERY.map((v) => (
+                      <option key={v} value={`dug:${v}`}>
+                        {EVERY_WORDS[v]} dug
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </Select>
+            )}
+            {goesAlong(draft.kind) && draft.period && (ran.length > 1 || !ran.some((s) => s.id === draft.period?.scenario)) && (
+              <Select className="h-7 w-32" aria-label="The scenario whose last run dug them" value={draft.period.scenario} onChange={(e) => draft.period && set({ period: { ...draft.period, scenario: e.target.value } })} data-slot="chart-scenario">
+                {!ran.some((s) => s.id === draft.period?.scenario) && <option value={draft.period.scenario}>{scenarios.find((s) => s.id === draft.period?.scenario)?.name ?? 'Deleted'} (not run)</option>}
+                {ran.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
               </Select>
             )}
             {splitsBy(draft.kind) && (
@@ -364,7 +393,7 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
             )}
           </Field>
         )}
-        {(draft.kind === 'histogram' || draft.kind === 'line') && (
+        {(draft.kind === 'histogram' || (draft.kind === 'line' && !draft.period)) && (
           <Field inline label={draft.kind === 'histogram' ? 'Bin width' : 'Step'} hint={draft.kind === 'line' ? 'For a line along a field of numbers; empty: about 20 even steps' : undefined}>
             <CellInput className="w-24 border-input" value={draft.step} label={draft.kind === 'histogram' ? 'The bin width' : 'The step along a field'} placeholder="even 20" onChange={(step) => set({ step })} />
             {draft.kind === 'histogram' && (

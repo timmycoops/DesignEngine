@@ -7,12 +7,15 @@
 // Then a scenario on the table, run, and its dates and digger ticked in From the schedule: on the grid as its output has them, and moved
 // by a run again with the grid left as it was (TC3, decision 0152). Then the grid split by month against the Schedule side's own months,
 // a month shown how it was worked out, and the run's output opened as a table, a formula on it there after a run again (TC4, decision 0153). With
+// Then a measure written on the table's Measures sheet (TC6, decision 0156): the whole table's figure, every month of it on Output and on
+// Play against the run's own waste and coal, a line of it along the months, and a case judged by it. With
 // `--pictures <folder>`, the window at each stage.
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
-import { calcCheck, openProject, type ProjectSummary, projectSummary, runCommand, scheduleResults, scheduleSetup, tableGrid, undo, writePicture } from '../bridge';
+import { calcCheck, openProject, type ProjectSummary, projectSummary, runCommand, scheduleCases, scheduleResults, scheduleSetup, tableChart, tableGrid, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { focusPart, openSchedule } from '../workspace/scheduleSide';
+import { setCasesLook } from '../workspace/casesSheet';
 import { openItem } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
 import { tablePart } from './tablePart';
@@ -282,6 +285,87 @@ export async function checkFormulas(path: string, log: (line: string) => void, s
   const costAfter = await cost();
   expect('run again, its formula is still there and worked out again', !!costHead() && costBefore > 0 && Math.abs(costAfter - costBefore) < 1e-9 * costBefore, { costBefore, costAfter });
   await picture('formulas-output-table');
+
+  const older = async () => (await scheduleSetup(scenario)).check.filter((l) => l.part === 'table' && !l.ok).map((l) => l.said);
+  const olderBefore = await older();
+  // A measure, written once on the table: waste over coal, by the table's own fields.
+  openItem('case', base.id);
+  const onAnalyse = async (slot: string) => {
+    (await until(() => q('[data-ribbon-tab="analyse"]'), 15_000))?.click();
+    (await until(() => q(`[data-slot="${slot}"]`)))?.click();
+  };
+  await onAnalyse('analyse-measures');
+  const list = () => q('[data-slot="measures-sheet"]');
+  (await until(() => q('[data-slot="measures-add"]')))?.click();
+  await until(() => list()?.querySelector('[data-slot="calculated-editor"]'));
+  setValue(form()!.querySelector<HTMLInputElement>('input[aria-label="The calculated column\'s name"]')!, 'waste_coal');
+  setValue(form()!.querySelector<HTMLInputElement>('input[aria-label="Its unit"]')!, 'BCM/t');
+  type(`row["${WASTE.replaceAll('\\', '\\\\')}"] / row["${COAL.replaceAll('\\', '\\\\')}"]`);
+  await wait(900);
+  button(/worked out/)?.click();
+  const worked = await until(() => form()?.querySelector('[data-slot="calculated-trace"]')?.textContent);
+  await picture('formulas-measure-written');
+  button(/Put on the table/)?.click();
+  const line = await until(() => list()?.querySelector<HTMLElement>('[data-slot="measures-row"][data-name="waste_coal"]'), 20_000);
+  const all2 = (await tableGrid({ of: 'table', table: base.id }, { group: ['strip'], columns: [COAL, WASTE, 'waste_coal'] })).rows;
+  const ratioOff = all2.filter((r) => r.kind !== 'leaf').reduce((w, r) => Math.max(w, Math.abs(Number(r.cells[2]) - Number(r.cells[1]) / Number(r.cells[0]))), 0);
+  expect('a measure is listed with the whole table worked on the totals, and every strip its own (to 1e-9)', !!line && Math.abs(Number(line.dataset.whole) - Number(all2[0].cells[1]) / Number(all2[0].cells[0])) < 1e-9 && all2.length > 2 && ratioOff < 1e-9 && /on the whole table/i.test(worked ?? ''), { whole: line?.dataset.whole, ratioOff, worked });
+  await picture('formulas-measures');
+
+  const olderAfter = await older();
+  expect("a measure put on doesn't make the run old", olderBefore.length === 0 && olderAfter.length === 0, { olderBefore, olderAfter });
+
+  // Along the months its run dug them, drawn from the chart's own pickers.
+  await onAnalyse('analyse-open');
+  pick(await until(() => q<HTMLSelectElement>('[data-slot="chart-field"]')), 'waste_coal');
+  await wait(300);
+  pick(q<HTMLSelectElement>('[data-slot="chart-along"]'), 'dug:month');
+  await wait(300);
+  pick(q<HTMLSelectElement>('[data-slot="chart-by"]'), '');
+  const run3 = (await scheduleResults(scenario))!;
+  const byMonth = run3.periods.find((p) => p.what === 'by month')!;
+  const did = (name: string, k: number) => byMonth.done[run3.processes.findIndex((p) => p.name === name)][k];
+  const wants = byMonth.labels.map((_, k) => (did('Coal dig', k) > 0 ? did('Waste dig', k) / did('Coal dig', k) : null));
+  const drew = await until(() => (Number(q('[data-slot="chart-canvas"]')?.dataset.marks) === byMonth.labels.length ? q('[data-slot="analyse-chart"]') : null), 10_000);
+  const marks = (await tableChart(base.id, { id: '0'.repeat(32), name: 'Chart', kind: 'bars', fields: ['waste_coal'], period: { scenario, every: 'month' } })).series[0].marks.map((m) => m.value);
+  const agree = (mine: (number | null)[]) => mine.length === wants.length && wants.every((w, k) => (w === null ? mine[k] === null : Math.abs((mine[k] ?? Number.NaN) - w) < 1e-6 * Math.max(1, w)));
+  expect("drawn by month, each bar the run's own waste over coal (to 1 part in 1e6)", !!drew && agree(marks), { marks, wants, bars: q('[data-slot="chart-canvas"]')?.dataset.marks, said: q('[data-slot="chart-error"]')?.textContent });
+  await picture('formulas-measure-by-month');
+
+  // The Output page and Play read it, in place of the strip ratio worked out there.
+  await show(await projectSummary());
+  openSchedule(scenario);
+  focusPart(scenario, 'results');
+  const page = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].filter((e) => e.offsetParent !== null);
+  const period = document.querySelector<HTMLElement>('[data-slot="schedule-results"]');
+  const figure = await until(() => page('[data-slot="output-measure"][data-name="waste_coal"]')[0], 20_000);
+  const shownMonths = (await until(() => (page('[data-slot="schedule-period-measure"]').length > 0 ? page('[data-slot="schedule-period-measure"]') : null)))?.map((e) => (e.dataset.value ? Number(e.dataset.value) : null)) ?? [];
+  const wholeRun = run3.processes.find((p) => p.name === 'Waste dig')!.done / run3.processes.find((p) => p.name === 'Coal dig')!.done;
+  expect("Output opens with it and has it every period, the strip ratio gone", !!figure && Math.abs(Number(figure.dataset.whole) - wholeRun) < 1e-6 * wholeRun && shownMonths.length > 0 && !/strip ratio/i.test(document.querySelector('[data-slot="schedule-results"]')?.textContent ?? ''), { whole: figure?.dataset.whole, wholeRun, shownMonths, pick: period?.dataset.pick });
+  expect('and nothing there says the run is old', !(await until(() => page('[data-slot="schedule-older"]')[0], 1_000)) && !document.body.innerText.includes('Out of date'));
+  await picture('formulas-measure-output');
+  focusPart(scenario, 'play');
+  const card2 = await until(() => page('[data-slot="schedule-period-card"] [data-slot="schedule-period-measure"][data-name="waste_coal"]')[0], 30_000);
+  expect('Play has it for the period at the date', !!card2 && !page('[data-slot="schedule-strip-ratio"]').length, { value: card2?.dataset.value });
+  await picture('formulas-measure-play');
+
+  // A case judged by it, over its first twelve months.
+  const made = async (part: string, columns: string[], rows: string[][]) => {
+    await runCommand('schedule.make_part', { schedule: scenario, part });
+    const t = (await scheduleSetup(scenario)).tables.find((x) => x.part === part)!;
+    await runCommand('table.set_rows', { table: t.id, columns, rows });
+  };
+  await made('cases', ['case', 'change', 'part', 'where', 'column', 'how', 'to'], [['Slower coal', '', 'rates', 'unit: LD1', 'rate', 'by %', '-50']]);
+  await runCommand('schedule.run_cases', { schedule: scenario });
+  await show(await projectSummary());
+  focusPart(scenario, 'cases');
+  setCasesLook({ sheet: 'cases', measure: 'own:waste_coal' });
+  const ranCases = await scheduleCases(scenario);
+  const early = (r: { measures: { own: { name: string; value: number | null }[] } | null } | null) => r?.measures?.own.find((o) => o.name === 'waste_coal')?.value ?? null;
+  const [b0, c0] = [early(ranCases.base), early(ranCases.cases[0]?.run ?? null)];
+  const cellsNow = await until(() => (page('[data-slot="cases-row"] [data-measure="own:waste_coal"]').length === 2 ? page('[data-slot="cases-row"] [data-measure="own:waste_coal"]') : null), 20_000);
+  expect('a case is judged by it in place of the strip ratio', b0 !== null && c0 !== null && !!cellsNow && Math.abs(Number(cellsNow[0].dataset.value) - b0) < 1e-9 && Math.abs(Number(cellsNow[1].dataset.value) - c0) < 1e-9 && !page('[data-slot="cases-row"] [data-measure="ratio"]').length, { b0, c0, said: page('[data-slot="cases-lead"]')[0]?.dataset.lead });
+  await picture('formulas-measure-cases');
 
   // A rate by formula, as set on the unit (TC5, decision 0155): EX1 twice as fast on every block but the first of its rows.
   openSchedule(scenario);

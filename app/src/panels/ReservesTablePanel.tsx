@@ -1,4 +1,4 @@
-import { BarChart3, Bookmark, CircleAlert, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Filter, Focus, FolderInput, Footprints, GitCompare, Keyboard, Layers, ListChecks, ListTree, MousePointerSquareDashed, Plus, Scale, Settings2, SlidersHorizontal, Table2, Undo2, Workflow, X } from 'lucide-react';
+import { BarChart3, Bookmark, CircleAlert, ChevronDown, ChevronRight, Columns3, Download, FileText, FileUp, Filter, Focus, FolderInput, Footprints, GitCompare, Keyboard, Layers, ListChecks, ListTree, MousePointerSquareDashed, Plus, Scale, Settings2, Sigma, SlidersHorizontal, Table2, Undo2, Workflow, X } from 'lucide-react';
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ReservesBalance } from './ReservesBalanceView';
 import { type Breakdown, type ByPeriod, type CalculatedColumn, type ChangedSince, type ColourBy, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList, type TraceOn } from '@/bridge';
@@ -1239,6 +1239,7 @@ export function ReservesTable({
                 <RibbonGroup name="Kept with the table" className="flex-row items-center gap-0.5">
                   {sheetButton('views', <Bookmark />, 'Saved views', 'Its saved views of the Grid: a filter, groups, fields and sort kept by name', 'analyse-views')}
                   {sheetButton('ranges', <Filter />, 'Ranges', 'Named filters of its leaves: made, changed, shown and isolated', 'ranges-open')}
+                  {sheetButton('measures', <Sigma />, 'Measures', 'Numbers written once on this table, each worked on the totals of whatever it is shown for: the Schedule pages, cases and report read them from here', 'analyse-measures')}
                   {sheetButton('checks', <ListChecks />, 'Checks', 'Whether its numbers hold: no rows like these, a total within a tolerance, or every block balances', 'analyse-checks')}
                 </RibbonGroup>
                 <RibbonGroup name="Beside it" className="flex-row items-center gap-0.5">

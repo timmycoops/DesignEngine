@@ -39,7 +39,7 @@ drawing was that a parameter should have its own columns, its rows be ranges, an
 - A new row goes at the top, or above the row picked, so no wider row takes its blocks first.
 - Rows are counted and filtered by `parameter_rows.rs` on the table the parameter belongs to, else the first that reads it. Nothing is
   counted for a row chosen by something the table has no column for, such as the material of a piece.
-- File version 34.
+- File version 35.
 
 **In the app**, the Parameters sheet of a table lists its parameters in their folders beside the one that's open (`ParameterEditor.tsx`). The
 list of one row at a time and the grid on its side are both gone: one page for a parameter, wherever it opens.

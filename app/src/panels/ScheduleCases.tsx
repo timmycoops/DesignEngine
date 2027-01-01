@@ -16,7 +16,7 @@ import { type CasesSheet, casesLook, type MeasureKey, onCasesLook, setCasesLook 
 import { useWorkspace } from '@/workspace/context';
 import { focusPart, publishCases } from '@/workspace/scheduleSide';
 import { alike, Box, partOf, rowsFor, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
-import { alikeWords, apart, apartShort, apartWords, CASE_COLUMNS, caseBars, caseLead, changeWords, copied, type End, freeName, LEVER_COLUMNS, type LeverRow, leavesMore, leverLead, leverRows, type Measure, MEASURE_WORDS, measureOf, measuresFor, moveWords, nextCase, nothing, placeWords, removeChange, renamed, type Rows, rowsNamed, setRow, toneOf, valueWords, without, wordsOf } from './caseSums';
+import { alikeWords, apart, apartShort, apartWords, CASE_COLUMNS, caseBars, caseLead, changeWords, copied, type End, freeName, LEVER_COLUMNS, type LeverRow, leavesMore, leverLead, leverRows, type Measure, measureOf, measuresFor, measureWords, moveWords, nextCase, nothing, placeWords, removeChange, renamed, type Rows, rowsNamed, setRow, toneOf, valueOf, valueWords, without, wordsOf } from './caseSums';
 import type { NumberAsk } from './CaseNumber';
 import { comparePicks, CompareSheet } from './CompareCases';
 import { fmt } from './format';
@@ -163,7 +163,7 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet
                   <Select className="h-7 w-52" aria-label="What they're judged by" value={measure} onChange={(e) => setCasesLook({ measure: e.target.value as MeasureKey })}>
                     {measures.map((k) => (
                       <option key={k} value={k}>
-                        {MEASURE_WORDS[k]}
+                        {measureWords(k)}
                       </option>
                     ))}
                   </Select>
@@ -483,7 +483,7 @@ function Cases({ view, page, m, picked, edit, ask }: { view: ScheduleSetupView; 
       shown.map((m) => {
         const d = base ? null : apart(m, page.base, run);
         return (
-          <td key={m.key} className={TDN} data-measure={m.key} data-value={run?.figures ? (m.key === 'finish' ? run.figures.finish_hour : (run.measures?.[m.key] ?? '')) : ''} data-apart={d ?? ''}>
+          <td key={m.key} className={TDN} data-measure={m.key} data-value={run?.figures ? (m.key === 'finish' ? run.figures.finish_hour : (valueOf(m, run) ?? '')) : ''} data-apart={d ?? ''}>
             {valueWords(m, run)}
             {m.key === 'product' && (run?.figures?.product?.short ?? 0) > 0.5 && <span className="block text-warning">{fmt(run?.figures?.product?.short ?? 0)} t short of the least</span>}
             {!base && run?.figures && <span className={cn('block', TONE[toneOf(m, d)])}>{d === null ? apartWords(m, null, page.base, run) : apartShort(m, d)}</span>}

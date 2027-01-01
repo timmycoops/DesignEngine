@@ -7,10 +7,11 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use zd_core::leaves::{levels, rows_fitting};
-use zd_core::{ChartKind, ColumnValues, FieldRule, Table, TableChart};
+use zd_core::{ByPeriod, ChartKind, ColumnValues, FieldRule, Table, TableChart};
 
 use crate::reserves_view::{add_up_column, children_of, geometry_weight};
-use crate::table_calc::{ParameterLookup, Worked};
+use crate::table_calc::{On, ParameterLookup, Worked};
+use crate::table_periods::{Parts, Periods, needed};
 
 /// The most points a scatter shows; past it an even sample, said on the chart.
 pub const MOST_POINTS: usize = 50_000;
@@ -233,6 +234,10 @@ pub fn table_chart(table: &Table, chart: &TableChart, lookup: ParameterLookup<'_
     chart.check()?;
     let rows = rows_fitting(table, &chart.when);
     let mut out = ChartView { name: chart.name.clone(), kind: chart.kind.words().into(), rows: rows.len(), ..Default::default() };
+    if let Some(by) = chart.period {
+        along_periods(table, chart, by, &rows, lookup, &mut out)?;
+        return Ok(out);
+    }
     match chart.kind {
         ChartKind::Bars => bars(table, chart, &rows, lookup, &mut out)?,
         ChartKind::Line => line(table, chart, &rows, lookup, &mut out)?,
@@ -330,6 +335,79 @@ fn line(table: &Table, chart: &TableChart, rows: &[usize], lookup: ParameterLook
         let marks = places.iter().map(|(_, under, more)| ChartMark { value: f.group(table, under), rows: under.len(), words: words_with(&chart.when, more) }).collect();
         out.series.push(ChartSeries { name: f.name.clone(), unit: f.unit.clone(), adds_up: f.adds_up(), marks });
     }
+    Ok(())
+}
+
+/// A chart's rows as a run dug them: its fields worked on the whole, the parts, and each period's parts in order.
+struct Dug<'a> {
+    whole: Worked<'a>,
+    periods: Periods<'a>,
+    parts: Parts,
+    under: Vec<(String, Vec<usize>)>,
+}
+
+fn dug_for<'a>(table: &'a Table, chart: &TableChart, by: ByPeriod, rows: &[usize], lookup: ParameterLookup<'_>) -> Result<Dug<'a>, String> {
+    let fields = |n: &str| chart.fields.iter().any(|f| f == n);
+    let whole = Worked::totals(table, &fields, rows, lookup);
+    let periods = Periods::of(table, by, lookup)?;
+    let parts = periods.parts(rows, &needed(table, &whole, &|n| fields(n) || chart.by.as_deref() == Some(n)), whole.reads_a_run());
+    let under = periods.each(&parts);
+    Ok(Dug { whole, periods, parts, under })
+}
+
+/// Bars or a line along the months, quarters or years the rows were dug in (decision 0156), each worked on the totals of what
+/// was dug in it, as the Grid's groups by month are. What the run never dug is left out, and said.
+fn along_periods(table: &Table, chart: &TableChart, by: ByPeriod, rows: &[usize], lookup: ParameterLookup<'_>, out: &mut ChartView) -> Result<(), String> {
+    let Dug { whole, periods, parts, under } = dug_for(table, chart, by, rows, lookup)?;
+    let fields = |n: &str| chart.fields.iter().any(|f| f == n);
+    let all: Vec<usize> = (0..parts.of.len()).collect();
+    let worked = Worked::on_parts(&parts, &fields, On::totals_of(&all), &|i| format!("row {}", parts.of[i] + 1), lookup, &whole);
+    // What a field is, and its value over some of the parts.
+    let of = |name: &str| -> Result<(String, String, bool), String> {
+        if let Some(c) = table.column(name) {
+            return match c.values {
+                ColumnValues::Number(_) => Ok((c.name.clone(), c.unit.clone(), c.rule == Some(FieldRule::AddsUp))),
+                ColumnValues::Text(_) => Err(format!("{name} holds words: chart a field of numbers")),
+            };
+        }
+        let c = table.calculated.iter().find(|c| c.name == name).ok_or_else(|| format!("the table has no field {name}"))?;
+        if c.words {
+            return Err(format!("{name} holds words: chart a field of numbers"));
+        }
+        worked.why_not(name).map_or_else(|| Ok((c.name.clone(), c.unit.clone(), c.rule == FieldRule::AddsUp)), |why| Err(format!("{name}: {why}")))
+    };
+    let value = |name: &str, on: &[usize]| if table.column(name).is_some() { add_up_column(&parts.table, name, on) } else { worked.group_number(name, on) };
+    out.across = periods.column.clone();
+    out.categories = under.iter().map(|(w, _)| w.clone()).collect();
+    let dug: Vec<usize> = under.iter().flat_map(|(_, u)| u.iter().copied()).collect();
+    match chart.by.as_deref().filter(|_| chart.kind == ChartKind::Bars) {
+        None => {
+            for f in &chart.fields {
+                let (name, unit, adds_up) = of(f)?;
+                let marks = under.iter().map(|(_, on)| ChartMark { value: value(f, on), rows: on.len(), words: chart.when.clone() }).collect();
+                out.series.push(ChartSeries { name, unit, adds_up, marks });
+            }
+        }
+        Some(by) => {
+            let (field, (_, unit, adds_up)) = (&chart.fields[0], of(&chart.fields[0])?);
+            out.by = legend_field(by);
+            let words = words_of(&parts.table, by)?;
+            for (b, _) in children_of(Some(&parts.table), by, &words, &dug) {
+                let marks = under.iter().map(|(_, on)| {
+                    let on: Vec<usize> = on.iter().copied().filter(|&i| words[i] == b).collect();
+                    ChartMark { value: value(field, &on), rows: on.len(), words: words_with(&chart.when, &[(by, b.clone())]) }
+                });
+                let marks = marks.collect();
+                out.series.push(ChartSeries { name: if b.is_empty() { NO_WORDS.to_string() } else { b }, unit: unit.clone(), adds_up, marks });
+            }
+        }
+    }
+    let left = parts.period.iter().filter(|p| **p == zd_script::NOT_DUG).count();
+    if left > 0 {
+        out.said.push(format!("{} row{} not all dug, what's left of {} left out", group_digits(left), if left == 1 { "" } else { "s" }, if left == 1 { "it" } else { "them" }));
+    }
+    out.said.extend(worked.notes());
+    out.said.extend(periods.notes(&parts, &fields, &[]));
     Ok(())
 }
 
@@ -460,6 +538,15 @@ fn weight_name_first<'v>(field: &'v Values<'_>) -> &'v str {
 pub fn chart_mark_rows(table: &Table, chart: &TableChart, series: usize, mark: usize, lookup: ParameterLookup<'_>) -> Result<Vec<usize>, String> {
     let rows = rows_fitting(table, &chart.when);
     let mut said = Vec::new();
+    if let Some(by) = chart.period {
+        let Dug { parts, under, .. } = dug_for(table, chart, by, &rows, lookup)?;
+        let (_, on) = under.get(mark).ok_or("no such period")?;
+        let split = chart.by.as_deref().filter(|_| chart.kind == ChartKind::Bars).map(|by| words_of(&parts.table, by).map(|w| (by, w))).transpose()?;
+        let Some((by, words)) = split else { return Ok(on.iter().map(|&i| parts.of[i] as usize).collect()) };
+        let dug: Vec<usize> = under.iter().flat_map(|(_, u)| u.iter().copied()).collect();
+        let (b, _) = children_of(Some(&parts.table), by, &words, &dug).into_iter().nth(series).ok_or("no such series")?;
+        return Ok(on.iter().filter(|&&i| words[i] == b).map(|&i| parts.of[i] as usize).collect());
+    }
     match chart.kind {
         ChartKind::Scatter => Err("a scatter's points are rows: take the point's row".into()),
         ChartKind::Bars => {

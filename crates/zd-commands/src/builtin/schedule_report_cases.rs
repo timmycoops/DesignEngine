@@ -14,6 +14,8 @@ pub struct ReportCases {
     /// What its coal and waste are in; none where it has no such process.
     pub coal: Option<String>,
     pub waste: Option<String>,
+    /// The scheduled table's own measures (0156) and their units: where there are any, no strip ratio of the app's is given.
+    pub own: Vec<(String, String)>,
     /// How many months its tonnes and BCM are of.
     pub months: usize,
     pub blended: bool,
@@ -68,5 +70,6 @@ pub(super) fn cases_of(held: &SetupCache, project: &Project, id: ObjectId) -> Re
         }
     };
     let rows = std::iter::once(row(&v.name, v.base.as_ref())).chain(v.cases.iter().map(|c| row(&c.name, c.run.as_ref()))).collect();
-    Ok(ReportCases { rows, coal: unit(&v.coal), waste: unit(&v.waste), months: base.months.len().min(EARLY_MONTHS), blended: v.blended, priced: v.priced, ramped: v.ramped, changed: v.changed.clone() })
+    let own = base.measures.iter().map(|m| (m.name.clone(), m.unit.clone())).collect();
+    Ok(ReportCases { rows, own, coal: unit(&v.coal), waste: unit(&v.waste), months: base.months.len().min(EARLY_MONTHS), blended: v.blended, priced: v.priced, ramped: v.ramped, changed: v.changed.clone() })
 }

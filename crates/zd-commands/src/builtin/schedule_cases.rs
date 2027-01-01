@@ -16,7 +16,7 @@ use zd_core::{AttrValue, Attributes, Body, Change, ColumnValues, Object, ObjectI
 use zd_sched::calendar::when;
 use zd_sched::costs::{Per, measure};
 use zd_sched::paths::Mark;
-use zd_sched::periods::{PeriodKind, RunColumns};
+use zd_sched::periods::{PeriodEdges, PeriodKind, RunColumns};
 use zd_sched::{Params, Sequenced, TruckRun, side_by_side};
 
 use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER, days_said, output_table};
@@ -35,6 +35,7 @@ use super::schedule_path_tasks::setup_ran;
 use super::schedule_results::{numbers, result_tables, words};
 use super::schedule_setup::{owned_by, set_part, setup_parts};
 use super::schedule_tree::names_parameter_table;
+use crate::table_measures::on_a_run;
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// Which of a scenario's tables hold its cases' runs, a row a run, and their figures, a row a run a month.
@@ -89,6 +90,16 @@ pub struct CaseSeries {
     pub months: Vec<Option<f64>>,
 }
 
+/// One of the scheduled table's measures (0156) on a run: each month's, and what its first twelve months come to, worked on
+/// their totals.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CaseMeasure {
+    pub name: String,
+    pub unit: String,
+    pub months: Vec<Option<f64>>,
+    pub early: Option<f64>,
+}
+
 /// What a run came to.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct CaseFigures {
@@ -114,6 +125,9 @@ pub struct CaseFigures {
     /// What each cost with a rate came to in each month, $ (0139); or why its costs can't be worked out.
     pub costs: Vec<CaseSeries>,
     pub not_costed: Option<String>,
+    /// The measures of the table it schedules, in its order; or why they can't be worked out.
+    pub measures: Vec<CaseMeasure>,
+    pub not_measured: Option<String>,
     /// What its rolling ramps came to (0142); none where it has none.
     pub ramps: Option<RampFigures>,
 }
@@ -285,6 +299,8 @@ impl<'a> Tried<'a> {
             not_blended: None,
             costs: Vec::new(),
             not_costed: None,
+            measures: Vec::new(),
+            not_measured: None,
             ramps: if plan.ramps.any() { ramp_figures(plan, &dug_by(plan, &ran.done.events), &edges.ends) } else { None },
             months: edges.labels,
             from: edges.from,
@@ -305,11 +321,17 @@ impl<'a> Tried<'a> {
             let mut figures = ran.1.clone();
             // A schedule whose coal can't be blended, or whose costs can't be read, is still a schedule: it says why it has none.
             let costed = trial.parts.part("costs").is_some_and(|t| t.rows() > 0);
-            if self.blend_by.is_some() || costed {
+            let scheduled = trial.used.get("table").unwrap_or(self.table_object);
+            let measured = matches!(&scheduled.body, Body::Table(t) if t.measures().next().is_some());
+            if self.blend_by.is_some() || costed || measured {
                 let project = as_if_run(self, &trial, &ran.0);
                 let project = project.as_ref().map_err(Clone::clone);
                 if costed {
                     figures.not_costed = project.clone().and_then(|p| add_costs(p, self.schedule.id, &mut figures)).err();
+                }
+                if measured {
+                    let edges = zd_sched::kind_edges(PeriodKind::Month, &ran.0.ready.line, ran.0.done.end());
+                    figures.not_measured = project.clone().and_then(|p| add_measures(p, self.schedule.id, &edges, &mut figures)).err();
                 }
                 if let Some(by) = &self.blend_by {
                     figures.not_blended = project.and_then(|p| add_product(p, self.schedule.id, by, &mut figures)).err();
@@ -322,6 +344,14 @@ impl<'a> Tried<'a> {
             Err(e) => (CaseRun { kind, name: name.into(), figures: None, said: Vec::new(), refused: Some(e), mark }, None),
         }
     }
+}
+
+/// Its table's measures on what it dug, by month and over its first twelve.
+fn add_measures(project: &Project, id: ObjectId, months: &PeriodEdges, figures: &mut CaseFigures) -> Result<(), String> {
+    let dug = on_a_run(project, id, months, |dug| (dug.each(), dug.in_first(EARLY_MONTHS)))?;
+    let (each, early) = dug.unwrap_or_default();
+    figures.measures = each.into_iter().zip(early).map(|(m, early)| CaseMeasure { name: m.name, unit: m.unit, months: m.each, early }).collect();
+    Ok(())
 }
 
 fn mark_of(changes: &[CaseChange]) -> String {
@@ -629,7 +659,9 @@ fn days_later(f: &CaseFigures, base: &CaseFigures) -> Option<f64> {
 }
 
 /// Its columns of words. `Changes` is what they did, `Made of` the changes themselves ([`CaseChange::mark`]), to know a run by.
-const RUN_WORDS: [&str; 10] = ["Kind", "Name", "Changes", "Refused", "Start", "Finish", "Made of", BLEND_ANSWER, NOT_BLENDED, "Not costed"];
+const RUN_WORDS: [&str; 11] = ["Kind", "Name", "Changes", "Refused", "Start", "Finish", "Made of", BLEND_ANSWER, NOT_BLENDED, "Not costed", "Not measured"];
+/// What both tables call a measure's column, before its name: its first twelve months by run, and each month's.
+const MEASURE: &str = "Measure\\";
 /// What the months table calls a cost's column, before its name.
 const COST: &str = "Cost\\";
 /// And what's standing in ramps at a month's end, before its process.
@@ -641,7 +673,7 @@ fn runs_table(runs: &[CaseRun]) -> Table {
     let text = |name: &str, of: &dyn Fn(&CaseRun) -> String| TableColumn::text(name, runs.iter().map(|r| Some(of(r)).filter(|w| !w.is_empty())).collect());
     let number = |name: &str, unit: &str, of: &dyn Fn(&CaseFigures) -> f64| TableColumn::number(name, unit, runs.iter().map(|r| r.figures.as_ref().map(of)).collect());
     let figures = |of: fn(&CaseFigures) -> &str| move |r: &CaseRun| r.figures.as_ref().map(|f| of(f).to_string()).unwrap_or_default();
-    let [kind, name, said, refused, start, finish, mark, answer, not_blended, not_costed] = RUN_WORDS;
+    let [kind, name, said, refused, start, finish, mark, answer, not_blended, not_costed, not_measured] = RUN_WORDS;
     let mut columns = vec![
         text(kind, &|r| r.kind.word().into()),
         text(name, &|r| r.name.clone()),
@@ -664,10 +696,28 @@ fn runs_table(runs: &[CaseRun]) -> Table {
     if runs.iter().filter_map(|r| r.figures.as_ref()).any(|f| f.not_costed.is_some()) {
         columns.push(text(not_costed, &|r| r.figures.as_ref().and_then(|f| f.not_costed.clone()).unwrap_or_default()));
     }
+    if runs.iter().filter_map(|r| r.figures.as_ref()).any(|f| f.not_measured.is_some()) {
+        columns.push(text(not_measured, &|r| r.figures.as_ref().and_then(|f| f.not_measured.clone()).unwrap_or_default()));
+    }
+    for (name, unit) in measure_names(runs.iter().filter_map(|r| r.figures.as_ref())) {
+        let early = runs.iter().map(|r| r.figures.as_ref()?.measures.iter().find(|m| m.name == name)?.early);
+        columns.push(TableColumn::number(&format!("{MEASURE}{name}"), unit, early.collect()));
+    }
     if runs.iter().filter_map(|r| r.figures.as_ref()).any(|f| f.ramps.is_some()) {
         columns.push(TableColumn::number(NO_WAY_OUT, "", runs.iter().map(|r| r.figures.as_ref()?.ramps.as_ref().map(|x| x.no_way_out as f64)).collect()));
     }
     Table { columns, inputs: vec![TableIn::ByHand], ..Table::default() }
+}
+
+/// The measures any of these runs has, each once with its unit.
+fn measure_names<'a>(runs: impl Iterator<Item = &'a CaseFigures>) -> Vec<(&'a str, &'a str)> {
+    let mut names: Vec<(&str, &str)> = Vec::new();
+    for m in runs.flat_map(|f| &f.measures) {
+        if !names.iter().any(|(n, _)| *n == m.name) {
+            names.push((&m.name, &m.unit));
+        }
+    }
+    names
 }
 
 /// Every run's months as a table. A column a process, a reporting field and a cost any of them has.
@@ -691,6 +741,10 @@ fn months_table(runs: &[CaseRun]) -> Table {
             columns.push(TableColumn::number(&format!("{prefix}{name}"), unit, values));
         }
     }
+    for (name, unit) in measure_names(with.iter().map(|(_, f)| *f)) {
+        let values = rows.iter().map(|(_, f, k)| f.measures.iter().find(|m| m.name == name).and_then(|m| m.months[*k])).collect();
+        columns.push(TableColumn::number(&format!("{MEASURE}{name}"), unit, values));
+    }
     let worth = |f: &CaseFigures, k: usize| f.product.as_ref().and_then(|p| p.worth.get(k).copied().flatten());
     if with.iter().any(|(_, f)| worth(f, 0).is_some()) {
         columns.push(TableColumn::number(WORTH, "$", rows.iter().map(|(_, f, k)| worth(f, *k)).collect()));
@@ -705,7 +759,7 @@ fn kept_runs(project: &Project, name: &str) -> Option<(String, Vec<CaseRun>)> {
     let table = |what: &str| found.iter().find(|r| r.what == what).and_then(|r| project.object(r.id)).and_then(|o| if let Body::Table(t) = &o.body { Some((o, &**t)) } else { None });
     let ((o, runs), (_, months)) = (table(CASE_RUNS_TABLE)?, table(CASE_MONTHS_TABLE)?);
     let Some(AttrValue::Text(marks)) = o.attributes.get(CASES_READ_ATTRIBUTE) else { return None };
-    let [kinds, names, said, refused, start, finish, mark, answer, not_blended, not_costed] = RUN_WORDS.map(|c| words(runs, c));
+    let [kinds, names, said, refused, start, finish, mark, answer, not_blended, not_costed, not_measured] = RUN_WORDS.map(|c| words(runs, c));
     let [hour, tasks, undone, waited, short] = ["Finish hour", "Tasks", "Undone", WAITING, SHORT].map(|c| numbers(runs, c));
     let (month_kinds, month_names, labels, from, waiting) = (words(months, "Kind"), words(months, "Name"), words(months, "Month"), words(months, "From"), numbers(months, WAITING));
     let series = |prefix: &str, rows: &[usize]| -> Vec<CaseSeries> {
@@ -715,6 +769,15 @@ fn kept_runs(project: &Project, name: &str) -> Option<(String, Vec<CaseRun>)> {
             let values: Vec<Option<f64>> = rows.iter().map(|&r| v[r]).collect();
             // A process or a field this run hadn't has nothing in any month of it.
             values.iter().any(Option::is_some).then(|| CaseSeries { name: name.into(), unit: c.unit.clone(), months: values })
+        })
+        .collect()
+    };
+    // Every one is kept, a month with no value too: a run whose measure can't be worked out on any still has it.
+    let measured = |run: usize, rows: &[usize]| -> Vec<CaseMeasure> {
+        let mine = runs.columns.iter().filter_map(|c| if let ColumnValues::Number(v) = &c.values { c.name.strip_prefix(MEASURE).map(|n| (n, c, v)) } else { None });
+        mine.map(|(name, c, early)| {
+            let months = months.column(&c.name).and_then(|m| if let ColumnValues::Number(v) = &m.values { Some(rows.iter().map(|&r| v[r]).collect()) } else { None });
+            CaseMeasure { name: name.into(), unit: c.unit.clone(), months: months.unwrap_or_else(|| vec![None; rows.len()]), early: early[run] }
         })
         .collect()
     };
@@ -740,6 +803,8 @@ fn kept_runs(project: &Project, name: &str) -> Option<(String, Vec<CaseRun>)> {
             not_blended: Some(not_blended[r].clone()).filter(|w| !w.is_empty()),
             costs: series(COST, &rows),
             not_costed: Some(not_costed[r].clone()).filter(|w| !w.is_empty()),
+            measures: measured(r, &rows),
+            not_measured: Some(not_measured[r].clone()).filter(|w| !w.is_empty()),
             ramps: no_way_out.and_then(|v| v[r]).zip(ramps.as_ref()).map(|(n, (_, t))| RampFigures { waiting: series(IN_RAMPS, &rows), no_way_out: n as usize, ..kept_ramps(t, kind, &names[r]) }),
         });
         Some(CaseRun { kind, name: names[r].clone(), said: said[r].lines().map(String::from).collect(), refused: Some(refused[r].clone()).filter(|w| !w.is_empty()), figures, mark: mark[r].clone() })
@@ -766,6 +831,22 @@ pub struct CaseMeasures {
     pub in_ramps: f64,
     pub left: f64,
     pub no_way_out: Option<f64>,
+    /// The scheduled table's own measures (0156) over those months. Where it has any, they're what a planner judges by, and
+    /// the built-in strip ratio isn't shown.
+    pub own: Vec<OwnMeasure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OwnMeasure {
+    pub name: String,
+    pub unit: String,
+    pub value: Option<f64>,
+}
+
+impl CaseMeasures {
+    pub fn own(&self, name: &str) -> Option<f64> {
+        self.own.iter().find(|m| m.name == name)?.value
+    }
 }
 
 /// A run as the Cases page shows it.
@@ -815,8 +896,9 @@ pub struct ScheduleCasesView {
     /// Which processes the coal and the waste of the measures are.
     pub coal: Vec<String>,
     pub waste: Vec<String>,
-    /// The levers with the most say first, for each measure: by the most either end moves it.
-    pub ranked: BTreeMap<&'static str, Vec<String>>,
+    /// The levers with the most say first, for each measure: by the most either end moves it. One of the table's own is
+    /// `own:` and its name.
+    pub ranked: BTreeMap<String, Vec<String>>,
     /// Whether its cases are blended, so are judged by their product too; and whether that has prices.
     pub blended: bool,
     pub priced: bool,
@@ -866,7 +948,7 @@ pub(super) fn measures(f: &CaseFigures, base: &CaseFigures, coal: &[String], was
     let (in_ramps, left) = ramps.map_or((0.0, 0.0), |r| (r.most_waiting(coal), r.left_of(coal)));
     let (coal, waste) = (early(coal), early(waste));
     let worth = f.product.as_ref().filter(|p| !p.worth.is_empty()).map(|p| p.worth.iter().take(EARLY_MONTHS).flatten().sum());
-    CaseMeasures { later: days_later(f, base), coal, waste, ratio: coal.zip(waste).filter(|(c, _)| *c > 0.0).map(|(c, w)| w / c), waited: f.waited, product: early_product(f), worth, cost, a_bcm: cost.zip(waste_bcm(f, waste_of)).filter(|(_, w)| *w > 0.0).map(|(c, w)| c / w), in_ramps, left, no_way_out: ramps.map(|r| r.no_way_out as f64) }
+    CaseMeasures { later: days_later(f, base), coal, waste, ratio: coal.zip(waste).filter(|(c, _)| *c > 0.0).map(|(c, w)| w / c), waited: f.waited, product: early_product(f), worth, cost, a_bcm: cost.zip(waste_bcm(f, waste_of)).filter(|(_, w)| *w > 0.0).map(|(c, w)| c / w), in_ramps, left, no_way_out: ramps.map(|r| r.no_way_out as f64), own: f.measures.iter().map(|m| OwnMeasure { name: m.name.clone(), unit: m.unit.clone(), value: m.early }).collect() }
 }
 
 /// The waste of a run's first twelve months in BCM, whatever its processes count it in; none where one isn't a volume.
@@ -940,9 +1022,9 @@ fn costed(runs: &[CaseRun]) -> bool {
 
 /// The levers for each measure, the one that moves it most first; one that moves it not at all, or wasn't run, left out.
 /// A blend is solved to its own rounding, so under a millionth of what's made, of what it's worth or of what it costs, is not at all.
-fn ranked(levers: &[LeverView], base: &CaseMeasures) -> BTreeMap<&'static str, Vec<String>> {
-    type Of = fn(&CaseMeasures) -> Option<f64>;
-    let measures: [(&str, Of); 12] = [("later", |m| m.later), ("coal", |m| m.coal), ("waste", |m| m.waste), ("ratio", |m| m.ratio), ("waited", |m| Some(m.waited)), ("product", |m| m.product), ("worth", |m| m.worth), ("cost", |m| m.cost), ("a_bcm", |m| m.a_bcm), ("in_ramps", |m| Some(m.in_ramps)), ("left", |m| Some(m.left)), ("no_way_out", |m| m.no_way_out)];
+fn ranked(levers: &[LeverView], base: &CaseMeasures) -> BTreeMap<String, Vec<String>> {
+    type Of<'a> = &'a dyn Fn(&CaseMeasures) -> Option<f64>;
+    let measures: [(&str, Of); 12] = [("later", &|m| m.later), ("coal", &|m| m.coal), ("waste", &|m| m.waste), ("ratio", &|m| m.ratio), ("waited", &|m| Some(m.waited)), ("product", &|m| m.product), ("worth", &|m| m.worth), ("cost", &|m| m.cost), ("a_bcm", &|m| m.a_bcm), ("in_ramps", &|m| Some(m.in_ramps)), ("left", &|m| Some(m.left)), ("no_way_out", &|m| m.no_way_out)];
     let by = |name: &str, of: Of| {
         let least = if ["product", "worth", "cost", "a_bcm"].contains(&name) { of(base).map_or(0.0, |b| b.abs() * 1e-6) } else { 0.0 };
         let moves = |l: &LeverView| [&l.low, &l.high].into_iter().flatten().filter_map(|r| of(r.measures.as_ref()?).zip(of(base))).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
@@ -950,7 +1032,8 @@ fn ranked(levers: &[LeverView], base: &CaseMeasures) -> BTreeMap<&'static str, V
         most.sort_by(|a, b| b.0.total_cmp(&a.0));
         most.into_iter().map(|(_, n)| n.to_string()).collect()
     };
-    measures.into_iter().map(|(name, of)| (name, by(name, of))).collect()
+    let own = base.own.iter().map(|m| (format!("own:{}", m.name), by("own", &|x: &CaseMeasures| x.own(&m.name))));
+    measures.into_iter().map(|(name, of)| (name.to_string(), by(name, of))).chain(own).collect()
 }
 
 /// What the runs read that isn't as it was, by name.

@@ -235,6 +235,26 @@ struct WorkedColumn<'a> {
     every: bool,
 }
 
+/// What to work out: these rows, or only what a group of them comes to.
+#[derive(Clone, Copy)]
+pub(crate) struct On<'r> {
+    rows: &'r [usize],
+    /// A column nothing else reads, worked from its inputs, isn't worked on each row: only its totals are asked for.
+    totals_only: bool,
+}
+
+impl<'r> From<&'r [usize]> for On<'r> {
+    fn from(rows: &'r [usize]) -> On<'r> {
+        On { rows, totals_only: false }
+    }
+}
+
+impl<'r> On<'r> {
+    pub(crate) fn totals_of(rows: &'r [usize]) -> On<'r> {
+        On { rows, totals_only: true }
+    }
+}
+
 /// A table's calculated columns worked out together (Table calculations plan, TC1): those asked for and every one they
 /// read, each after what it reads, on the rows asked for. What's read from here is what every view and command shows, so
 /// a formula has one value wherever it's read.
@@ -255,17 +275,22 @@ impl<'a> Worked<'a> {
     /// The calculated columns of `table` that `wanted` names, worked out on `rows`; `label` names a row where a formula
     /// stops on it. A name a column of values has is left to that column.
     pub fn out(table: &'a Table, wanted: &dyn Fn(&str) -> bool, rows: &[usize], label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>) -> Worked<'a> {
-        Self::out_of(table, &table.calculated, wanted, rows, label, lookup, None)
+        Self::out_of(table, &table.calculated, wanted, rows.into(), label, lookup, None)
+    }
+
+    /// As [`Worked::out`], for what groups of its rows come to and never a row's own value.
+    pub(crate) fn totals(table: &'a Table, wanted: &dyn Fn(&str) -> bool, rows: &[usize], lookup: ParameterLookup<'_>) -> Worked<'a> {
+        Self::out_of(table, &table.calculated, wanted, On::totals_of(rows), &row_label(table), lookup, None)
     }
 
     /// As [`Worked::out`] on some of the parts of a table's rows (decision 0153), what they read of other rows read from
     /// `whole`, the table's own.
-    pub(crate) fn on_parts(parts: &'a Parts, wanted: &dyn Fn(&str) -> bool, rows: &[usize], label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>, whole: &Worked<'_>) -> Worked<'a> {
-        Self::out_of(&parts.table, &parts.table.calculated, wanted, rows, label, lookup, Some((parts, whole)))
+    pub(crate) fn on_parts(parts: &'a Parts, wanted: &dyn Fn(&str) -> bool, on: On<'_>, label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>, whole: &Worked<'_>) -> Worked<'a> {
+        Self::out_of(&parts.table, &parts.table.calculated, wanted, on, label, lookup, Some((parts, whole)))
     }
 
     /// As [`Worked::out`], with the calculated columns given apart from the table: one being edited among its others.
-    fn out_of(table: &'a Table, calculated: &'a [CalculatedColumn], wanted: &dyn Fn(&str) -> bool, rows: &[usize], label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>, parts: Option<(&Parts, &Worked<'_>)>) -> Worked<'a> {
+    fn out_of(table: &'a Table, calculated: &'a [CalculatedColumn], wanted: &dyn Fn(&str) -> bool, on: On<'_>, label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>, parts: Option<(&Parts, &Worked<'_>)>) -> Worked<'a> {
         let mut order = calc_order::in_order(table, calculated, wanted, lookup);
         let mut out = Worked { table, columns: Vec::with_capacity(order.at.len()), refused: Vec::new(), said: Vec::new(), of_runs: Vec::new(), order: Default::default() };
         let runs = parts.map_or_else(Runs::default, |(p, whole)| Runs::on_parts(p, whole.table));
@@ -273,9 +298,11 @@ impl<'a> Worked<'a> {
         let every = if parts.is_some() { vec![false; calculated.len()] } else { order.on_every_row() };
         let all: Vec<usize> = if every.contains(&true) { (0..table.rows()).collect() } else { Vec::new() };
         // A part that's all of its row has the row's own values: only blocks dug over a period's end are worked out again.
-        let (own, split): (Vec<usize>, Vec<usize>) = rows.iter().partition(|&&i| parts.is_some_and(|(p, _)| p.full[i]));
+        let (own, split): (Vec<usize>, Vec<usize>) = on.rows.iter().partition(|&&i| parts.is_some_and(|(p, _)| p.full[i]));
         for &i in &order.at {
             let c = &calculated[i];
+            // Every one that reads it comes after it, and is asked for or read by one that is.
+            let total_only = on.totals_only && !every[i] && c.rule == FieldRule::FromInputs && !order.at.iter().any(|&j| order.reads[j].contains(&i));
             let reads = &order.reads[i];
             let why = order.refused[i].clone().or_else(|| reads.iter().chain(&order.through[i]).find_map(|&d| order.refused[d].as_ref().map(|w| format!("it reads {}, which can't be worked out: {w}", calculated[d].name))));
             let made = match why {
@@ -289,7 +316,7 @@ impl<'a> Worked<'a> {
                         Some((p, whole)) => whole.other_rows(c, calculated, lookup).map(|s| s.for_parts(p.of.clone())),
                     };
                     calc.others = others.map(Arc::new).or(calc.others);
-                    out.work(calc, if every[i] { &all } else { &split }, label);
+                    out.work(calc, if total_only { &[] } else if every[i] { &all } else { &split }, label);
                     if let Some((p, whole)) = parts {
                         out.take_from(whole, &p.of, &own);
                     }
@@ -546,7 +573,7 @@ pub(crate) fn in_a_cell(table: &Table, formula: &CalculatedColumn, rows: &[usize
     let mut first: Option<(ColumnValues, Option<String>)> = None;
     for words in [false, true] {
         all.last_mut().expect("just put there").words = words;
-        let worked = Worked::out_of(table, &all, &|n| n == formula.name, rows, label.unwrap_or(&named), lookup, None);
+        let worked = Worked::out_of(table, &all, &|n| n == formula.name, rows.into(), label.unwrap_or(&named), lookup, None);
         if let Some(why) = worked.why_not(&formula.name) {
             return Err(why.to_string());
         }
@@ -577,7 +604,7 @@ fn with_column(table: &Table, column: &CalculatedColumn) -> Vec<CalculatedColumn
 /// how. Nothing is kept.
 pub fn trace(table: &Table, column: &CalculatedColumn, rows: &[usize], label: &str, lookup: ParameterLookup<'_>) -> Result<FormulaTraceView, String> {
     let all = with_column(table, column);
-    let worked = Worked::out_of(table, &all, &|n| n == column.name, rows, &row_label(table), lookup, None);
+    let worked = Worked::out_of(table, &all, &|n| n == column.name, rows.into(), &row_label(table), lookup, None);
     traced(&worked, column, rows, label)
 }
 
@@ -585,14 +612,14 @@ pub fn trace(table: &Table, column: &CalculatedColumn, rows: &[usize], label: &s
 pub fn trace_in(table: &Table, column: &CalculatedColumn, rows: &[usize], label: &str, lookup: ParameterLookup<'_>, by: zd_core::ByPeriod, period: &str) -> Result<FormulaTraceView, String> {
     let all = with_column(table, column);
     let wanted = |n: &str| n == column.name;
-    let whole = Worked::out_of(table, &all, &wanted, rows, &row_label(table), lookup, None);
+    let whole = Worked::out_of(table, &all, &wanted, rows.into(), &row_label(table), lookup, None);
     let periods = crate::table_periods::Periods::of(table, by, lookup)?;
     let mut parts = periods.parts(rows, &crate::table_periods::needed(table, &whole, &wanted), whole.reads_a_run());
     parts.table.calculated = all.clone();
     let Some(ColumnValues::Text(said)) = parts.table.column(&periods.column).map(|c| &c.values) else { return Err("no periods".into()) };
     let on: Vec<usize> = (0..said.len()).filter(|&i| said[i].as_deref() == Some(period)).collect();
     let name = row_label(table);
-    let worked = Worked::on_parts(&parts, &wanted, &on, &|i| name(parts.of[i] as usize), lookup, &whole);
+    let worked = Worked::on_parts(&parts, &wanted, on.as_slice().into(), &|i| name(parts.of[i] as usize), lookup, &whole);
     traced(&worked, column, &on, label)
 }
 
@@ -771,7 +798,7 @@ fn tried(table: &Table, all: &[CalculatedColumn], column: &CalculatedColumn, loo
     let gives = |words: bool| {
         let mut all = all.to_vec();
         all.last_mut()?.words = words;
-        let worked = Worked::out_of(table, &all, &|n| n == column.name, &rows, &|r| format!("row {}", r + 1), lookup, None);
+        let worked = Worked::out_of(table, &all, &|n| n == column.name, rows.as_slice().into(), &|r| format!("row {}", r + 1), lookup, None);
         let any = match &worked.column(&column.name)?.values {
             ColumnValues::Number(v) => v.iter().any(Option::is_some),
             ColumnValues::Text(v) => v.iter().any(Option::is_some),
@@ -810,7 +837,7 @@ mod tests {
     }
 
     fn calc(name: &str, script: &str, adds: zd_core::FieldRule) -> CalculatedColumn {
-        CalculatedColumn { name: name.into(), unit: String::new(), script: script.into(), words: false, rule: adds, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new() }
+        CalculatedColumn { name: name.into(), unit: String::new(), script: script.into(), words: false, rule: adds, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new(), measure: false }
     }
 
     const RATIO: &str = "def formula(row):\n    row.strip_ratio = row[\"Insitu\\\\Waste\\\\volume\"] / row[\"Insitu\\\\Coal\\\\tonnes\"]\n";
@@ -998,7 +1025,7 @@ mod batch_tests {
             objects: false,
             ..Default::default()
         };
-        let c = CalculatedColumn { name: "ratio".into(), unit: String::new(), script: "def formula(row):\n    row.ratio = row.waste / row.coal\n".into(), words: false, rule: zd_core::FieldRule::AddsUp, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new() };
+        let c = CalculatedColumn { name: "ratio".into(), unit: String::new(), script: "def formula(row):\n    row.ratio = row.waste / row.coal\n".into(), words: false, rule: zd_core::FieldRule::AddsUp, parameters: Vec::new(), scripts: Vec::new(), lookups: Vec::new(), lookup_names: Vec::new(), measure: false };
         let none = |_: ObjectId| -> Option<Arc<zd_core::Object>> { None };
         t.calculated.push(c);
         let worked = Worked::out(&t, &|_| true, &rows, &|r| format!("B{r}"), &none);

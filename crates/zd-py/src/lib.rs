@@ -315,6 +315,21 @@ impl PySession {
         to_py(py, &serde_json::to_value(r).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// A table's measures (decision 0156), each its formula and what the whole table comes to, worked on the totals. Put on by
+    /// `table.calculate` with `measure` true and its rule from its inputs.
+    fn table_measures(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
+        let m = zd_commands::table_measures::table_measures(self.inner.project(), &self.table_of(table)?);
+        to_py(py, &serde_json::to_value(m).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
+    /// The measures of the table a scenario schedules on what its last run dug (decision 0156): a figure a period of `what`
+    /// (`by month`, as its results name them) and the whole, each worked on the totals of what was dug in it.
+    #[pyo3(signature = (schedule, what="by month"))]
+    fn schedule_measures(&self, py: Python<'_>, schedule: &str, what: &str) -> PyResult<Py<PyAny>> {
+        let m = zd_commands::builtin::schedule_measures(self.inner.project(), object_id(schedule)?, what).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(m).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// One of a table's saved charts worked out (decision 0117, workstream 3), by its name or id: its categories, each
     /// series' marks (value by the field's own rule, rows under it, the words that pick them), a scatter's points, and
     /// what it says about itself. Saved by `table.save_chart`.

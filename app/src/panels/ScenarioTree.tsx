@@ -13,18 +13,10 @@ import { focusInput, focusNow, focusPart, onPicked, pickSchedule, publishTree, s
 import { NewScheduleForm } from './SchedulePanel';
 import { dayWords, numbered } from './format';
 import { startingSurfaces } from './minedOut';
-import { ranOf } from './scheduleRan';
+import { isOlder, ranOf } from './scheduleRan';
 
 const ROLE_WORDS: Record<TreeInput['role'], string> = { deposit: 'Deposit', dumps: 'Dumps', calendars: 'Calendars', downtime: 'Downtime', parameters: 'Parameters', surface: 'Surfaces', washability: 'Washability' };
 const ROLES: readonly TreeInput['role'][] = ['deposit', 'dumps', 'calendars', 'downtime', 'parameters', 'surface', 'washability'];
-
-/** Whether a run's table has changed since it ran (SS3): its events table names the table and the revision it read. */
-const isOlder = (objects: readonly ObjectSummary[], events: ObjectSummary) => {
-  const [table, revision] = [events.attributes['scheduled table'], events.attributes['scheduled revision']];
-  if (typeof table !== 'string' || typeof revision !== 'number') return false;
-  const now = objects.find((o) => o.id === table);
-  return !!now && now.revision !== revision;
-};
 
 /** The tree, read again whenever an object changes; published for the Settings part's "also read by". */
 function useTree(): ScheduleTreeView | null {

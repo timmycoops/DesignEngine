@@ -309,8 +309,9 @@ pub(crate) fn changes_since(project: &Project, schedule: &Object, output: &Objec
         out.push(RunChange { id: Some(table.id), said: format!("{} has changed since", table.name) });
     }
     let marks = setup_marks(project, s);
-    // One looked up that the run said nothing of is newly read, so what reads it is said, or was run before the app kept it.
-    let said_of = |o: &Object| setup.iter().any(|(id, _)| *id == o.id.to_string()) || s.parts().iter().any(|(_, id)| *id == o.id) || !matches!(o.body, Body::Table(_));
+    // A table, parameter table or script the run said nothing of is newly read: what reads it is said where that's a change to
+    // the run, and a new formula on the table scheduled is none (0156).
+    let said_of = |o: &Object| setup.iter().any(|(id, _)| *id == o.id.to_string()) || s.parts().iter().any(|(_, id)| *id == o.id) || !matches!(o.body, Body::Table(_) | Body::ParameterTable(_) | Body::Script(_));
     for (o, _) in marks.iter().filter(|(o, m)| !setup.contains(&(o.id.to_string().as_str(), m.as_str())) && said_of(o)) {
         out.push(RunChange { id: Some(o.id), said: format!("{} has changed since", o.name) });
     }

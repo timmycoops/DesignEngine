@@ -516,6 +516,28 @@ def a_table_is_scheduled():
     assert [o["name"] for o in run["outputs"]] == ["Base output"], run["outputs"]  # one output a scenario (0130, S3)
 
 
+def a_measure_is_written_once():
+    """Waste over coal on the case `a_table_is_scheduled` works by hand, as a measure of its table (0156): 20,000 BCM over
+    10,000 t is 2 for the whole table and for the run, all of it dug in March."""
+    s = zd.Session()
+    csv = "Strip,Block,waste (m3),coal (t)\nS1,B1,10000,4000\nS1,B2,10000,6000\n"
+    table = s.run("table.import", name="Reserves", csv=csv)["outputs"][0]["id"]
+    s.run("table.levels", table=table, levels=[{"name": "Strip"}, {"name": "Block"}])
+    column = {"name": "waste_coal", "unit": "BCM/t", "script": "row.waste / row.coal", "rule": {"by": "from_inputs"}, "measure": True}
+    s.run("table.calculate", table=table, column=column)
+    (m,) = s.table_measures(table)
+    assert m["column"]["name"] == "waste_coal" and m["whole"] == 2.0 and m["said"] is None, m
+    processes = s.run("table.import", name="Processes", csv="process,field,order\nWaste dig,waste,1\nCoal dig,coal,2\n")["outputs"][0]["id"]
+    rates = s.run("table.import", name="Rates", csv="unit,process,rate\nEX1,Waste dig,1000\nLD1,Coal dig,500\n")["outputs"][0]["id"]
+    calendars = s.run("table.import", name="Calendars", csv="calendar,from,hours\nSite,2027-03-01,20\n")["outputs"][0]["id"]
+    equipment = s.run("table.import", name="Equipment", csv="unit,calendar\nEX1,Site\nLD1,Site\n")["outputs"][0]["id"]
+    made = s.run("schedule.new", name="Base", table=table, processes=processes, rates=rates, calendars=calendars, equipment=equipment)
+    scenario = next(o["id"] for o in made["outputs"] if o["name"] == "Base")
+    s.run("schedule.run", schedule=scenario)
+    (m,) = s.schedule_measures(scenario)["measures"]
+    assert m["unit"] == "BCM/t" and abs(m["whole"] - 2.0) < 1e-9 and len(m["each"]) == 1 and abs(m["each"][0] - 2.0) < 1e-9, m
+
+
 def a_scenario_is_read_by_name():
     """A scenario and its parts by name (0130, S7): the case `a_table_is_scheduled` works by hand, made a scenario Base
     and run. Base in any case; its rates by the part's words; its output as a table, a row a unit on a task; the output
@@ -941,6 +963,7 @@ def main():
     a_table_schema_is_text_both_ways()
     a_level_list_travels_with_the_schema_text()
     a_table_is_scheduled()
+    a_measure_is_written_once()
     a_scenario_is_read_by_name()
     a_ramp_tried_from_every_first_block()
     a_scenario_s_waste_goes_to_its_dumps()

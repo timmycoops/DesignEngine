@@ -2,7 +2,10 @@
 // they're judged by, and the case Play plays. Kept
 // here so a number right-clicked on another page can open its case, and remembered from page to page.
 export type CasesSheet = 'levers' | 'cases' | 'compare';
-export type MeasureKey = 'finish' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth' | 'cost' | 'a_bcm' | 'in_ramps' | 'left' | 'no_way_out';
+/** What the app works out of every run itself. */
+export type BuiltMeasure = 'finish' | 'coal' | 'waste' | 'ratio' | 'waited' | 'product' | 'worth' | 'cost' | 'a_bcm' | 'in_ramps' | 'left' | 'no_way_out';
+/** Or one of the scheduled table's own measures, by its name (0156). */
+export type MeasureKey = BuiltMeasure | `own:${string}`;
 export interface CasesLook {
   sheet: CasesSheet;
   /** The case picked, by name; empty is the scenario as it is. */
