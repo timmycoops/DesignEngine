@@ -67,6 +67,11 @@ waste line and of `ready for coal and waste only`. The stages material goes thro
 The page says whether every stage holds, and what the picked node's coal went from and to. A bar follows for each thing that moved it, then the
 stages as they were.
 
+## Tables
+
+The list opens with how many tables are ready for a schedule, when they were last run, and whose checks fail. Each has its coal, waste and strip
+ratio in the list.
+
 ## Cases
 
 The sentence says which case comes first by the measure picked, when or by how much, and which comes last. The scenario itself is named where
