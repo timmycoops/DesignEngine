@@ -125,6 +125,9 @@ impl Command for ObjectScript {
             let Body::ParameterTable(t) = &t.body else {
                 return Err(CommandError::WrongKind { id, expected: zd_core::ObjectKind::ParameterTable, found: t.kind() });
             };
+            if t.names_a_range() {
+                return Err(CommandError::Invalid("a parameter row names a range, and ranges are a table's: blocks worked on their own are in none".into()));
+            }
             tables.push(t.clone());
         }
 
@@ -171,7 +174,7 @@ impl Command for ObjectScript {
 
         // Each block as a unit (`row_units`): its row's cells, and its parameters by the block's own attributes.
         let objects: Vec<&Arc<zd_core::Object>> = ids.iter().map(|&id| project.object(id).expect("read above")).collect();
-        let units: Vec<UnitInput> = (0..table.rows()).map(|r| row_units::unit_of(row_units::row_fields(&table, r, &|_| true), row_units::parameters_for(&tables, &objects[r].attributes))).collect();
+        let units: Vec<UnitInput> = (0..table.rows()).map(|r| row_units::unit_of(row_units::row_fields(&table, r, &|_| true), &tables, &objects[r].attributes)).collect();
         let input = ColumnInput { units, ..Default::default() };
         let mut changes = Vec::new();
         let mut set_count: BTreeMap<String, usize> = BTreeMap::new();

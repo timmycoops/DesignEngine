@@ -44,7 +44,7 @@ pub(crate) fn free_name(object: &Object, table: &Table, name: &str, not: Option<
 }
 
 /// The ranges a table's words are kept in today, with where: its Input, each row dataflow's range, each step of its own
-/// dataflows, each other range. For a delete refused (decision 4) and for what's out of date (decision 9).
+/// dataflows, each row of its own parameters (0157), each other range. For a delete refused (decision 4) and for what's out of date (decision 9).
 pub fn range_uses(project: &Project, object: &Object, table: &Table) -> Vec<(ObjectId, String)> {
     let mut uses = Vec::new();
     let mut add = |words: &BTreeMap<String, String>, at: String| {
@@ -65,6 +65,11 @@ pub fn range_uses(project: &Project, object: &Object, table: &Table) -> Vec<(Obj
                 if let Some(f) = &step.formula {
                     add(&f.when, format!("{}'s step {}", o.name, step.step));
                 }
+            }
+        }
+        if let Body::ParameterTable(t) = &o.body {
+            for (i, r) in t.rows.iter().enumerate() {
+                add(&r.when, format!("{} row {}", o.name, i + 1));
             }
         }
     }
@@ -363,6 +368,13 @@ pub fn ranges_changed_since(project: &Project, log: &[LogEntry], record: &RunRec
     if let Some(Body::Dataflow(d)) = dataflow.and_then(|id| project.object(id)).map(|o| &o.body) {
         for f in d.steps.iter().filter_map(|s| s.formula.as_ref()) {
             used.extend(ranges::reached(&t.ranges, &f.when));
+        }
+        // The rows of the parameters it reads (0157): the setup's list where it has one, else the dataflow's own.
+        let listed = t.setup().map_or_else(Vec::new, |s| s.tables.clone().unwrap_or_default().into_iter().chain(s.row_dataflows.iter().filter(|r| Some(r.dataflow) == dataflow).flat_map(|r| r.tables.clone().unwrap_or_default())).collect());
+        for id in d.parameters.iter().chain(&d.lookups).chain(&listed) {
+            if let Some(Body::ParameterTable(p)) = project.object(*id).map(|o| &o.body) {
+                p.rows.iter().for_each(|r| used.extend(ranges::reached(&t.ranges, &r.when)));
+            }
         }
     }
     if let Some(w) = row_range {

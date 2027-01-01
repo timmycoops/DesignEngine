@@ -145,11 +145,16 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
                 // what they were copied from is the same setup (0112).
                 let mut before_copies = setup.clone();
                 zd_core::recipe::repoint_setup(&mut before_copies, &copies);
+                // A parameter split since into parts (0157), each put back to the one it came of: the same setup.
+                let mut before_split = setup.clone();
+                let whole = |l: &mut Option<Vec<ObjectId>>| *l = l.take().map(|l| super::parameters_split::unsplit(project, &l));
+                whole(&mut before_split.tables);
+                before_split.row_dataflows.iter_mut().for_each(|r| whole(&mut r.tables));
                 // A run made before row steps ran with it (0115, 5c-2) didn't run them: the first Run does.
                 let before_row_steps = !setup.row_dataflows.is_empty() && r.params.get("row_dataflows").is_none();
                 if before_row_steps {
                     why.push("its row steps run with it now: it runs once to take them in".to_string());
-                } else if !(same(&setup) && same_rows(&p.row_dataflows, &setup.row_dataflows)) && !(same(&before_copies) && same_rows(&p.row_dataflows, &before_copies.row_dataflows)) {
+                } else if !(same(&setup) && same_rows(&p.row_dataflows, &setup.row_dataflows)) && !(same(&before_copies) && same_rows(&p.row_dataflows, &before_copies.row_dataflows)) && !(same(&before_split) && same_rows(&p.row_dataflows, &before_split.row_dataflows)) {
                     why.push("its setup changed since it ran".to_string());
                 }
             }

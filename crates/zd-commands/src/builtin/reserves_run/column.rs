@@ -313,7 +313,8 @@ pub(super) fn column_attributes(run: &ColumnRun<'_>) -> Attributes {
     for (level, word) in run.upper.iter().zip(&run.column.key.path) {
         attributes.insert(level.clone(), AttrValue::Text(word.clone()));
     }
-    attributes
+    // The ranges the whole column is in, where a parameter's row names one (0157).
+    if run.tables.iter().any(|t| t.names_a_range()) { run.ranges.view().carrying(&attributes) } else { attributes }
 }
 
 /// An allocation step on a column (Waste allocation plan, decisions 1, 3 and 4): the script given the column's units,

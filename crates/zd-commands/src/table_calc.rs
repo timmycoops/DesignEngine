@@ -193,6 +193,10 @@ fn compile<'a>(table: &Table, calculated: &'a [CalculatedColumn], column: &'a Ca
     }
     names.libraries = crate::builtin::libraries_of(&|id| lookup.held(id), &column.scripts).map_err(said)?;
     let (named, schedules) = crate::calc_lookups::looked_up(table, column, runs, lookup).map_err(said)?;
+    let looks_up_ranges = row_units::names_ranges(&named);
+    let read = parameters.iter().map(|p| ("its parameters,", p.as_ref()));
+    let looked = named.iter().filter_map(|(n, t)| if let zd_script::LookedUp::Parameters(p) = t { Some((n.as_str(), p.as_ref())) } else { None });
+    row_units::check_ranges(&table.ranges, read.chain(looked)).map_err(said)?;
     // Where a run is read, the formula is told which row it's on.
     let others = (!schedules.is_empty()).then(|| Arc::new(RowSets::new(Arc::new(Table::default()), Vec::new(), Vec::new(), Vec::new())));
     names.lookups = Arc::new(zd_script::Lookups { own: parameters.clone(), named, schedules });
@@ -206,7 +210,10 @@ fn compile<'a>(table: &Table, calculated: &'a [CalculatedColumn], column: &'a Ca
         let named: Vec<String> = all().filter(read).map(|c| c.name.clone()).collect();
         if built_up { all().map(|c| c.name.clone()).collect() } else { named }
     };
-    let keys = row_units::filter_keys(&parameters);
+    let mut keys = row_units::filter_keys(&parameters);
+    if looks_up_ranges {
+        keys.insert(zd_core::ranges::RANGE_KEY.into());
+    }
     Ok(Calc { column, formula, parameters, numbers: of(true), words: of(false), worked, keys, others })
 }
 
@@ -404,7 +411,7 @@ impl<'a> Worked<'a> {
             };
             fields.push((name.as_str(), value.unwrap_or(ScriptValue::None)));
         }
-        row_units::unit_of(fields, row_units::parameters_for(&calc.parameters, &row_units::row_attributes(self.table, row, Some(&calc.keys))))
+        row_units::unit_of(fields, &calc.parameters, &row_units::row_attributes(self.table, row, Some(&calc.keys)))
     }
 
     /// A blank in a column that adds up is none of it: a waste row's coal is 0 t, as its table's own totals take it, so a
@@ -435,7 +442,7 @@ impl<'a> Worked<'a> {
         for name in &calc.worked {
             fields.push((name.as_str(), self.group(name, rows)));
         }
-        row_units::unit_of(fields, row_units::parameters_for(&calc.parameters, &row_units::group_attributes(self.table, rows, Some(&calc.keys))))
+        row_units::unit_of(fields, &calc.parameters, &row_units::group_attributes(self.table, rows, Some(&calc.keys)))
     }
 
     /// A calculated column's value on a group of the rows worked: worked again on the group's own inputs, or its rows'

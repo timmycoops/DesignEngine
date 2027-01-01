@@ -158,16 +158,18 @@ pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(Ob
         None => dataflow.clone(),
     };
     let dataflow = &dataflow;
-    // The ranges its steps' filters may name (0113), read only where one names a range: the table it runs into, else the
+    // The ranges its steps' filters (0113) and its parameters' rows (0157) may name, read only where one names a range: the table it runs into, else the
     // table that owns the dataflow.
-    let ranges = if dataflow.steps.iter().filter_map(|s| s.formula.as_ref()).any(|f| zd_core::ranges::names_a_range(&f.when)) {
+    let parameters_name = |id: &ObjectId| get(*id).ok().is_some_and(|o| matches!(&o.body, Body::ParameterTable(t) if t.names_a_range()));
+    let by_range = p.parameters.as_ref().is_some_and(|t| t.names_a_range()) || dataflow.parameters.iter().chain(&dataflow.lookups).any(parameters_name);
+    let ranges = if by_range || dataflow.steps.iter().filter_map(|s| s.formula.as_ref()).any(|f| zd_core::ranges::names_a_range(&f.when)) {
         let owner = p.table.or_else(|| get(p.dataflow).ok().and_then(|o| zd_core::recipe::owner_of(&o.attributes)));
         match owner.and_then(|id| get(id).ok()) {
             Some(o) => match &o.body {
                 Body::Table(t) => RunRanges { ranges: t.ranges.clone(), levels: zd_core::leaves::levels(t), defaults: zd_core::leaves::level_defaults(t) },
                 _ => RunRanges::default(),
             },
-            None => return Err(CommandError::Invalid(format!("a step of {name} names a range, and it runs into no table that has ranges"))),
+            None => return Err(CommandError::Invalid(format!("{} names a range, and {name} runs into no table that has ranges", if by_range { "a parameter row" } else { "a step" }))),
         }
     } else {
         RunRanges::default()
@@ -240,6 +242,8 @@ pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(Ob
         Some(input) => Some(pieces_of_table(get, input)?),
         None => None,
     };
+    let named_rows = table_words.iter().map(String::as_str).zip(tables.iter().map(|t| t.as_ref()));
+    crate::row_units::check_ranges(&ranges.ranges, named_rows).map_err(CommandError::Invalid)?;
     let horizons: Vec<String> = match p.model {
         None if p.stack.iter().all(|h| h.trim().is_empty()) && from_table.is_some() => {
             let input = p.input.as_ref().expect("with from_table");
@@ -324,6 +328,14 @@ pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(Ob
                 blocks.push(object);
             }
             (blocks, HashMap::new(), None)
+        }
+    };
+    // Each block carries the ranges it's in, where a parameter's row names one (0157), for every lookup made for it.
+    let blocks: Vec<Arc<Object>> = match by_range {
+        false => blocks,
+        true => {
+            let held = ranges.view();
+            blocks.into_iter().map(|o| Arc::new(Object { attributes: held.carrying(&o.attributes), ..(*o).clone() })).collect()
         }
     };
     'blocks: for object in blocks {

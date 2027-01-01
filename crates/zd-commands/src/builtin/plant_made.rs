@@ -383,7 +383,9 @@ impl<'a> Numbers<'a> {
     fn of(project: &Project, table: &'a Table, flow: &Dataflow) -> Self {
         let tables: Vec<Arc<ParameterTable>> = flow.parameters.iter().filter_map(|&id| project.object(id)).filter_map(|o| if let Body::ParameterTable(p) = &o.body { Some(p.clone()) } else { None }).collect();
         let keys: HashSet<String> = tables.iter().flat_map(|p| p.rows.iter().flat_map(|r| r.when.keys()).map(|k| k.to_lowercase())).collect();
-        let by = table.columns.iter().filter(|c| keys.contains(&c.name.to_lowercase())).map(|c| &c.values).collect();
+        // A row that names a range is told apart by what the table's ranges read (0157).
+        let ranged = if keys.contains(zd_core::ranges::RANGE_KEY) { zd_core::Ranges::of(table).read_by() } else { Default::default() };
+        let by = table.columns.iter().filter(|c| keys.contains(&c.name.to_lowercase()) || ranged.contains(&c.name.to_lowercase())).map(|c| &c.values).collect();
         Numbers { table, tables, keys, by }
     }
 

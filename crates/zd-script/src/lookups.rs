@@ -172,6 +172,11 @@ pub(crate) fn keys_words(keys: &Attributes) -> String {
     }
     keys.iter()
         .map(|(k, v)| match v {
+            // The ranges a record carries, by name: their ids are for matching (0157).
+            AttrValue::Text(t) if k.eq_ignore_ascii_case("range") => {
+                let names: Vec<&str> = t.split(',').map(str::trim).filter(|w| !w.is_empty() && zd_core::ObjectId::parse(w).is_none()).collect();
+                if names.is_empty() { "in no range".into() } else { format!("range {}", names.join(", ")) }
+            }
             AttrValue::Text(t) => format!("{k} {t}"),
             AttrValue::Number(x) => format!("{k} {x}"),
             other => format!("{k} {other:?}"),
@@ -207,7 +212,7 @@ pub(crate) fn look_up(name: &str, table: &ParameterTable, column: &str, keys: &A
 
 /// The keys a record gives a table (0122, D2b): for each filter the table has and no key given names, the record's value
 /// of that name (its case aside), read as the script reads it, so the trace shows it. A table filtering on named ranges
-/// is refused: a record in a formula doesn't know the ranges it's in.
+/// is matched on those the record carries (0157), and refused for a record that carries none of its own.
 fn record_keys<'v>(name: &str, table: &ParameterTable, record: Value<'v>, given: &[(String, Value<'v>)], heap: starlark::values::Heap<'v>) -> anyhow::Result<Vec<(String, Value<'v>)>> {
     if record.is_none() {
         return Ok(Vec::new());
@@ -219,8 +224,14 @@ fn record_keys<'v>(name: &str, table: &ParameterTable, record: Value<'v>, given:
             continue;
         }
         if f.eq_ignore_ascii_case("range") {
-            if table.rows.iter().any(|r| r.when.iter().any(|(k, v)| k.eq_ignore_ascii_case("range") && !v.trim().is_empty())) {
-                anyhow::bail!("{name} filters on named ranges, which a row passed to lookup can't say it's in: give the keys by name, or read {name} from the schedule's setup (Area settings › n)");
+            if !table.names_a_range() {
+                continue;
+            }
+            // The ranges it's in are carried with its block's words (0157).
+            let held = |v: Value<'v>| v.get_attr("range", heap).ok().flatten().filter(|r| !r.is_none());
+            match held(record).or_else(|| record.get_attr("block", heap).ok().flatten().and_then(held)) {
+                Some(v) => out.push((f.clone(), v)),
+                None => anyhow::bail!("{name} filters on named ranges, which a row passed to lookup can't say it's in here: give the keys by name, or read {name} from the schedule's setup (Area settings › n)"),
             }
             continue;
         }

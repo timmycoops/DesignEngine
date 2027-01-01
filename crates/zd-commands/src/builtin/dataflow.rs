@@ -80,6 +80,19 @@ impl Command for SaveParameters {
         if let Some(first) = inputs.objects().find(|o| o.name == p.name && matches!(o.body, Body::ParameterTable(_)) && Some(o.id) != p.table) {
             return Err(CommandError::Invalid(format!("a parameter table named {} is there already ({}): revise it, or give this one another name", p.name, first.id)));
         }
+        // A row's ranges kept by id, so a rename follows (0157): the ranges of the table it belongs to. One no table owns
+        // keeps the names it's given, found on whichever table it's read for.
+        let mut table = table;
+        if table.names_a_range()
+            && let Some(owner) = p.table.and_then(|id| inputs.project().object(id)).and_then(|o| zd_core::recipe::owner_of(&o.attributes))
+            && let Some(Body::Table(t)) = inputs.project().object(owner).map(|o| &o.body)
+        {
+            let (by_id, said) = table.with_range_ids(&t.ranges);
+            if !said.is_empty() {
+                return Err(CommandError::Invalid(said.join("; ")));
+            }
+            table = by_id;
+        }
         let body = Body::ParameterTable(Arc::new(table.clone()));
         let change = match p.table {
             Some(id) => {
@@ -183,7 +196,12 @@ impl Command for ExportParameters {
         let Body::ParameterTable(table) = &object.body else {
             return Err(CommandError::WrongKind { id: p.table, expected: ObjectKind::ParameterTable, found: object.kind() });
         };
-        std::fs::write(&p.path, table.to_csv()).map_err(|e| CommandError::Io(format!("{}: {e}", p.path)))?;
+        // Ranges by name, as a person reads them and as the file is read back (0157).
+        let csv = match zd_core::recipe::owner_of(&object.attributes).and_then(|t| inputs.project().object(t)).map(|t| &t.body) {
+            Some(Body::Table(t)) => table.with_range_names(&t.ranges).to_csv(),
+            _ => table.to_csv(),
+        };
+        std::fs::write(&p.path, csv).map_err(|e| CommandError::Io(format!("{}: {e}", p.path)))?;
         Ok(Outcome::new(vec![]).message(format!("wrote {} ({} rows) to {}", object.name, table.rows.len(), p.path)))
     }
 }

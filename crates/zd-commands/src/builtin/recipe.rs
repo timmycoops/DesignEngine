@@ -182,6 +182,8 @@ fn flow_changes(project: &Project, flow: &LibraryFlow, owner: ObjectId, from: &L
     };
     for t in &flow.tables {
         let (mapped, left) = map_keys(&t.table, map);
+        let (mapped, unknown) = mapped.with_range_ids(ranges);
+        said.extend(unknown.into_iter().map(|u| format!("{}: {u}", t.name)));
         if !left.is_empty() {
             said.push(format!("{}: {} row{} keyed by something this table hasn't, left out ({})", t.name, left.len(), if left.len() == 1 { "" } else { "s" }, left.join("; ")));
         }
@@ -324,6 +326,8 @@ impl Command for LibraryAdd {
         let added = match &item.body {
             LibraryBody::ParameterTable { table: t } => {
                 let (mapped, left) = map_keys(t, &p.map);
+                let (mapped, unknown) = mapped.with_range_ids(&table.ranges);
+                said.extend(unknown.into_iter().map(|u| format!("{}: {u}", item.name)));
                 if !left.is_empty() {
                     said.push(format!("{} row{} keyed by something this table hasn't, left out ({})", left.len(), if left.len() == 1 { "" } else { "s" }, left.join("; ")));
                 }
@@ -383,6 +387,8 @@ impl Command for LibraryAdd {
                 let mut list = Vec::new();
                 for t in tables {
                     let (mapped, left) = map_keys(&t.table, &p.map);
+                    let (mapped, unknown) = mapped.with_range_ids(&ranges);
+                    said.extend(unknown.into_iter().map(|u| format!("{}: {u}", t.name)));
                     if !left.is_empty() {
                         said.push(format!("{}: {} row{} left out ({})", t.name, left.len(), if left.len() == 1 { "" } else { "s" }, left.join("; ")));
                     }
@@ -463,6 +469,8 @@ pub fn library_changes(project: &Project, object: ObjectId, library: &Library) -
     let base_item = library.item(name, Some(from)).ok_or_else(|| format!("the library hasn't {name} rev {from}"))?;
     let latest = library.item(name, None).ok_or_else(|| format!("the library hasn't {name}"))?;
     let (base, lib) = (library_table(base_item, &o.name).ok_or("no table in the item")?, library_table(latest, &o.name).ok_or("no table in the item")?);
+    let ranges = owner_ranges(project, o);
+    let local = &local.with_range_names(ranges);
     let (b, l, here) = (table_rows(&base), table_rows(&lib), table_rows(local));
     let mut out = LibraryChanges { item: name.clone(), from, to: latest.revision, ..Default::default() };
     let keys: BTreeSet<&String> = b.keys().chain(l.keys()).chain(here.keys()).collect();
@@ -491,7 +499,7 @@ pub fn library_changes(project: &Project, object: ObjectId, library: &Library) -
             out.local.push(label);
         }
     }
-    let mut updated = local.as_ref().clone();
+    let mut updated = local.clone();
     for c in &lib.columns {
         if !updated.columns.iter().any(|d| d.name.eq_ignore_ascii_case(&c.name)) {
             updated.columns.push(c.clone());
@@ -503,8 +511,8 @@ pub fn library_changes(project: &Project, object: ObjectId, library: &Library) -
         }
     }
     updated.rows = rows;
-    let changed = updated != **local;
-    Ok((out, changed.then_some(updated)))
+    let changed = updated != *local;
+    Ok((out, changed.then(|| updated.with_range_ids(ranges).0)))
 }
 
 /// `library.update`: one of a table's parameter tables brought up to the library's latest revision, the table's own
@@ -554,12 +562,22 @@ impl Command for LibraryUpdate {
     }
 }
 
+/// The ranges of the table an object belongs to; none where it belongs to none.
+fn owner_ranges<'a>(project: &'a Project, o: &Object) -> &'a [zd_core::Range] {
+    match recipe::owner_of(&o.attributes).and_then(|t| project.object(t)).map(|t| &t.body) {
+        Some(Body::Table(t)) => &t.ranges,
+        _ => &[],
+    }
+}
+
 /// A dataflow as a library flow: what it reads by name, their bodies beside it.
 fn flow_of(project: &Project, id: ObjectId) -> Result<LibraryFlow, String> {
     let o = project.object(id).ok_or("no such dataflow")?;
     let Body::Dataflow(d) = &o.body else { return Err(format!("{} isn't a dataflow", o.name)) };
     let mut names = BTreeMap::new();
     let (mut tables, mut scripts, mut add_ons) = (Vec::new(), Vec::new(), Vec::new());
+    // Ranges by name in the library, since ids differ from table to table (0113, 0157).
+    let owner_ranges = owner_ranges(project, o);
     let base = |n: &str| n.find(" (").map_or(n, |i| &n[..i]).to_string();
     for &t in d.parameters.iter().chain(&d.lookups) {
         if let Some(x) = project.object(t)
@@ -567,7 +585,7 @@ fn flow_of(project: &Project, id: ObjectId) -> Result<LibraryFlow, String> {
         {
             names.insert(t, base(&x.name));
             if !tables.iter().any(|n: &NamedTable| n.name == base(&x.name)) {
-                tables.push(NamedTable { name: base(&x.name), table: (**pt).clone() });
+                tables.push(NamedTable { name: base(&x.name), table: pt.with_range_names(owner_ranges) });
             }
         }
     }
@@ -609,7 +627,7 @@ pub fn library_save(project: &Project, path: &str, table: ObjectId, object: Opti
         Some(id) => {
             let o = project.object(id).ok_or("no such object")?;
             match &o.body {
-                Body::ParameterTable(pt) => LibraryBody::ParameterTable { table: (**pt).clone() },
+                Body::ParameterTable(pt) => LibraryBody::ParameterTable { table: pt.with_range_names(&tb.ranges) },
                 Body::Dataflow(_) => LibraryBody::Dataflow { flow: flow_of(project, id)? },
                 _ => return Err(format!("{} isn't a parameter table or dataflow", o.name)),
             }
@@ -623,7 +641,7 @@ pub fn library_save(project: &Project, path: &str, table: ObjectId, object: Opti
                     && let Body::ParameterTable(pt) = &o.body
                 {
                     let base = o.name.find(" (").map_or(o.name.as_str(), |i| &o.name[..i]).to_string();
-                    tables.push(NamedTable { name: base, table: (**pt).clone() });
+                    tables.push(NamedTable { name: base, table: pt.with_range_names(&tb.ranges) });
                 }
             }
             LibraryBody::Recipe {
@@ -815,21 +833,21 @@ pub fn table_compare(project: &Project, a: ObjectId, b: ObjectId) -> Result<Tabl
         out.recipe.push(format!("check {} only in {}", y.name, ob.name));
     }
     let (ra, rb) = (recipe::recipe_of(project, ta), recipe::recipe_of(project, tb));
-    let pt = |id: ObjectId| match project.object(id).map(|o| (&o.name, &o.body)) {
-        Some((n, Body::ParameterTable(t))) => Some((n.clone(), (**t).clone())),
+    let pt = |id: ObjectId, of: &Table| match project.object(id).map(|o| (&o.name, &o.body)) {
+        Some((n, Body::ParameterTable(t))) => Some((n.clone(), t.with_range_names(&of.ranges))),
         _ => None,
     };
     let base = |n: &str| n.find(" (").map_or(n, |i| &n[..i]).to_lowercase();
     for &x in &ra.tables {
-        let Some((na, xa)) = pt(x) else { continue };
-        match rb.tables.iter().filter_map(|&y| pt(y)).find(|(nb, _)| base(nb) == base(&na)) {
+        let Some((na, xa)) = pt(x, ta) else { continue };
+        match rb.tables.iter().filter_map(|&y| pt(y, tb)).find(|(nb, _)| base(nb) == base(&na)) {
             Some((_, xb)) => rows_said(&base(&na), &xa, &xb, &mut out.recipe),
             None => out.recipe.push(format!("{} only in {}", na, oa.name)),
         }
     }
     for &y in &rb.tables {
-        if let Some((nb, _)) = pt(y)
-            && !ra.tables.iter().filter_map(|&x| pt(x)).any(|(na, _)| base(&na) == base(&nb))
+        if let Some((nb, _)) = pt(y, tb)
+            && !ra.tables.iter().filter_map(|&x| pt(x, ta)).any(|(na, _)| base(&na) == base(&nb))
         {
             out.recipe.push(format!("{} only in {}", nb, ob.name));
         }
@@ -1029,6 +1047,10 @@ pub struct OwnObject {
     pub library_item: Option<String>,
     pub library_revision: Option<u32>,
     pub owned: bool,
+    /// A parameter's rows and columns, and the folder it's kept in (decision 0157).
+    pub rows: Option<usize>,
+    pub columns: Option<usize>,
+    pub folder: Option<String>,
 }
 
 /// A table's recipe objects, its own first, each with its library note.
@@ -1056,6 +1078,12 @@ pub fn table_recipe(project: &Project, table: ObjectId) -> Result<Vec<OwnObject>
                 _ => None,
             },
             owned: recipe::owner_of(&x.attributes) == Some(table),
+            rows: if let Body::ParameterTable(p) = &x.body { Some(p.rows.len()) } else { None },
+            columns: if let Body::ParameterTable(p) = &x.body { Some(p.columns.len()) } else { None },
+            folder: match x.attributes.get(super::parameters_split::FOLDER) {
+                Some(AttrValue::Text(t)) => Some(t.clone()),
+                _ => None,
+            },
         })
         .collect())
 }

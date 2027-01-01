@@ -24,7 +24,7 @@ mod setup_from_the_log;
 mod trucks_shared_evenly;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 33;
+pub const ZDP_VERSION: u32 = 34;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -197,6 +197,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         from: 32,
         what: "A scenario's rates may start on a date, and any number of its setup may be a formula (decision 0155): an older build would read every rate from the start and refuse the formulas.",
+        rewrite: None,
+    },
+    Migration {
+        from: 33,
+        what: "A parameter's row may be for a range by its name (decision 0157): an older build would fit the row to nothing and read the value under it.",
         rewrite: None,
     },
 ];
