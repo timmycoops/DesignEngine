@@ -227,12 +227,12 @@ export function InlineField({ label, children }: { label: string; children: Reac
 }
 
 /** A label beside what it labels, the labels of a panel lined up. */
-export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
+export function Field({ label, children, hint, inline = false }: { label: string; children: ReactNode; hint?: ReactNode; /** One of several on a line: its label as wide as its words, not in a column. */ inline?: boolean }) {
   const id = useId();
   return (
     <div className="flex flex-col gap-0.5">
       <div className="flex min-h-7 items-center gap-2" role="group" aria-labelledby={id}>
-        <span id={id} className="w-20 shrink-0 text-muted-foreground">
+        <span id={id} className={cn('shrink-0 text-muted-foreground', !inline && 'w-20')}>
           {label}
         </span>
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{children}</span>

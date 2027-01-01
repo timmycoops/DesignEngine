@@ -4,17 +4,22 @@ import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { BarChart3, ClipboardCopy, FileText, ImageDown, Plus, Table2, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { type AnalyseLists, type ChartView, type MarkRows, openReport, type ReportFile, reservesFilterRows, tableAnalyse, tableChart, tableChartRows, type TableChart, tableReports, writeTableReport } from '@/bridge';
+import { type AnalyseLists, type ChartView, type MarkRows, openReport, type Pivot, type ReportFile, reservesFilterRows, tableAnalyse, tableChart, tableChartRows, type TableChart, tablePivot, tableReports, writeTableReport } from '@/bridge';
 import { cssColour, inkAt, useChart } from '@/design-system/chart';
 import { CellInput, Check, Choice, Field, FilterInput, IconButton, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { useColourThis, useNameFills } from './ColourThis';
+import { ColourThisButton, useColourThis, useNameFills } from './ColourThis';
+import { materialIn } from './colourSums';
 import { setLook } from './tableLook';
 import { type ChartLook, chartOf, type Draft, draftOf, drawing, fieldBoxes, fieldLabel, goesAlong, KIND_HELP, KIND_WORDS, KINDS, markAt, markWords, newDraft, numbersText, reportWhen, rowsWords, toldApart, saveChartParams, SERIES_DARK, SERIES_LIGHT, splitsBy } from './analyse';
-import { fmt } from './format';
+import { fmt, unitName } from './format';
+import { pivotAskOf, pivotLead, pivotTsv } from './pivotTable';
+import { PivotTable } from './PivotView';
 import { askGrid, withRanges } from './ranges';
 import { RowsBox } from './RowsBox';
+import { Words } from './ScheduleTrucks';
+import { wordsOf } from './truckSums';
 
 echarts.use([BarChart, LineChart, ScatterChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
@@ -44,11 +49,12 @@ function lookAt(el: HTMLElement): ChartLook {
 }
 
 /**
- * Analyse › Chart (decision 0121, decision 10), in place of the table with the tree beside it: the table's saved charts
- * as chips above the chart, + Chart for a new one, and the chart drawn over the leaves under the tree's pick and its own
- * filter. The pick narrows what's drawn but is never saved with the chart.
+ * Analyse › Chart (decisions 0121 and 0149), in place of the table with the tree beside it: one row of pickers over a chart
+ * and, under a chart of bars, the same numbers as a pivot table. Its saved charts are chips above, and a table with none opens
+ * on a new one already drawn. Drawn over the leaves under the tree's pick, the table's filter and the chart's own; only its own
+ * is saved with it.
  */
-export function AnalyseChart({ table, pick, crumbs }: { table: { id: string; name: string }; pick: Record<string, string>; crumbs: string }) {
+export function AnalyseChart({ table, levels, node, when, pick, crumbs }: { table: { id: string; name: string }; levels: string[]; node: string[]; when: Record<string, string>; pick: Record<string, string>; crumbs: string }) {
   const { runRecord, setSelection } = useWorkspace();
   const lists = useTableAnalyse(table.id);
   const [picked, setPicked] = useState<string | null>(() => kept.get(table.id)?.picked ?? null);
@@ -64,17 +70,17 @@ export function AnalyseChart({ table, pick, crumbs }: { table: { id: string; nam
     kept.set(table.id, { picked, draft });
   }, [table.id, picked, draft]);
   const saved = lists?.charts.find((c) => c.id === picked) ?? null;
-  // The first time a saved chart is picked, or the table opens on none: the first chart, else nothing to draw yet.
+  // The first time it opens: its first saved chart, else a new one, drawn.
   useEffect(() => {
     if (!lists) return;
     if (picked && !saved && draft === null) setPicked(null);
     if (!picked && draft === null && lists.charts.length > 0) {
       setPicked(lists.charts[0].id);
       setDraft(draftOf(lists.charts[0]));
-    }
+    } else if (!picked && draft === null && lists.fields.length > 0) setDraft(newDraft(lists, levels, node));
   }, [lists, picked]);
   const pickChart = (c: TableChart) => (setSaid(null), setPicked(c.id), setDraft(draftOf(c)));
-  const newChart = () => lists && (setSaid(null), setPicked(null), setDraft(newDraft(lists)));
+  const newChart = () => lists && (setSaid(null), setPicked(null), setDraft(newDraft(lists, levels, node)));
   const run = async (command: string, params: Record<string, unknown>) => {
     const reply = await runRecord(command, params);
     if (reply.error || !reply.record) return setSaid(refused(reply.error ?? 'not done')), null;
@@ -134,10 +140,10 @@ export function AnalyseChart({ table, pick, crumbs }: { table: { id: string; nam
         </PanelButton>
       </div>
       {draft ? (
-        <ChartPane key={table.id} table={table} lists={lists} draft={draft} onDraft={setDraft} saved={saved} onSave={() => void save()} onRemove={() => void remove()} said={said} pick={pick} crumbs={crumbs} onSelect={(ids) => (setSelection(ids), setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked on Design`)))} />
+        <ChartPane key={table.id} table={table} lists={lists} draft={draft} onDraft={setDraft} saved={saved} onSave={() => void save()} onRemove={() => void remove()} said={said} when={when} pick={pick} crumbs={crumbs} onSelect={(ids) => (setSelection(ids), setSaid(ok(`${fmt(ids.length)} solid${ids.length === 1 ? '' : 's'} picked on Design`)))} />
       ) : (
         <div className="p-3 text-muted-foreground" data-slot="analyse-empty">
-          {lists.fields.length === 0 ? 'This table has no fields of numbers to chart.' : 'Pick a chart above, or + Chart to draw one.'}
+          {lists.fields.length === 0 ? 'This table has no fields of numbers to chart.' : '+ Chart draws one.'}
           <SaidLine said={said} oneLine slot="analyse-said" />
         </div>
       )}
@@ -210,8 +216,8 @@ export function Reports({ table, onSaid }: { table: { id: string; name: string }
   );
 }
 
-/** The chart's form, its drawing, and the rows under a mark clicked. */
-function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said, pick, crumbs, onSelect }: { table: { id: string; name: string }; lists: AnalyseLists; draft: Draft; onDraft: (d: Draft) => void; saved: TableChart | null; onSave: () => void; onRemove: () => void; said: Said | null; pick: Record<string, string>; crumbs: string; onSelect: (ids: string[]) => void }) {
+/** The pickers, the sentence, the drawing, the rows under a mark clicked, and the pivot of the same leaves. */
+function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said, when, pick, crumbs, onSelect }: { table: { id: string; name: string }; lists: AnalyseLists; draft: Draft; onDraft: (d: Draft) => void; saved: TableChart | null; onSave: () => void; onRemove: () => void; said: Said | null; when: Record<string, string>; pick: Record<string, string>; crumbs: string; onSelect: (ids: string[]) => void }) {
   const set = (change: Partial<Draft>) => onDraft({ ...draft, ...change });
   const [filterRows, setFilterRows] = useState<Record<string, boolean | number | string>[]>([]);
   useEffect(() => {
@@ -223,11 +229,13 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
   }, [table.id]);
   const suggest = useMemo(() => withRanges(filterRows, lists.ranges.map((name) => ({ id: name, name }))) as typeof filterRows, [filterRows, lists.ranges.join()]);
   const made = chartOf(draft, saved?.id);
-  // Drawn over the leaves under the tree's pick as well as its own filter; saved with its own filter alone.
+  // Drawn over the leaves under the tree's pick and the table's filter as well as its own; saved with its own alone.
   const picking = Object.keys(pick).length > 0;
-  const chart = 'chart' in made ? (picking ? { ...made.chart, when: { ...(made.chart.when ?? {}), ...pick } } : made.chart) : null;
+  const filtered = Object.keys(when).length > 0;
+  const chart = 'chart' in made ? (picking || filtered ? { ...made.chart, when: { ...when, ...(made.chart.when ?? {}), ...pick } } : made.chart) : null;
   const chartKey = chart ? JSON.stringify({ ...chart, name: '' }) : '';
   const [view, setView] = useState<ChartView | null>(null);
+  const [pivot, setPivot] = useState<Pivot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<(MarkRows & { place: string }) | null>(null);
   const [busy, setBusy] = useState(false);
@@ -249,7 +257,7 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
     if (!view) return;
     setCopied(null);
     try {
-      await answered(navigator.clipboard.writeText(numbersText(view, chart?.by)));
+      await answered(navigator.clipboard.writeText(pivot ? pivotTsv(pivot) : numbersText(view, chart?.by)));
       setCopied(ok(view.kind === 'scatter' ? `${fmt(view.points?.length ?? 0)} points copied, a row each: paste them into Excel` : 'Numbers copied, tab separated: paste them into Excel'));
     } catch (e) {
       setCopied(refused(`The numbers couldn't be copied: ${e instanceof Error ? e.message : String(e)}`));
@@ -258,13 +266,15 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
   // Redrawn as the form changes, a moment after the last key.
   useEffect(() => {
     setRows(null);
-    if (!chart) return setView(null);
+    if (!chart) return setView(null), setPivot(null);
     let live = true;
     const t = setTimeout(() => {
       setBusy(true);
-      void tableChart(table.id, chart)
-        .then((v) => live && (setView(v), setError(null)))
-        .catch((e) => live && (setView(null), setError(String(e))))
+      const ask = pivotAskOf(chart);
+      // Both at once, so the sentence, the chart and the table are never of different leaves.
+      void Promise.all([tableChart(table.id, chart), ask ? tablePivot(table.id, ask) : null])
+        .then(([v, p]) => live && (setView(v), setPivot(p), setError(null)))
+        .catch((e) => live && (setView(null), setPivot(null), setError(String(e))))
         .finally(() => live && setBusy(false));
     }, 150);
     return () => {
@@ -282,14 +292,21 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
     }
   };
   const unitOf = (name: string) => lists.fields.find((f) => f.name === name)?.unit ?? '';
+  const folders = [...new Set(lists.fields.map((f) => f.name.split('\\').slice(0, -1)[0] ?? ''))];
   const fieldOptions = (current: string) => (
     <>
       <option value="">{current ? 'none' : 'Pick a field…'}</option>
-      {lists.fields.map((f) => (
-        <option key={f.name} value={f.name}>
-          {f.name}
-          {f.unit ? ` (${f.unit})` : ''} · {f.rule}
-        </option>
+      {folders.map((folder) => (
+        <optgroup key={folder} label={folder || 'Fields'}>
+          {lists.fields
+            .filter((f) => (f.name.split('\\').slice(0, -1)[0] ?? '') === folder)
+            .map((f) => (
+              <option key={f.name} value={f.name}>
+                {f.name.split('\\').join(' › ')}
+                {f.unit ? ` (${unitName(f.unit)})` : ''} · {f.rule}
+              </option>
+            ))}
+        </optgroup>
       ))}
     </>
   );
@@ -303,18 +320,19 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
       ))}
     </>
   );
+  const lead = pivot ? pivotLead(pivot) : [];
   const changed = !saved || JSON.stringify(draftOf(saved)) !== JSON.stringify({ ...draft, fields: draft.fields.filter(Boolean) });
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-slot="analyse-chart" data-kind={draft.kind}>
-      <div className="flex shrink-0 flex-col gap-1 border-b border-border p-2" data-slot="chart-form">
-        <Field label="Chart" hint={KIND_HELP[draft.kind]}>
-          <Choice value={draft.kind} options={KINDS} labels={KIND_WORDS} onChange={(kind) => set({ kind, fields: fieldBoxes(kind, draft.fields).filter(Boolean) })} label="What the chart draws" />
+      <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-2 py-1.5" data-slot="chart-form">
+        <Field inline label="Chart">
+          <Choice value={draft.kind} options={KINDS} labels={KIND_WORDS} onChange={(kind) => set({ kind, fields: fieldBoxes(kind, draft.fields).filter(Boolean) })} label={KIND_HELP[draft.kind]} />
         </Field>
-        <Field label={draft.kind === 'scatter' ? 'Fields' : draft.kind === 'line' ? 'Fields' : 'Field'}>
+        <Field inline label={draft.kind === 'scatter' ? 'Fields' : draft.kind === 'line' ? 'Fields' : 'Field'}>
           {fieldBoxes(draft.kind, draft.fields).map((f, i) => (
             <Select
               key={i}
-              className="h-7 w-56"
+              className="h-7 w-64"
               aria-label={fieldLabel(draft.kind, i)}
               title={fieldLabel(draft.kind, i)}
               value={f}
@@ -330,16 +348,16 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
           ))}
         </Field>
         {(goesAlong(draft.kind) || splitsBy(draft.kind)) && (
-          <Field label={goesAlong(draft.kind) ? 'Along' : 'Split by'}>
+          <Field inline label={goesAlong(draft.kind) ? 'Along' : 'Split by'}>
             {goesAlong(draft.kind) && (
-              <Select className="h-7 w-40" aria-label="What the chart goes along" value={draft.along} onChange={(e) => set({ along: e.target.value })} data-slot="chart-along">
+              <Select className="h-7 w-32" aria-label="What the chart goes along" value={draft.along} onChange={(e) => set({ along: e.target.value })} data-slot="chart-along">
                 {wordOptions('Pick…')}
               </Select>
             )}
             {splitsBy(draft.kind) && (
               <>
                 {goesAlong(draft.kind) && <span className="text-muted-foreground">{draft.kind === 'bars' ? 'stacked by' : 'by'}</span>}
-                <Select className="h-7 w-40" aria-label={draft.kind === 'scatter' ? 'Colour the points by' : 'Stack or split by'} value={draft.by} onChange={(e) => set({ by: e.target.value })} data-slot="chart-by">
+                <Select className="h-7 w-32" aria-label={draft.kind === 'scatter' ? 'Colour the points by' : 'Stack or split by'} value={draft.by} onChange={(e) => set({ by: e.target.value })} data-slot="chart-by">
                   {wordOptions('nothing')}
                 </Select>
               </>
@@ -347,7 +365,7 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
           </Field>
         )}
         {(draft.kind === 'histogram' || draft.kind === 'line') && (
-          <Field label={draft.kind === 'histogram' ? 'Bin width' : 'Step'} hint={draft.kind === 'line' ? 'For a line along a field of numbers; empty: about 20 even steps' : undefined}>
+          <Field inline label={draft.kind === 'histogram' ? 'Bin width' : 'Step'} hint={draft.kind === 'line' ? 'For a line along a field of numbers; empty: about 20 even steps' : undefined}>
             <CellInput className="w-24 border-input" value={draft.step} label={draft.kind === 'histogram' ? 'The bin width' : 'The step along a field'} placeholder="even 20" onChange={(step) => set({ step })} />
             {draft.kind === 'histogram' && (
               <Check checked={draft.countRows} onChange={(countRows) => set({ countRows })} label="Count rows, not the field's weight" slot="chart-count-rows">
@@ -356,10 +374,11 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
             )}
           </Field>
         )}
-        <Field label="Of">
-          <FilterInput rows={suggest} value={draft.when} onChange={(when) => set({ when })} label="The rows the chart draws: a filter or a range" className="max-w-md flex-1" />
+        {draft.kind !== 'scatter' && draft.fields[0] && <ColourThisButton by={{ from: 'field', table: table.id, column: draft.fields[0] }} material={materialIn(draft.fields[0])} name={draft.fields[0]} />}
+        <Field inline label="Of">
+          <FilterInput rows={suggest} value={draft.when} onChange={(when) => set({ when })} label="The rows the chart draws: a filter or a range" className="w-64" />
         </Field>
-        <Field label="Name">
+        <Field inline label="Name">
           <CellInput className="w-56 border-input" value={draft.name} label="The chart's name" placeholder="Name, such as Tonnes by strip" onChange={(name) => set({ name })} />
           <PanelButton row variant={changed ? 'default' : 'outline'} disabled={!draft.name.trim() || !chart || !changed} onClick={onSave} data-slot="chart-save">
             {saved ? 'Save the chart' : 'Save chart'}
@@ -377,18 +396,24 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
         {error && <SaidLine said={refused(error)} slot="chart-error" />}
         {view && chart && (
           <>
+            {lead.length > 0 && (
+              <p className="max-w-[82ch] pt-1 pb-3 text-base" data-slot="chart-opens" data-lead={wordsOf(lead)}>
+                <Words said={lead} />
+              </p>
+            )}
             <div className="flex items-center gap-2 text-muted-foreground" data-slot="chart-head">
               <span className="font-semibold text-foreground">{draft.name.trim() || 'New chart'}</span>
               <span>
                 {fmt(view.rows)} row{view.rows === 1 ? '' : 's'}
                 {picking ? ` under ${crumbs}` : ''}
+                {filtered ? ', filtered' : ''}
               </span>
               {busy && <span>drawing…</span>}
               <span className="ml-auto">Click a {view.kind === 'scatter' ? 'point' : view.kind === 'histogram' ? 'bin' : view.kind === 'line' ? 'step' : 'bar'} for its rows</span>
               <PanelButton row className="h-6" onClick={() => void copyPicture()} title="Copy the chart as drawn, with its name, as a picture to paste into Word, an email or a slide" data-slot="chart-copy-picture">
                 <ImageDown className="size-3" /> Copy picture
               </PanelButton>
-              <PanelButton row className="h-6" onClick={() => void copyNumbers()} title={view.kind === 'scatter' ? 'Copy the points drawn, a row each, tab separated, to paste into Excel' : 'Copy the numbers under the chart, a row a place and a column a series with their totals, tab separated, to paste into Excel'} data-slot="chart-copy-numbers">
+              <PanelButton row className="h-6" onClick={() => void copyNumbers()} title={view.kind === 'scatter' ? 'Copy the points drawn, a row each, tab separated, to paste into Excel' : pivot ? 'Copy the table under the chart, its exact values, tab separated, to paste into Excel' : 'Copy the numbers under the chart, a row a place and a column a series with their totals, tab separated, to paste into Excel'} data-slot="chart-copy-numbers">
                 <ClipboardCopy className="size-3" /> Copy numbers
               </PanelButton>
             </div>
@@ -402,6 +427,17 @@ function ChartPane({ table, lists, draft, onDraft, saved, onSave, onRemove, said
           </>
         )}
         {rows && <RowsBox rows={rows} words={rowsWords(rows, rows.place)} unitOf={unitOf} onSelect={onSelect} slot="mark-rows" />}
+        {pivot && (
+          <div className="mt-4 shrink-0" data-slot="pivot-view" data-leaves={pivot.leaves} data-adds-up={pivot.adds_up}>
+            <PivotTable pivot={pivot} />
+            <div className="pt-1 text-muted-foreground" data-slot="pivot-line">
+              {pivot.adds_up ? 'Each total is the sum of its cells.' : 'Each cell and total is worked out again on its own rows, weighted by its rule, not summed.'}
+              {pivot.said.map((s) => (
+                <span key={s}> {s}</span>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
