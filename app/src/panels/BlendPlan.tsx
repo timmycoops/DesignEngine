@@ -13,7 +13,7 @@ import { datesAxis, escaped, inkAt, namesAxis, useChart } from '@/design-system/
 import { Card, Check, Choice, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { focusInput } from '@/workspace/scheduleSide';
-import { openItem } from '@/workspace/tablesSide';
+import { useOpenTable } from '@/workspace/useOpenTable';
 import { Line, Makes } from './BlendRun';
 import { calendarOf, calendarsIn, hoursOf, hoursWords, shutdownsOf } from './runSums';
 import { saidCell } from './caseSums';
@@ -309,6 +309,7 @@ export function Campaigns({ blend, at, where, colours }: { blend: BlendView; at:
 // ---- The Plant sheet -------------------------------------------------------------------------------------------------
 
 export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView; blend: BlendView | null; ran: boolean; edit: PathEdit }) {
+  const openTable = useOpenTable();
   const [root, colours] = useColours();
   const [adding, setAdding] = useState(false);
   const held = plantRowsOf(view);
@@ -482,7 +483,7 @@ export function PlantSheet({ view, blend, ran, edit }: { view: ScheduleSetupView
         <PanelButton onClick={() => void edit.run('schedule.set', { schedule: view.id, parts: { plant: null } })} title={`${view.name} goes back to ${blend?.plant?.used ? "the best of its plant's densities" : 'the ideal alone'}; one undo puts it back`} data-slot="blend-remove-plant">
           {on ? 'Take its rate and rules off' : 'Take the plant off'}
         </PanelButton>
-        <TextButton onClick={() => openItem('case', t.id)} title="Its rows in a tab of its own on the Tables side">
+        <TextButton onClick={() => openTable(t.id)} title="Its rows in a tab of its own on the Tables side">
           <SquareArrowOutUpRight className="size-3" /> Open {t.name} on Tables
         </TextButton>
       </div>
