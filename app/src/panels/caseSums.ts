@@ -5,7 +5,7 @@
  */
 import type { CaseChange, CaseDifference, CaseNumbers, CasePlace, CaseRunView, CaseSeries, CasesCompared, CaseSwap, ChangeSaid, LeverView, ScheduleCasesView } from '@/bridge';
 import type { MeasureKey } from '../workspace/casesSheet.ts';
-import { dayWords, fmt, periodWords } from './format.ts';
+import { dayWords, fmt, numbered, periodWords } from './format.ts';
 
 export interface Rows {
   columns: { name: string }[];
@@ -198,6 +198,89 @@ export function leverLead(rows: LeverRow[], m: Measure): Said {
   const ends = [top.low, top.high].filter((e) => e.d !== null).flatMap((e, k) => [plain(`${k ? ', ' : ': '}${e.words} gives `), strong(apartWords(m, e.d))]);
   const none = ran.filter((r) => r.swing < top.swing / 50 || nothing(m, r.swing)).map((r) => r.name);
   return [plain('This plan moves the most with '), strong(top.name), ...ends, plain(`.${none.length ? ` It hardly moves with ${orList(none)}.` : ''}`)];
+}
+
+// ---- Every case at once (0149) ------------------------------------------------------------------------------------------
+
+/** The cases that ran on what's set now, and how far each is from the scenario as it is. */
+const standing = (view: Pick<ScheduleCasesView, 'base' | 'cases'>, m: Measure) => view.cases.flatMap((c) => (c.run?.figures && !c.run.changed && !c.run.refused ? [{ name: c.name, run: c.run, d: apart(m, view.base, c.run) }] : []));
+/** What coming first is, by the measure: for waste, neither better nor worse, it's moving the most of it. */
+const FIRST: Record<MeasureKey, { most: boolean; words: string }> = {
+  finish: { most: false, words: 'finishes soonest, on' },
+  coal: { most: true, words: 'digs the most coal in the first 12 months,' },
+  waste: { most: true, words: 'moves the most waste in the first 12 months,' },
+  ratio: { most: false, words: 'has the lowest strip ratio over the first 12 months,' },
+  waited: { most: false, words: 'waits the least for trucks,' },
+  product: { most: true, words: 'makes the most product in the first 12 months,' },
+  worth: { most: true, words: 'makes the product worth the most in the first 12 months,' },
+  cost: { most: false, words: 'costs the least in the first 12 months,' },
+  a_bcm: { most: false, words: 'costs the least a BCM of waste in the first 12 months,' },
+  in_ramps: { most: false, words: "holds the least coal in its ramps at a month's end," },
+  left: { most: false, words: 'leaves the least coal under its last ramps,' },
+  no_way_out: { most: false, words: 'digs the fewest pieces with no way out,' },
+};
+/** How far from the scenario, in a sentence: `17 days before Base`, `10 kt more than Base`. */
+const fromWords = (m: Measure, d: number, base: string) => (m.key === 'finish' ? apartWords(m, d).replace(/sooner$/, 'before').replace(/later$/, 'after') : `${apartWords(m, d)} than`) + ` ${base}`;
+
+/**
+ * What the Cases sheet opens with: which case comes first by the measure picked, the scenario itself where none beats it, and
+ * which comes last, with the hours it waited for trucks where that's more than the scenario does. Nothing until a case has run.
+ */
+export function caseLead(view: Pick<ScheduleCasesView, 'name' | 'base' | 'cases'>, m: Measure): Said {
+  const ran = standing(view, m);
+  if (!view.base?.figures || !ran.length) return [];
+  const at = ran.flatMap((c) => (c.d === null ? [] : [{ ...c, d: c.d }]));
+  const out: Said = [];
+  const { most, words } = FIRST[m.key];
+  const sorted = [...at].sort((a, b) => (most ? b.d - a.d : a.d - b.d));
+  const [best, worst] = [sorted[0], sorted[sorted.length - 1]];
+  const ahead = (c: typeof best) => !nothing(m, c.d) && c.d > 0 === most;
+  const behind = (c: typeof best) => !nothing(m, c.d) && c.d > 0 !== most;
+  if (best && !ahead(best) && !behind(worst)) out.push(plain(`${at.length === 1 ? `${best.name} doesn't move` : 'None of these cases moves'} ${lower(m.words)}: `), strong(valueWords(m, view.base)), plain(', as it is.'));
+  else if (best) {
+    if (ahead(best)) {
+      out.push(strong(best.name), plain(` ${words} `), strong(valueWords(m, best.run)), plain(`, ${fromWords(m, best.d, view.name)}.`));
+      if (m.key === 'finish') out.push(...leavesMore(view.base, best.run, best.name));
+    } else out.push(strong(view.name), plain(` ${words} `), strong(valueWords(m, view.base)), plain(', with nothing changed.'));
+    if (behind(worst)) {
+      const waited = worst.run.measures?.waited ?? 0;
+      const trucks = m.key === 'finish' && waited > (view.base.measures?.waited ?? 0) + 1 ? `, with ${fmt(waited)} hours spent waiting for trucks` : '';
+      out.push(plain(` ${worst.name} ${m.key === 'finish' ? 'finishes' : 'comes last,'} ${fromWords(m, worst.d, view.name)}${trucks}.`));
+    }
+  }
+  // One that leaves other tasks undone has no finish to hold against the scenario's.
+  const undone = m.key === 'finish' ? ran.filter((c) => c.d === null).map((c) => c.name) : [];
+  if (undone.length) out.push(plain(`${out.length ? ' ' : ''}${undone.length === 1 ? `${undone[0]} leaves` : `${numbered(undone.length, 'case')} leave`} other tasks undone, so ${undone.length === 1 ? "its finish isn't" : "their finishes aren't"} compared.`));
+  return out;
+}
+/** What every case digs alike in the first 12 months, which the measure picked isn't: `All three dig the same coal and waste…`. */
+export function alikeWords(view: Pick<ScheduleCasesView, 'name' | 'base' | 'cases' | 'waste' | 'coal'>, m: Measure): string {
+  const ran = standing(view, m);
+  if (!view.base?.figures || !ran.length) return '';
+  const same = (['coal', 'waste'] as const).filter((k) => {
+    const of = measureOf(view, k);
+    const level = (r: CaseRunView) => {
+      const d = apart(of, view.base, r);
+      return d !== null && nothing(of, d);
+    };
+    return k !== m.key && view[k].length > 0 && ran.every((c) => level(c.run));
+  });
+  const n = ran.length + 1;
+  return same.length ? `${n === 2 ? `${ran[0].name} and ${view.name}` : `All ${['three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n - 3] ?? fmt(n)}`} dig the same ${same.join(' and ')} in the first 12 months.` : '';
+}
+export interface CaseBar {
+  name: string;
+  d: number;
+  /** Its length against the longest, 0 to 1. */
+  length: number;
+  tone: 'better' | 'worse' | '';
+  words: string;
+}
+/** A bar a case for how far it is from the scenario, in the order of the table; one not run on what's set now has none. */
+export function caseBars(view: Pick<ScheduleCasesView, 'base' | 'cases'>, m: Measure): CaseBar[] {
+  const at = standing(view, m).flatMap((c) => (c.d === null ? [] : [{ name: c.name, d: c.d }]));
+  const most = Math.max(...at.map((c) => (nothing(m, c.d) ? 0 : Math.abs(c.d))), 0);
+  return at.map((c) => ({ ...c, length: nothing(m, c.d) ? 0 : Math.abs(c.d) / most, tone: toneOf(m, c.d), words: apartWords(m, c.d) }));
 }
 
 // ---- Two cases side by side (CL3) -------------------------------------------------------------------------------------

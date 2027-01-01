@@ -2,7 +2,7 @@
 // by how much each moves it, a change in words, and a number picked. Hand sums. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { measuresFor, rowThatSays, saidCell, addChange, addLever, apart, apartShort, apartWords, between, bridgeRows, CASE_COLUMNS, changeWords, compareLead, copied, differenceWords, DUG_COLOURS, dugApart, dugWords, monthsOf, pitApart, seriesNames, worthOf, endWords, firstMove, firstPlace, freeName, howsFor, LEVER_COLUMNS, leverLead, leverRows, measureOf, moveWords, nameFor, nextCase, numberCell, numberFrom, placeWords, removeChange, renamed, rowsHolding, rowsWords, setRow, swapName, swapWords, toneOf, valueWords, without, wordsOf } from '../src/panels/caseSums.ts';
+import { alikeWords, caseBars, caseLead, measuresFor, rowThatSays, saidCell, addChange, addLever, apart, apartShort, apartWords, between, bridgeRows, CASE_COLUMNS, changeWords, compareLead, copied, differenceWords, DUG_COLOURS, dugApart, dugWords, monthsOf, pitApart, seriesNames, worthOf, endWords, firstMove, firstPlace, freeName, howsFor, LEVER_COLUMNS, leverLead, leverRows, measureOf, moveWords, nameFor, nextCase, numberCell, numberFrom, placeWords, removeChange, renamed, rowsHolding, rowsWords, setRow, swapName, swapWords, toneOf, valueWords, without, wordsOf } from '../src/panels/caseSums.ts';
 
 // The scenario ends at hour 48,000 with 2.4 Mt; a run `later` days after it with `coal` t and `waited` h.
 const run = (kind, name, later, coal, waited = 100, more = {}) => ({
@@ -302,4 +302,48 @@ test('a swap is said by what it is of and what it uses', () => {
   assert.equal(moveWords('use', 'Resurvey'), 'use Resurvey');
   // A unit's calendar is another by name, never a number to move.
   assert.deepEqual([howsFor('calendar', 'Site'), firstMove('calendar', 'Site')], [['to'], { how: 'to', low: '', high: '' }]);
+});
+
+// Decision 0149: what the Cases sheet opens with, its bars, and what the cases dig alike.
+const held = (...runs) => view({ cases: runs.map((r) => ({ name: r.name, changes: [], said: [], run: r })) });
+const opens = (v, key = 'finish') => wordsOf(caseLead(v, measureOf(v, key)));
+
+test('the cases open with which finishes soonest and which last, with its waiting', () => {
+  const v = held(run('case', 'Dig harder', -17, 2.4e6, 90), run('case', 'Fewer trucks', 82, 2.4e6, 12_615));
+  // 23 Jun 2032 less 17 days; the finish is the run's own, so the helper's day is written over it.
+  v.cases[0].run.figures.finish = '2032-06-06 00:00';
+  assert.equal(opens(v), 'Dig harder finishes soonest, on 6 Jun 2032, 17 days before Base. Fewer trucks finishes 82 days after Base, with 12,615 hours spent waiting for trucks.');
+  assert.deepEqual(caseBars(v, measureOf(v, 'finish')).map((b) => [b.name, b.tone, Math.round(100 * b.length), b.words]), [['Dig harder', 'better', 21, '17 days sooner'], ['Fewer trucks', 'worse', 100, '82 days later']]);
+  assert.equal(alikeWords(v, measureOf(v, 'finish')), 'All three dig the same coal and waste in the first 12 months.');
+  assert.equal(alikeWords(v, measureOf(v, 'coal')), 'All three dig the same waste in the first 12 months.');
+});
+
+test('the scenario itself comes first where no case beats it; cases that change nothing say so', () => {
+  assert.equal(opens(held(run('case', 'Fewer', 5, 2.4e6))), 'Base finishes soonest, on 23 Jun 2032, with nothing changed. Fewer finishes 5.0 days after Base.');
+  assert.equal(opens(held(run('case', 'A', 0, 2.4e6), run('case', 'B', 0.01, 2.4e6))), 'None of these cases moves finish: 23 Jun 2032, as it is.');
+  assert.equal(opens(held(run('case', 'A', 0, 2.4e6))), "A doesn't move finish: 23 Jun 2032, as it is.");
+});
+
+test('by another measure it says that one: more coal comes first, fewer hours waited does', () => {
+  const v = held(run('case', 'More', -2, 2.6e6, 500), run('case', 'Less', 3, 2.3e6, 20));
+  assert.equal(opens(v, 'coal'), 'More digs the most coal in the first 12 months, 2,600 kt, 200 kt more than Base. Less comes last, 100 kt less than Base.');
+  assert.equal(opens(v, 'waited'), 'Less waits the least for trucks, 20 h, 80 h less than Base. More comes last, 400 h more than Base.');
+  assert.equal(alikeWords(v, measureOf(v, 'finish')), 'All three dig the same waste in the first 12 months.');
+});
+
+test('a case out of date, refused or with other tasks undone is not ranked; none run says nothing', () => {
+  const old = { ...run('case', 'Old', -50, 2.4e6), changed: true };
+  const short = run('case', 'Short', null, 2e6);
+  const v = held(old, short, run('case', 'Good', -3, 2.4e6));
+  assert.equal(opens(v), "Good finishes soonest, on 23 Jun 2032, 3.0 days before Base. Short leaves other tasks undone, so its finish isn't compared.");
+  assert.deepEqual(caseBars(v, measureOf(v, 'finish')).map((b) => b.name), ['Good']);
+  assert.equal(opens(held(short)), "Short leaves other tasks undone, so its finish isn't compared.");
+  assert.equal(opens(held(old)), '');
+  assert.equal(opens(view({ base: null, cases: [] })), '');
+});
+
+test('one that finishes first by leaving coal under its ramps says what it leaves', () => {
+  const quick = run('case', 'Steep', -4, 2.4e6);
+  quick.measures.left = 30_000;
+  assert.match(opens(held(quick)), /4\.0 days before Base\. Steep leaves 30,000 t more coal under its last ramps, so it has less to dig\.$/);
 });

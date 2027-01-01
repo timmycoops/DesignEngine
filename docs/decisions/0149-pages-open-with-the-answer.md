@@ -50,3 +50,14 @@ holds the most coal. Coal and waste are the scheduled ones where the table has t
 no ratio. The table under it is as it was: leaves across and the total on the right.
 
 `--ready` holds the sentence to the tree's own coal, and to the strip picked.
+
+## Cases
+
+The sentence says which case comes first by the measure picked, when or by how much, and which comes last. The scenario itself is named where
+no case beats it. Where the last finisher waited longer for trucks than the scenario does, the hours are said, as that's usually why. A case
+out of date or that can't be run isn't ranked, and one that leaves other tasks undone is said not to be compared.
+
+A bar a case follows, green for better and red for worse, grey where the measure is neither. Then every case as rows, then what the picked case
+changes at the page's full width. How cases work is behind the mark by the page's title, in place of its card.
+
+`--cases` holds the case named first, and the bars, to the engine's own figures.

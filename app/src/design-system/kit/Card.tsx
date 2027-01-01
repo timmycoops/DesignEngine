@@ -46,11 +46,12 @@ export function Figure({ value, children, under = false }: { value: ReactNode; c
   );
 }
 
-/** A page's head (decision 0146): its name and, beside it, what it's for in a line. */
-export function PageHead({ title, line }: { title: string; line: ReactNode }) {
+/** A page's head (decision 0146): its name and, beside it, what it's for in a line; `tip` for how it's used (0149). */
+export function PageHead({ title, line, tip }: { title: string; line: ReactNode; tip?: string }) {
   return (
     <div className="flex flex-wrap items-baseline gap-x-3">
       <h2 className="text-base font-bold">{title}</h2>
+      {tip && <Tip words={tip} />}
       <p className="text-muted-foreground">{line}</p>
     </div>
   );
