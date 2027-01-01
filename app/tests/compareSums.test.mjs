@@ -2,7 +2,7 @@
 // apart besides their digging, and a product by period on the same dates. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { apart, byPeriod, compareRows, figure, productsIn, unlike } from '../src/panels/compareSums.ts';
+import { apart, byPeriod, compareLead, compareRows, figure, productsApart, productsIn, unlike, unlikeKind } from '../src/panels/compareSums.ts';
 
 const near = (got, want, within = 1e-6) => assert.ok(Math.abs(got - want) <= within, `${got} is not ${want}`);
 const spec = (quality, most) => ({ quality, least: null, most });
@@ -28,6 +28,25 @@ test('a column a scenario, by hand', () => {
   near(row(rows, 'yield').values[1], 63.5);
   near(row(rows, 'hours').values[0], 200 / 3);
   assert.equal(row(rows, 'product:Coking').product, 1, 'its own colour, whichever is first by rank');
+});
+
+test('it opens with the product against the base, by hand', () => {
+  const said = (...of) => compareLead(...of).map((s) => s.words).join('');
+  // 24 and 100 kt against 25 and 102.
+  assert.equal(said(BASE, FAST), 'Two loaders makes 3 kt more product than Base: 127 kt against 124 kt. Every product gains.');
+  assert.equal(said(FAST, BASE), 'Base makes 3 kt less product than Two loaders: 124 kt against 127 kt. Every product falls.');
+  assert.equal(said(BASE, { ...BASE, name: 'Copy' }), 'Copy makes as much product as Base, 124 kt.');
+  assert.deepEqual(productsApart(BASE, FAST, ['Thermal', 'Coking']).map((p) => [p.by, p.words, p.length]), [[1_000, '+1.0', 0.5], [2_000, '+2.0', 1]]);
+  // One up and one down, and a product the other doesn't make falls by all of it.
+  const mixed = { ...FAST, name: 'Mixed', view: view([month('2027-11', 30, 200_000, 100_000, [30_000, 90_000], 0)]) };
+  assert.equal(said(BASE, mixed), 'Mixed makes 4 kt less product than Base: 120 kt against 124 kt. Coking falls; Thermal gains.');
+  const one = { ...FAST, name: 'One', view: view([month('2027-11', 30, 200_000, 100_000, [24_000], 0)], { products: PRODUCTS.slice(0, 1) }) };
+  assert.equal(said(BASE, one), 'One makes 100 kt less product than Base: 24 kt against 124 kt. Coking falls.');
+  // $31.4 M and $32.1 M, as the next test has them.
+  const priced = (c) => ({ ...c, view: { ...c.view, valued: true, by_price: false, plant: null, wash_cost: 5, periods: c.view.periods.map((p) => ({ ...p, washing: { ideal: 0, plant: null, by_rules: 0, plan: p.run.washed * 5 }, made: p.made.map((m, k) => ({ ...m, plan: { ...m.plan, value: m.plan.tonnes * [100, 300][k] } })) })) } });
+  assert.match(said(priced(BASE), priced(FAST)), / It's worth \$700 k more, \$32 M against \$31 M\.$/);
+  assert.deepEqual(unlikeKind(BASE, FAST), []);
+  assert.deepEqual(unlikeKind(BASE, { ...FAST, view: { ...FAST.view, state: { ...FAST.view.state, by: 'quarter' } } }), ['Two loaders is blended by quarter, Base by month']);
 });
 
 test('figures and differences as the table has them', () => {

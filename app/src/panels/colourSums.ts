@@ -1,7 +1,7 @@
 // Colouring solids (decision 0140), the parts with no screen: the lines of what's coloured by what, a legend edited, the
 // amounts and words it shows, its chart. Run with `pnpm test` (tests/colourSums.test.mjs).
 import type { ColourBy, ColourChoices, ColourRule, Colours, FieldLegend, HiddenRow, LegendRow, LegendView, Material, Rgb, RowKey, SolidColours } from '../bridge';
-import { datesSaid } from './format.ts';
+import { datesSaid, listed } from './format.ts';
 
 /** Which solids a line is for: a layer (none, all of them) and what they hold (none, whatever it is). */
 export interface Target {
@@ -85,7 +85,7 @@ export function whoOf(targets: readonly Target[], layerName: (id: string) => str
     if (!layer) return t.material === null ? 'Solids' : t.material === 'coal' ? 'Coal' : 'Waste';
     return t.material ? `${layer} layer ${t.material}` : `${layer} layer`;
   });
-  return each.length < 3 ? each.join(' and ') : `${each.slice(0, -1).join(', ')} and ${each[each.length - 1]}`;
+  return listed(each);
 }
 
 /** A legend's lines read by the block, or each solid by its own leaf. */

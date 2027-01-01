@@ -15,6 +15,12 @@ export function fmt(value: number, decimals = 0): string {
 /** A count with its word: `1 task`, `2,000 tasks`; `many` where an s won't do (`1 leaf`, `2 leaves`). */
 export const numbered = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
 
+/** Names as a sentence has them: `A`, `A and B`, `A, B and C`. */
+export const listed = (names: readonly string[]) => (names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+/** A small count in a sentence, in words up to nine: `three`, `12`. */
+export const counted = (n: number) => ['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][n] ?? fmt(n);
+export const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+
 /** Mine grid coordinates to the millimetre. */
 export const coord = (value: number) => value.toFixed(3);
 

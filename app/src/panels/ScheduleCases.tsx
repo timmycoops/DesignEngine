@@ -10,7 +10,7 @@ import { CopyPlus, FilePlus2, Play, TrendingDown, Plus, RefreshCw, SlidersHorizo
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { type CaseChange, type CaseView, type ScheduleCasesView, type ScheduleSetupView, scheduleCases, scheduleSetup } from '@/bridge';
-import { Card, Choice, PageHead, PanelButton, refused, Select, TextButton } from '@/design-system/kit';
+import { BarRows, Card, Choice, PageHead, PanelButton, refused, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { type CasesSheet, casesLook, type MeasureKey, onCasesLook, setCasesLook } from '@/workspace/casesSheet';
 import { useWorkspace } from '@/workspace/context';
@@ -453,7 +453,6 @@ function casesTip(name: string, page: ScheduleCasesView | null): string {
   ].join('\n\n');
 }
 
-const BAR = { better: 'bg-ok', worse: 'bg-destructive', '': 'bg-muted-foreground' };
 /** How far each case is from the scenario by the measure picked, a bar a case; a click picks it. */
 function CaseBars({ view, page, m, pick }: { view: ScheduleSetupView; page: ScheduleCasesView; m: Measure; pick: string }) {
   const bars = caseBars(page, m);
@@ -461,17 +460,7 @@ function CaseBars({ view, page, m, pick }: { view: ScheduleSetupView; page: Sche
   if (!bars.length) return null;
   return (
     <Card slot="cases-bars" title={`${m.words}, against ${view.name}`} small={valueWords(m, page.base)} className={cn(page.changed && 'opacity-60')}>
-      <div className="flex flex-col">
-        {bars.map((b) => (
-          <button key={b.name} type="button" className={cn('grid grid-cols-[minmax(7rem,12rem)_minmax(0,1fr)_9rem] items-center gap-x-3 rounded px-1 py-1 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring', alike(b.name, pick) && 'bg-selection')} onClick={() => setCasesLook({ pick: b.name })} data-slot="cases-bar" data-case={b.name} data-apart={b.d} data-tone={b.tone}>
-            <span className="truncate" title={b.name}>
-              {b.name}
-            </span>
-            <span className={cn('h-3 min-w-0.5 rounded-r-[3px]', BAR[b.tone])} style={{ width: `${100 * b.length}%` }} />
-            <span className={cn('text-right tabular-nums', TONE[b.tone])}>{b.words}</span>
-          </button>
-        ))}
-      </div>
+      <BarRows slot="cases-bar" rows={bars.map((b) => ({ ...b, value: b.d }))} pick={bars.find((b) => alike(b.name, pick))?.name} onPick={(name) => setCasesLook({ pick: name })} />
       {same && (
         <p className="mt-2 text-muted-foreground" data-slot="cases-alike">
           {same}

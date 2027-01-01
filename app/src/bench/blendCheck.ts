@@ -13,6 +13,7 @@
 import type { DockviewApi } from 'dockview-react';
 import * as echarts from 'echarts/core';
 import { newProject, projectSummary, type ProjectSummary, redo, runCommand, runLog, scheduleBlend, scheduleSetup, scheduleTryPrices, undo, undoMark, writePicture } from '../bridge';
+import { kt } from '../panels/format';
 import { showBlendSheet } from '../workspace/blendSheet';
 import { focusPart, pickSchedule } from '../workspace/scheduleSide';
 import { showPanel } from '../workspace/Workspace';
@@ -565,7 +566,8 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   await until(() => all('[data-slot="blend-pile-chart"]').length === 7);
   expect("each pile's chart is drawn", all('[data-slot="blend-pile-chart"]').length === 7, all('[data-slot="blend-pile-chart"]').length);
   const over = all('[data-slot="blend-pile-chart"][data-kind="ROM"]').some((p) => p.dataset.over === 'yes');
-  expect('a pile over its room is said', over === !!q('[data-slot="blend-over-room"]'), q('[data-slot="blend-over-room"]')?.textContent);
+  const pilesSaid = q('[data-slot="blend-piles-open"]')?.dataset.lead ?? '';
+  expect('it opens with the piles that overfill, or that none does', over === /overfill/.test(pilesSaid) && pilesSaid.length > 0 && all('[data-slot="blend-piles-bar"]').length === 4 && over === all('[data-slot="blend-piles-bar"]').some((b) => b.dataset.tone === 'over'), { pilesSaid });
   await picture('blend-27-stockpiles');
   await without(['blend-rom-piles'], 'blend-28-product-piles');
   showBlendSheet('result');
@@ -915,6 +917,9 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   const sorts = both[0].products.map((p) => p.name);
   expect('Compare: a column a scenario, each product the engine made', compared().base === 'Base' && compared().against === 'Two loaders' && sorts.every((p) => same(`product:${p}`, makes(p))), { compared: { ...compared() }, rows: sorts.map((p) => [cells(`product:${p}`), makes(p)]) });
   expect('its higher CSN makes less hard coking, and says so', makes('Hard coking')[1] < makes('Hard coking')[0] - 1000 && cells('product:Hard coking')[1]?.apart?.startsWith('−') === true && /Two loaders has other limits on Hard coking/.test(q('[data-slot="compare-said"]')?.textContent ?? ''), { made: makes('Hard coking'), said: q('[data-slot="compare-said"]')?.textContent });
+  const less = sorts.reduce((a, p) => a + makes(p)[1] - makes(p)[0], 0);
+  const opening = q('[data-slot="compare-opens"]')?.dataset.lead ?? '';
+  expect('it opens with the product in all against Base, and a bar a product', opening.startsWith(`Two loaders makes ${kt(Math.abs(less))} ${less < 0 ? 'less' : 'more'} product than Base: `) && all('[data-slot="compare-bar"]').length === sorts.length && all('[data-slot="compare-bar"]').every((b) => Math.abs(Number(b.dataset.value) - (makes(b.dataset.name ?? '')[1] - makes(b.dataset.name ?? '')[0])) < 0.01), { opening, less });
   expect('a chart a product', all('[data-slot="compare-chart"]').length === sorts.length && all('[data-slot="compare-chart"]').every((c) => Number(c.dataset.periods) === both[0].periods.length));
   await picture('blend-44-compare');
   choose(q<HTMLSelectElement>('[data-slot="compare-base"]'), other);
@@ -962,7 +967,7 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   await runCommand('schedule.set', { schedule: id, blend: 'off' });
   await show(await projectSummary());
   await until(() => compared().columns === '1');
-  expect('one with its blend off has no column, and is named', compared().columns === '1' && /Base: its blend is off/.test(q('[data-slot="compare-said"]')?.textContent ?? '') && !!q('[data-slot="compare-one"]'), { compared: { ...compared() }, said: q('[data-slot="compare-said"]')?.textContent });
+  expect('one with its blend off has no column, and is named', compared().columns === '1' && /Base: its blend is off/.test(q('[data-slot="compare-warned"]')?.textContent ?? '') && !!q('[data-slot="compare-one"]') && !q('[data-slot="compare-opens"]'), { compared: { ...compared() }, said: q('[data-slot="compare-warned"]')?.textContent });
   await show(await undo());
   await until(() => compared().columns === '2');
 
