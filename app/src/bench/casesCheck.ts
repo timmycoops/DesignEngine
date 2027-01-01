@@ -263,6 +263,10 @@ export async function checkCases(viewport: Viewport, log: (line: string) => void
   expect('the list says each by the measure picked, the tab how many', all('[data-slot="cases-list-row"]').length === 3 && all('[data-slot="cases-list-row"]').slice(1).every((r) => /sooner|later|no change/.test(r.dataset.said ?? '')) && mark() === '2', { list: all('[data-slot="cases-list-row"]').map((r) => r.dataset.said), mark: mark() });
   expect('with half the trucks it ends later than with more', (own.cases[1].run?.figures?.finish_hour ?? 0) > (own.cases[0].run?.figures?.finish_hour ?? 0));
   results.apart = Object.fromEntries(own.cases.map((c) => [c.name, Math.round((c.run?.measures?.later ?? 0) * 10) / 10]));
+  // It opens with which comes first and how far (0149): the soonest finish of the engine's, and a bar a case to match.
+  const soonest = [...own.cases].sort((a, b) => (a.run?.measures?.later ?? 0) - (b.run?.measures?.later ?? 0))[0];
+  const opening = q('[data-slot="cases-lead"]')?.dataset.lead ?? '';
+  expect('it opens with the case that finishes soonest, and a bar a case', opening.startsWith((soonest.run?.measures?.later ?? 0) < 0 ? `${soonest.name} finishes soonest, on ` : 'Base finishes soonest, on ') && all('[data-slot="cases-bar"]').length === 2 && own.cases.every((c) => near(Number(q(`[data-slot="cases-bar"][data-case="${c.name}"]`)?.dataset.apart), c.run?.measures?.later ?? Number.NaN)), { opening, bars: all('[data-slot="cases-bar"]').map((b) => [b.dataset.case, b.dataset.apart]) });
   await picture('cases-5-cases');
 
   // The case typed into the scenario by hand comes to what the case said.

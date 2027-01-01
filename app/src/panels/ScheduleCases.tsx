@@ -16,13 +16,14 @@ import { type CasesSheet, casesLook, type MeasureKey, onCasesLook, setCasesLook 
 import { useWorkspace } from '@/workspace/context';
 import { focusPart, publishCases } from '@/workspace/scheduleSide';
 import { alike, Box, partOf, rowsFor, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
-import { apart, apartShort, apartWords, CASE_COLUMNS, changeWords, copied, type End, freeName, LEVER_COLUMNS, type LeverRow, leavesMore, leverLead, leverRows, type Measure, MEASURE_WORDS, measureOf, measuresFor, moveWords, nextCase, nothing, placeWords, removeChange, renamed, type Rows, rowsNamed, setRow, toneOf, valueWords, without, wordsOf } from './caseSums';
+import { alikeWords, apart, apartShort, apartWords, CASE_COLUMNS, caseBars, caseLead, changeWords, copied, type End, freeName, LEVER_COLUMNS, type LeverRow, leavesMore, leverLead, leverRows, type Measure, MEASURE_WORDS, measureOf, measuresFor, moveWords, nextCase, nothing, placeWords, removeChange, renamed, type Rows, rowsNamed, setRow, toneOf, valueWords, without, wordsOf } from './caseSums';
 import type { NumberAsk } from './CaseNumber';
 import { comparePicks, CompareSheet } from './CompareCases';
 import { fmt } from './format';
 import { hasRamp, RampCasesDialog, RampsCard } from './RampCases';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
+import { Words } from './ScheduleTrucks';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 
 const SHEETS: readonly CasesSheet[] = ['levers', 'cases', 'compare'];
@@ -178,7 +179,7 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet
         }} className="flex gap-3" data-slot="cases-page" data-sheet={look.sheet} data-measure={measure} data-runs={page?.runs ?? 0} data-to-run={toRun} data-changed={page?.changed ?? ''} data-pick={picked?.name ?? ''}>
         {page && m && look.sheet !== 'compare' && <CaseList view={view} page={page} m={m} pick={picked?.name ?? ''} />}
         <div className="flex min-w-0 flex-1 flex-col gap-3">
-          {look.sheet === 'levers' ? <PageHead title="Which levers move the plan" line={`Each one low, then high, with everything else as it is in ${view.name}`} /> : look.sheet === 'compare' ? <PageHead title="Compare" line="What each change is worth, and when each block is dug" /> : <PageHead title="Cases" line={`Each is ${view.name} with only these changes`} />}
+          {look.sheet === 'levers' ? <PageHead title="Which levers move the plan" line={`Each one low, then high, with everything else as it is in ${view.name}`} /> : look.sheet === 'compare' ? <PageHead title="Compare" line="What each change is worth, and when each block is dug" /> : <PageHead title="Cases" line={`Each is ${view.name} with only these changes`} tip={casesTip(view.name, page)} />}
           {cases.error && <p className="text-destructive">{cases.error}</p>}
           {none && <NoCases view={view} held={held} ask={ask} />}
           {page && m && (
@@ -194,7 +195,7 @@ export function CasesPage({ view, held, cases, edit, run, ask, ribbonSlot, quiet
                   {view.name}'s coal couldn't be blended: {page.base.figures.not_blended}
                 </p>
               )}
-              {look.sheet === 'compare' ? page.cases.length ? <CompareSheet view={view} page={page} measure={measure} dark={dark} quiet={quiet} overlayAt={overlayAt} /> : <p className="text-muted-foreground">Make a case first: Compare holds two side by side, or one against {view.name} as it is.</p> : look.sheet === 'levers' ? <Levers view={view} page={page} m={m} edit={edit} ask={ask} colours={dark ? DARK : LIGHT} /> : <Cases view={view} page={page} picked={picked} edit={edit} ask={ask} />}
+              {look.sheet === 'compare' ? page.cases.length ? <CompareSheet view={view} page={page} measure={measure} dark={dark} quiet={quiet} overlayAt={overlayAt} /> : <p className="text-muted-foreground">Make a case first: Compare holds two side by side, or one against {view.name} as it is.</p> : look.sheet === 'levers' ? <Levers view={view} page={page} m={m} edit={edit} ask={ask} colours={dark ? DARK : LIGHT} /> : <Cases view={view} page={page} m={m} picked={picked} edit={edit} ask={ask} />}
             </>
           )}
         </div>
@@ -286,7 +287,7 @@ function Levers({ view, page, m, edit, ask, colours }: { view: ScheduleSetupView
   return (
     <>
       <p className={cn('max-w-[82ch] text-base', page.changed && 'opacity-60')} data-slot="levers-lead" data-lead={wordsOf(lead)}>
-        {lead.map((s, k) => (s.strong ? <b key={k}>{s.words}</b> : <span key={k}>{s.words}</span>))}
+        <Words said={lead} />
       </p>
       <Card
         slot="levers-card"
@@ -442,7 +443,45 @@ function LeverTable({ view, rows, m, edit }: { view: ScheduleSetupView; rows: Le
 
 // ---- Cases ------------------------------------------------------------------------------------------------------------
 
-function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; page: ScheduleCasesView; picked: CaseView | null; edit: PathEdit; ask: (what: NumberAsk) => void }) {
+/** How cases work, and which answer of the blend their product is. */
+function casesTip(name: string, page: ScheduleCasesView | null): string {
+  const product = page?.base?.figures?.product;
+  return [
+    `A case keeps its list of changes and its figures by month. Change ${name} and the case changes with it.`,
+    ...(product ? [`Product is what ${name}'s own blend makes of the case's coal: ${ANSWER[product.answer]}.`] : []),
+    "Right-click a number on Rates, Equipment, Trucks, Blend or a calendar's page to put it in a case, or make it a lever.",
+  ].join('\n\n');
+}
+
+const BAR = { better: 'bg-ok', worse: 'bg-destructive', '': 'bg-muted-foreground' };
+/** How far each case is from the scenario by the measure picked, a bar a case; a click picks it. */
+function CaseBars({ view, page, m, pick }: { view: ScheduleSetupView; page: ScheduleCasesView; m: Measure; pick: string }) {
+  const bars = caseBars(page, m);
+  const same = alikeWords(page, m);
+  if (!bars.length) return null;
+  return (
+    <Card slot="cases-bars" title={`${m.words}, against ${view.name}`} small={valueWords(m, page.base)} className={cn(page.changed && 'opacity-60')}>
+      <div className="flex flex-col">
+        {bars.map((b) => (
+          <button key={b.name} type="button" className={cn('grid grid-cols-[minmax(7rem,12rem)_minmax(0,1fr)_9rem] items-center gap-x-3 rounded px-1 py-1 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring', alike(b.name, pick) && 'bg-selection')} onClick={() => setCasesLook({ pick: b.name })} data-slot="cases-bar" data-case={b.name} data-apart={b.d} data-tone={b.tone}>
+            <span className="truncate" title={b.name}>
+              {b.name}
+            </span>
+            <span className={cn('h-3 min-w-0.5 rounded-r-[3px]', BAR[b.tone])} style={{ width: `${100 * b.length}%` }} />
+            <span className={cn('text-right tabular-nums', TONE[b.tone])}>{b.words}</span>
+          </button>
+        ))}
+      </div>
+      {same && (
+        <p className="mt-2 text-muted-foreground" data-slot="cases-alike">
+          {same}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+function Cases({ view, page, m, picked, edit, ask }: { view: ScheduleSetupView; page: ScheduleCasesView; m: Measure; picked: CaseView | null; edit: PathEdit; ask: (what: NumberAsk) => void }) {
   const waits = [page.base, ...page.cases.map((c) => c.run)].some((r) => (r?.measures?.waited ?? 0) > 0) || view.truck_limit;
   const shown = measuresFor(page).filter((k) => (k !== 'waited' || waits) && (k !== 'waste' || page.waste.length > 0) && (k !== 'ratio' || (page.waste.length > 0 && page.coal.length > 0)) && (k !== 'coal' || page.coal.length > 0 || !page.base) && ((k !== 'in_ramps' && k !== 'left') || page.coal.length > 0)).map((k) => measureOf(page, k));
   const click = (name: string) => ({ tabIndex: 0, onClick: () => setCasesLook({ pick: name }), onKeyDown: (e: React.KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && setCasesLook({ pick: name }) });
@@ -463,8 +502,15 @@ function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; pag
         );
       })
     );
+  const lead = caseLead(page, m);
   return (
     <>
+      {lead.length > 0 && (
+        <p className={cn('max-w-[82ch] text-base', page.changed && 'opacity-60')} data-slot="cases-lead" data-lead={wordsOf(lead)}>
+          <Words said={lead} />
+        </p>
+      )}
+      <CaseBars view={view} page={page} m={m} pick={picked?.name ?? ''} />
       <Card slot="cases-card" title="Every case" small={`against ${view.name}`} flush>
         <table className="w-full text-xs">
           <thead>
@@ -502,23 +548,12 @@ function Cases({ view, page, picked, edit, ask }: { view: ScheduleSetupView; pag
           </p>
         )}
       </Card>
-      <div className="grid items-start gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 24rem), 1fr))' }}>
-        {picked ? <CaseCard key={picked.name} view={view} page={page} c={picked} edit={edit} ask={ask} /> : (
-          <Card slot="cases-base" title={`${view.name} as it is`}>
-            <p className="max-w-[60ch] text-muted-foreground">This is the scenario itself. Change it on its own pages, and every case is out of date until you run them again. Pick a case to see what it changes, or make one with New case.</p>
-          </Card>
-        )}
-        {(picked ? picked.run : page.base)?.figures?.ramps && <RampsCard runs={[(picked ? picked.run : page.base)!]} names={[picked?.name ?? view.name]} coal={page.coal} />}
-        <Card slot="cases-how" title="What happens to it">
-          <p className="mb-2 max-w-[60ch]">A case keeps its list of changes and its figures by month. Change {view.name} and the case changes with it.</p>
-          {page.base?.figures?.product && (
-            <p className="mb-2 max-w-[60ch]" data-slot="cases-answer" data-answer={page.base.figures.product.answer}>
-              Product is what {view.name}'s own blend makes of the case's coal: {ANSWER[page.base.figures.product.answer]}.
-            </p>
-          )}
-          <p className="max-w-[60ch] text-muted-foreground">You can also right-click a number on Rates, Equipment, Trucks, Blend or a calendar's page to put it in a case, or make it a lever.</p>
+      {picked ? <CaseCard key={picked.name} view={view} page={page} c={picked} edit={edit} ask={ask} /> : (
+        <Card slot="cases-base" title={`${view.name} as it is`}>
+          <p className="max-w-[60ch] text-muted-foreground">This is the scenario itself. Change it on its own pages, and every case is out of date until you run them again. Pick a case to see what it changes, or make one with New case.</p>
         </Card>
-      </div>
+      )}
+      {(picked ? picked.run : page.base)?.figures?.ramps && <RampsCard runs={[(picked ? picked.run : page.base)!]} names={[picked?.name ?? view.name]} coal={page.coal} />}
     </>
   );
 }
