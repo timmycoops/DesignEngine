@@ -539,7 +539,7 @@ function Result({ id, view, blend, products, held, edit, look, onLook }: { id: s
         </p>
       )}
       {blend.planned && <NotWashed view={view} blend={blend} at={at} />}
-      {blend.rated && <OverRoom blend={blend} open />}
+      {blend.rated && <OverRoom blend={blend} />}
       <p className="max-w-[82ch] text-base" data-slot="blend-opens" data-lead={opens.map((x) => x.words).join('')}>
         <Words said={opens} />
       </p>

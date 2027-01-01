@@ -7,15 +7,16 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { BlendView, TrucksRunTotal } from '@/bridge';
 import { scheduleBlend, scheduleTrucksTotal } from '@/bridge';
 import { amountsAxis, escaped, inkAt, namesAxis, room, useChart } from '@/design-system/chart';
-import { Card, Choice, Select } from '@/design-system/kit';
+import { BarRows, Card, Choice, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { onTree, treeNow } from '@/workspace/scheduleSide';
 import { Swatch, TD, TDN, TH, THN, useColours } from './blendKit';
 import { type BlendColours, oneOf, productColour } from './blendSums';
-import { apart, basisWords, byPeriod, type ByPeriod, type Compared, compareRows, figure, productsIn, unlike } from './compareSums';
+import { apart, basisWords, byPeriod, type ByPeriod, type Compared, compareLead, compareRows, figure, productsApart, productsIn, unlike, unlikeKind } from './compareSums';
 import type { BlendLook } from './ScheduleBlend';
 import { kt } from './format';
+import { Words } from './ScheduleTrucks';
 
 interface Read {
   id: string;
@@ -78,24 +79,42 @@ export function CompareSheet({ id, name, blend, look, onLook }: { id: string; na
   const products = useMemo(() => (all.length ? productsIn(all, base) : []), [all, base]);
   if (!read) return <p className="text-muted-foreground">Reading each scenario's blend…</p>;
   const left = read.filter((r) => r.why);
-  const said = others.flatMap((c) => unlike(all[base], c));
+  // That two aren't the same kind of figure is a warning; what else is different is why they are.
+  const warned = others.flatMap((c) => unlikeKind(all[base], c));
+  const said = others.flatMap((c) => unlike(all[base], c)).filter((w) => !warned.includes(w));
+  const opens = other && compareLead(all[base], other);
   const pick = (c: Compared) => onLook({ ...look, against: c.id });
   return (
     <div ref={root} className="flex flex-col gap-3" data-slot="blend-compare" data-columns={all.length} data-base={all[base]?.name} data-against={other?.name ?? ''}>
-      {(left.length > 0 || said.length > 0) && (
-        <ul className="flex flex-col gap-0.5 rounded-md bg-warning/15 px-3 py-2 text-warning" data-slot="compare-said">
+      {(left.length > 0 || warned.length > 0) && (
+        <ul className="flex flex-col gap-0.5 rounded-md bg-warning/15 px-3 py-2 text-warning" data-slot="compare-warned">
           {left.map((r) => (
             <li key={r.id}>
               {r.name}: {r.why}.{!r.view && ' It has no column.'}
             </li>
           ))}
-          {said.map((w) => (
+          {warned.map((w) => (
             <li key={w}>{w}.</li>
           ))}
         </ul>
       )}
       {!other && (
         <p data-slot="compare-one">Only {all[base]?.name} is blended. Copy it on the Scenario page, change what differs and run it, and it has a column here.</p>
+      )}
+      {opens && (
+        <p className="max-w-[82ch] text-base" data-slot="compare-opens" data-lead={opens.map((s) => s.words).join('')}>
+          <Words said={opens} />
+        </p>
+      )}
+      {said.length > 0 && (
+        <p className="max-w-[82ch]" data-slot="compare-said">
+          Also different: {said.join('. ')}.
+        </p>
+      )}
+      {other && (
+        <Card slot="compare-apart" title={`${other.name}'s product against ${all[base].name}`} small="kt" className="max-w-3xl">
+          <BarRows slot="compare-bar" rows={productsApart(all[base], other, products).map((p) => ({ name: p.name, label: <><Swatch colour={productColour(colours, p.product)} />{p.name}</>, value: p.by, words: p.words, length: p.length, colour: productColour(colours, p.product) }))} />
+        </Card>
       )}
       <div style={{ maxWidth: `${22 + all.length * 12}rem` }}>
         <Card

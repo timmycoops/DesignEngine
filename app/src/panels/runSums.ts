@@ -5,7 +5,8 @@
  */
 import type { BlendRun, BlendView } from '@/bridge';
 import { oneOf, type Rows, togetherOf, when } from './blendSums.ts';
-import { dayWords, kt, periodWords } from './format.ts';
+import { capital, counted, dayWords, kt, periodWords } from './format.ts';
+import type { Said } from './truckSums.ts';
 
 /** Under a tonne on a pile is a solver's rounding. */
 const EMPTY = 1;
@@ -72,6 +73,33 @@ export function overWords(view: BlendView): string {
       return first < 0 ? [] : [`${p.name || 'the coal'} from ${periodWords(periods[first].label)}, by up to ${kt(p.most - (p.room as number))}`];
     })
     .join('; ');
+}
+
+/** What the Stockpiles sheet opens with (0149): the ROM piles that overfill, when the first does and the worst; or the fullest. */
+export function pilesLead(view: BlendView): Said {
+  const periods = view.periods.filter((p) => p.run);
+  const piles = pilesOf(view, null, 'ROM');
+  if (!piles.length) return [];
+  const called = (p: PileSum) => p.name || 'The ROM pile';
+  const end = `at a ${oneOf(view.state.by)}'s end`;
+  const over = piles.filter((p) => overRoom(p.most, p.room));
+  if (over.length) {
+    const first = Math.min(...over.map((p) => p.ends.findIndex((t) => overRoom(t, p.room))));
+    const worst = over.reduce((a, p) => (p.most - (p.room as number) > a.most - (a.room as number) ? p : a));
+    const how = `${kt(worst.most)} ${end}, with room for ${kt(worst.room as number)}.`;
+    const since = periodWords(periods[first].label);
+    if (piles.length === 1) return [{ words: `${called(worst)} ` }, { words: 'overfills', strong: true }, { words: `, first in ${since}: ${how}` }];
+    const few = over.length === piles.length ? (piles.length === 2 ? 'Both' : `All ${counted(piles.length)}`) : `${capital(counted(over.length))} of the ${counted(piles.length)}`;
+    if (over.length === 1) return [{ words: `${few} ROM piles ` }, { words: 'overfills', strong: true }, { words: ': ' }, { words: worst.name, strong: true }, { words: `, first in ${since}, ${how}` }];
+    return [{ words: `${few} ROM piles ` }, { words: 'overfill', strong: true }, { words: `, the first in ${since}. ` }, { words: worst.name, strong: true }, { words: ` is the worst: ${how}` }];
+  }
+  const roomed = piles.some((p) => p.room !== null);
+  // Where some have a room the fullest is by its share of it; with none, the most on one.
+  const full = (p: PileSum) => (roomed ? (p.room ? p.most / p.room : 0) : p.most);
+  const most = piles.reduce((a, p) => (full(p) > full(a) ? p : a));
+  if (most.most <= EMPTY) return [{ words: 'No coal waits for the plant.', strong: true }, { words: ` Every ROM pile is empty at each ${oneOf(view.state.by)}'s end.` }];
+  if (!roomed) return [{ words: piles.length === 1 ? 'The ROM pile has no limit. It holds ' : 'No ROM pile has a limit. The most on one is ' }, { words: kt(most.most), strong: true }, { words: `${piles.length === 1 ? ' at most' : `, on ${most.name}`}, at the end of ${periodWords(periods[most.ends.indexOf(most.most)].label)}.` }];
+  return [{ words: piles.length === 1 ? 'The ROM pile holds its coal.' : 'Every ROM pile holds its coal.', strong: true }, { words: ` ${piles.length === 1 ? 'The most on it is' : `${most.name} is the fullest,`} ${kt(most.most)} ${end}, with room for ${kt(most.room as number)}.` }];
 }
 
 const romOf = (run: BlendRun) => run.piles.filter((p) => p.kind === 'ROM').reduce((a, p) => a + p.end, 0);

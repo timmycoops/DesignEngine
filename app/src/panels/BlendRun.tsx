@@ -8,13 +8,14 @@ import { SquareArrowOutUpRight, X } from 'lucide-react';
 import { type ReactNode, useMemo } from 'react';
 import { type BlendView, scheduleSetup, type ScheduleSetupView } from '@/bridge';
 import { amountsAxis, escaped, inkAt, namesAxis, tipAt } from '@/design-system/chart';
-import { Card, Figure, PanelButton, TextButton } from '@/design-system/kit';
+import { BarRows, Card, Figure, PanelButton, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { showBlendSheet } from '@/workspace/blendSheet';
 import { openItem } from '@/workspace/tablesSide';
 import { numberCell, saidCell } from './caseSums';
 import { alike, Box, FEED_COLUMNS, partOf, PeriodChart, PRODUCT_COLUMNS, STOCKPILE_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
-import { balanceOf, type BalanceRow, groupsOf, HELD_WORDS, leadWords, overRoom, overWords, pileGiven, type PileKind, pilesOf, type PileSum, removeRow, setPile, setTrains, shutWords, strayPiles, trainsOf } from './runSums';
+import { balanceOf, type BalanceRow, groupsOf, HELD_WORDS, leadWords, overRoom, overWords, pileGiven, type PileKind, pilesLead, pilesOf, type PileSum, removeRow, setPile, setTrains, shutWords, strayPiles, trainsOf } from './runSums';
+import { Words } from './ScheduleTrucks';
 import { answerIn, type BlendColours, COLOURS_DARK, oneOf, productColour, productsOf, type Rows, sumOf } from './blendSums';
 import { fmt, kt, periodWords } from './format';
 import type { BlendHeld } from './ScheduleBlend';
@@ -41,17 +42,15 @@ export const RunLead = ({ blend }: { blend: BlendView }) => (
 );
 
 /** The ROM piles with more coal than they've room for; the pit isn't held back for it, so it's said. */
-export function OverRoom({ blend, open }: { blend: BlendView; open?: boolean }) {
+export function OverRoom({ blend }: { blend: BlendView }) {
   const said = useMemo(() => overWords(blend), [blend]);
   if (!said) return null;
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-md bg-warning/15 px-3 py-2 text-warning" data-slot="blend-over-room">
       <span className="min-w-60 flex-1">More coal than the ROM piles hold: {said}.</span>
-      {open && (
-        <PanelButton onClick={() => showBlendSheet('stockpiles')} data-slot="blend-open-stockpiles">
-          Open the stockpiles
-        </PanelButton>
-      )}
+      <PanelButton onClick={() => showBlendSheet('stockpiles')} data-slot="blend-open-stockpiles">
+        Open the stockpiles
+      </PanelButton>
     </div>
   );
 }
@@ -337,6 +336,8 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
   }, [blend, feed]);
   const ran = blend?.rated && blend.state.blended ? blend : null;
   const [roms, made] = useMemo(() => (ran ? [pilesOf(ran, null, 'ROM'), pilesOf(ran, null, 'Product')] : [[], []]), [ran]);
+  const opens = useMemo(() => (ran ? pilesLead(ran) : []), [ran]);
+  const most = Math.max(...roms.map((p) => p.most), 0);
   if (plant) return plant;
   // The table is made with the first thing typed, one undo with it.
   const write = (next: (rows: Rows) => string[][]) =>
@@ -397,7 +398,7 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
   const by = oneOf(blend?.state.by ?? 'month');
   const charts = (piles: PileSum[], of: (p: PileSum) => { colour: string; swatch?: string }) =>
     ran && piles.length > 0 && (
-      <div className="grid gap-4 border-t border-border p-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(16rem, 1fr))' }}>
+      <div className="grid gap-4 border-b border-border p-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(16rem, 1fr))' }}>
         {piles.map((p) => (
           <PileChart key={p.name} blend={ran} pile={p} colours={colours} {...of(p)} />
         ))}
@@ -405,7 +406,11 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
     );
   return (
     <div ref={root} className="flex flex-col gap-3" data-slot="blend-stockpiles-sheet" data-trains={trainsOf(rows)} data-piles={roms.length + made.length}>
-      {ran && <OverRoom blend={ran} />}
+      {ran && opens.length > 0 && (
+        <p className="max-w-[82ch] text-base" data-slot="blend-piles-open" data-lead={opens.map((s) => s.words).join('')}>
+          <Words said={opens} />
+        </p>
+      )}
       {rows && groups.length > 0 && stray.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-md bg-warning/15 px-3 py-2 text-warning" data-slot="blend-stray-piles">
           <span className="min-w-60 flex-1">No feed group or product is called this now. Take it out, then give the piles below their own.</span>
@@ -416,7 +421,13 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
           ))}
         </div>
       )}
-      <Card slot="blend-rom-piles" title="ROM piles" small="one a feed group, its coal mixed as it comes in" flush>
+      {ran && most > 0 && (
+        <Card slot="blend-piles-most" title={`The most on each ROM pile at a ${by}'s end`} small="kt" className="max-w-3xl">
+          <BarRows slot="blend-piles-bar" rows={roms.map((p) => ({ name: p.name || 'All the coal', value: p.most, words: `${kt(p.most)}${p.room === null ? '' : ` of ${kt(p.room)}`}`, length: p.most / most, tone: overRoom(p.most, p.room) ? 'over' : '' }))} />
+        </Card>
+      )}
+      <Card slot="blend-rom-piles" title="ROM piles" tip="What's on a pile at the start is taken to be as the first of its coal dug is. From the last coal dug, what's left of a pile is washed however little there is." small="one a feed group, its coal mixed as it comes in" flush>
+        {charts(roms, () => ({ colour: c.waiting }))}
         <Line label="When one is full" small="" slot="full">
           Its coal is washed first <span className="text-muted-foreground">before better coal elsewhere. The pit isn't held back.</span>
         </Line>
@@ -428,10 +439,12 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
         ) : (
           <p className="px-3 py-2 text-muted-foreground">Once {view.name} is run and blended, each feed group has a pile here.</p>
         )}
-        {charts(roms, () => ({ colour: c.waiting }))}
-        <p className="border-t border-border px-3 py-2 text-muted-foreground">What's on a pile at the start is taken to be as the first of its coal dug is. From the last coal dug, what's left of a pile is washed however little there is.</p>
       </Card>
       <Card slot="blend-product-piles" title="Product piles and trains" flush>
+        {charts(made, (p) => {
+          const colour = productColour(colours, ran?.products.findIndex((x) => x.name === p.name) ?? 0);
+          return { colour, swatch: colour };
+        })}
         <Line label="Trains" small="the most railed a month, all products" slot="trains">
           <span className="w-28" {...saidCell('stockpiles', t ?? null, 'trains')}>
             <Box value={trainsOf(rows)} label="The most railed a month, tonnes" placeholder="no limit" onCommit={(w) => write((r) => setTrains(r, w))} />
@@ -445,10 +458,6 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
           {head(['Pile', 'On it at the start, t', 'Room, t', 'Made, t', 'Railed, t', 'Left at the end, t'])}
           <tbody>{names.map((name, k) => row('Product', name, [], made.find((p) => alike(p.name, name)), productColour(colours, k)))}</tbody>
         </table>
-        {charts(made, (p) => {
-          const colour = productColour(colours, ran?.products.findIndex((x) => x.name === p.name) ?? 0);
-          return { colour, swatch: colour };
-        })}
       </Card>
       {ran && <Makes blend={ran} colours={colours} />}
       {t && (

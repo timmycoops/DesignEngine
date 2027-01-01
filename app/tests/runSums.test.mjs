@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { csvOf, periodRows, plantOf, plantUnfinished, setPlant, sumOf } from '../src/panels/blendSums.ts';
-import { balanceOf, calendarOf, groupsOf, hoursOf, hoursWords, leadWords, overWords, pileGiven, pilesOf, removeRow, runSum, setPile, setTrains, shutdownsOf, shutWords, strayPiles, trainsOf } from '../src/panels/runSums.ts';
+import { balanceOf, calendarOf, groupsOf, hoursOf, hoursWords, leadWords, overWords, pileGiven, pilesLead, pilesOf, removeRow, runSum, setPile, setTrains, shutdownsOf, shutWords, strayPiles, trainsOf } from '../src/panels/runSums.ts';
 
 const near = (got, want, within = 1e-6) => assert.ok(Math.abs(got - want) <= within, `${got} is not ${want}`);
 const pile = (kind, name, start, into, out, room = null) => ({ kind, name, start, into, out, end: start + into - out, room });
@@ -49,6 +49,20 @@ test('what held it back, the coal waiting and how it ends, in words', () => {
   assert.match(leadWords({ ...VIEW, periods: [VIEW.periods[0], month('2027-02', 28, 60_000, 110_000, 100_000, 'Trains')] }), /^The plant is short of hours in 1 of 2 months, and waits for trains in 1\./);
   assert.equal(overWords(VIEW), 'U from Feb 2027, by up to 10 kt', 'a full pile is not over');
   assert.deepEqual([shutWords([['2027-07-01', '2027-07-10']]), shutWords([['2027-07-28', '2027-08-02']]), shutWords([['2027-07-05', '2027-07-05']])], ['1 to 10 Jul 2027', '28 Jul 2027 to 2 Aug 2027', '5 Jul 2027']);
+});
+
+test('the Stockpiles sheet opens with the piles that overfill, or the fullest', () => {
+  const said = (v) => pilesLead(v).map((s) => s.words).join('');
+  const piles = (of) => ({ ...VIEW, periods: VIEW.periods.map((p, n) => ({ ...p, run: { ...p.run, piles: of.map(([name, ends, room]) => ({ kind: 'ROM', name, start: 0, into: 0, out: 0, end: ends[n], room })) } })) });
+  // 60, 70 and 0 kt at the three ends, with room for 60.
+  assert.equal(said(VIEW), "U overfills, first in Feb 2027: 70 kt at a month's end, with room for 60 kt.");
+  assert.equal(said(piles([['U', [50_000, 90_000, 0], 60_000], ['M', [70_000, 65_000, 0], 60_000], ['L', [1_000, 2_000, 0], 60_000]])), "Two of the three ROM piles overfill, the first in Jan 2027. U is the worst: 90 kt at a month's end, with room for 60 kt.");
+  assert.equal(said(piles([['U', [50_000, 90_000, 0], 60_000], ['M', [1_000, 1_000, 0], 60_000]])), "One of the two ROM piles overfills: U, first in Feb 2027, 90 kt at a month's end, with room for 60 kt.");
+  assert.match(said(piles([['U', [90_000, 0, 0], 60_000], ['M', [90_000, 0, 0], 80_000]])), /^Both ROM piles overfill, the first in Jan 2027\. U is the worst/);
+  // By its share of its room: 30 of 40 is fuller than 50 of 100, and one with no room isn't counted.
+  assert.equal(said(piles([['U', [50_000, 0, 0], 100_000], ['M', [30_000, 0, 0], 40_000], ['L', [99_000, 0, 0], null]])), "Every ROM pile holds its coal. M is the fullest, 30 kt at a month's end, with room for 40 kt.");
+  assert.equal(said(piles([['U', [5_000, 9_000, 0], null], ['M', [30_000, 40_000, 0], null]])), 'No ROM pile has a limit. The most on one is 40 kt, on M, at the end of Feb 2027.');
+  assert.match(said(piles([['U', [0, 0, 0], 60_000], ['M', [0, 0, 0], null]])), /^No coal waits for the plant\./);
 });
 
 test('the mass balance over a run takes the piles once, and its solids add up', () => {

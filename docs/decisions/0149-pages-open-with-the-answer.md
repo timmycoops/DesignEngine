@@ -1,6 +1,6 @@
 # 0149 — A results page opens with its answer
 
-Date: 2027-01-01 · Status: accepted (Tim, 2027-01-01, each page marked "Build it" on the drawings)
+Date: 2027-01-01 · Status: accepted (Tim, 2027-01-01, each page marked "Build it" on the drawings; the other pages marked the same day)
 
 From the UI lift plan, workstream 6. Each page was drawn as it was and as proposed, and Tim marked each.
 
@@ -42,6 +42,11 @@ it says which. A figure a product follows, then the chart. That there's no plant
 plant's hours, where it has them, keep their own sentences after the first.
 
 `--blend` holds the coal and the product said to the result.
+
+## Blend's Compare and Stockpiles
+
+Compare says how much product one scenario makes against the other, and which products rise and fall. Stockpiles says which piles overfill, the
+worst first, or that they all hold. The piles' charts come before the boxes typed in. Cases draws with the same bars (`BarRows` in the kit).
 
 ## Reserves table
 

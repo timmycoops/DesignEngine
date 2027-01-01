@@ -8,8 +8,8 @@ import type { BlendView, TrucksRunTotal } from '@/bridge';
 import { answerWords, campaignsOf, leadView, oneOf, sumOf, when } from './blendSums.ts';
 import { tonnePrice, worthSum } from './priceSums.ts';
 import { pilesOf, runSum } from './runSums.ts';
-import { laterWords } from './truckSums.ts';
-import { dayWords, periodWords } from './format.ts';
+import { laterWords, type Said } from './truckSums.ts';
+import { dayWords, dollars, kt, listed, periodWords } from './format.ts';
 
 const EMPTY = 1;
 const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -164,8 +164,44 @@ export function apart(unit: CompareRow['unit'], value: number | null, base: numb
 /** What a scenario's figures are. */
 export const basisWords = (view: BlendView) => (view.rated ? 'by its plant hours' : view.planned ? 'by its campaigns' : view.plant?.used ? "the most its plant's densities make" : 'the most its coal allows');
 
-/** What sets a scenario apart from the base besides its digging, so a difference isn't taken for the digging's. */
-export function unlike(base: Compared, other: Compared): string[] {
+export interface ProductApart {
+  name: string;
+  /** Its place in `productsIn`, for its colour. */
+  product: number;
+  by: number;
+  words: string;
+  /** Its share of the most any is apart. */
+  length: number;
+}
+/** How much more or less of each product one makes than the base; one that isn't made is none of it. */
+export function productsApart(base: Compared, other: Compared, products: readonly string[]): ProductApart[] {
+  const [a, b] = [leadView(base.view), leadView(other.view)];
+  const by = products.map((p) => add(madeBy(b, p) ?? []) - add(madeBy(a, p) ?? []));
+  const most = Math.max(...by.map(Math.abs), EMPTY);
+  return products.map((name, product) => ({ name, product, by: by[product], words: apart('kt', by[product], 0), length: Math.abs(by[product]) / most }));
+}
+/** What the sheet opens with (0149): the product one makes against the base, which products rise and fall, and its worth where both have prices. */
+export function compareLead(base: Compared, other: Compared): Said {
+  const products = productsIn([base, other], 0);
+  const each = productsApart(base, other, products);
+  const [a, b] = [base, other].map((c) => add(products.map((p) => add(madeBy(leadView(c.view), p) ?? []))));
+  const less = (d: number) => (d < 0 ? 'less' : 'more');
+  const same = apart('kt', b, a) === 'same';
+  const out: Said = [{ words: other.name, strong: true }, ...(same ? [{ words: ` makes as much product as ${base.name}, ${kt(b)}.` }] : [{ words: ' makes ' }, { words: `${kt(Math.abs(b - a))} ${less(b - a)}`, strong: true }, { words: ` product than ${base.name}: ${kt(b)} against ${kt(a)}.` }])];
+  const moved = each.filter((p) => p.words !== 'same');
+  const [down, up] = [moved.filter((p) => p.by < 0), moved.filter((p) => p.by > 0)].map((s) => s.map((p) => p.name));
+  const does = (names: string[], one: string, many: string) => `${listed(names)} ${names.length === 1 ? one : many}`;
+  if (products.length > 1 && moved.length) {
+    const all = moved.length === products.length;
+    out.push({ words: all && !up.length ? ' Every product falls.' : all && !down.length ? ' Every product gains.' : ` ${[down.length ? does(down, 'falls', 'fall') : '', up.length ? does(up, 'gains', 'gain') : ''].filter(Boolean).join('; ')}.` });
+  }
+  const [x, y] = [base, other].map((c) => worthSum(leadView(c.view))?.worth ?? null);
+  if (x !== null && y !== null) out.push(...(dollars(x) === dollars(y) ? [{ words: ` Both are worth ${dollars(y)}.` }] : [{ words: " It's worth " }, { words: `${dollars(Math.abs(y - x))} ${less(y - x)}`, strong: true }, { words: `, ${dollars(y)} against ${dollars(x)}.` }]));
+  return out;
+}
+
+/** Where two scenarios' figures aren't the same kind of figure, so one against the other is to be read with care. */
+export function unlikeKind(base: Compared, other: Compared): string[] {
   const out: string[] = [];
   const [a, b] = [base.view, other.view];
   if (basisWords(a) !== basisWords(b)) out.push(`${other.name} is ${basisWords(b)}, ${base.name} ${basisWords(a)}`);
@@ -175,6 +211,12 @@ export function unlike(base: Compared, other: Compared): string[] {
     out.push(`${other.name}'s coal is ${cuts(other)}, ${base.name}'s ${cuts(base)}`);
   }
   if (a.state.by !== b.state.by) out.push(`${other.name} is blended by ${b.state.by === 'reporting' ? 'its reporting periods' : oneOf(b.state.by)}, ${base.name} by ${a.state.by === 'reporting' ? 'its reporting periods' : oneOf(a.state.by)}`);
+  return out;
+}
+/** What else sets a scenario apart from the base besides its digging, so a difference isn't taken for the digging's. */
+export function unlike(base: Compared, other: Compared): string[] {
+  const out = unlikeKind(base, other);
+  const [a, b] = [base.view, other.view];
   const its = (name: string) => `${name}'${/s$/i.test(name) ? '' : 's'}`;
   const [t, u] = [base.trucks?.trucks, other.trucks?.trucks];
   if (!t !== !u && base.trucks && other.trucks) out.push(`${its((t ? other : base).name)} run has no trucks counted, so it has none to compare`);
