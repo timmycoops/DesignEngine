@@ -412,7 +412,7 @@ impl Picked {
             Some(by) => Reading::Weighted(c, self.numbers(by, "a weight")?),
         };
         let [sum, all] = self.arranged.tree(&self.sets, reading).over(self.from, self.to);
-        Ok((all != 0.0).then(|| sum / all))
+        Ok((all != 0.0).then_some(sum / all))
     }
 
     /// The most of a column over these rows, or the least.
