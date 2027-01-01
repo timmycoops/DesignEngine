@@ -4,8 +4,8 @@ import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type ColourBy as Solids, type DateStep, type PeriodsView, type ScheduleResultsView, scheduleResults, scheduleTask, type TaskWordsView } from '@/bridge';
-import { amountsAxis, inkAt, namesAxis, room, useChart } from '@/design-system/chart';
-import { Card, Check, Choice, type Menu, PanelButton, RightClickMenu, Select } from '@/design-system/kit';
+import { amountsAxis, escaped, inkAt, namesAxis, room, tipAt, useChart } from '@/design-system/chart';
+import { Card, Check, Choice, Figure, type Menu, PanelButton, RightClickMenu, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { dateHour, goToHour, onDate, periodKind, setPeriodKind } from '@/workspace/scheduleDate';
@@ -14,17 +14,19 @@ import { useColourThis, useNameFills } from './ColourThis';
 import { legendFor, placesBy } from './colourSums';
 import { datesSaid, fmt, numbered, periodWords, timeWords, unitName } from './format';
 import { focusPart } from '@/workspace/scheduleSide';
+import { dugInAll, outputBars, outputLead } from './outputSums';
 import { byStart, leafSpans, leafState, startedBy, stripRatio, underWay } from './scheduleNow';
 import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, PERIOD_KEYS, PERIOD_WORDS, periodAt, periodSpan, taskColours } from './schedulePeriods';
+import { Words } from './ScheduleTrucks';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
 import { revisionsOf } from './objectsOnce';
 
 echarts.use([BarChart, CustomChart, GridComponent, TooltipComponent, MarkAreaComponent, DataZoomComponent, CanvasRenderer]);
 
 /** What the dock's results show (decision 0123, point 8). */
-export type ResultsShow = 'gantt' | 'log' | 'periods' | 'leaves';
-const SHOWS: readonly ResultsShow[] = ['gantt', 'log', 'periods', 'leaves'];
-const SHOW_WORDS: Record<ResultsShow, string> = { gantt: 'Gantt', log: 'Lines', periods: 'By period', leaves: 'By leaf' };
+export type ResultsShow = 'summary' | 'log' | 'leaves';
+const SHOWS: readonly ResultsShow[] = ['summary', 'log', 'leaves'];
+const SHOW_WORDS: Record<ResultsShow, string> = { summary: 'Summary', log: 'Lines', leaves: 'By leaf' };
 
 /** What the Results tab is looking at: which view, what colours the bars, and keeping the rows under way in sight. The periods and the one at the date are the Schedule side's (`scheduleDate`). */
 export interface ResultsLook {
@@ -33,7 +35,7 @@ export interface ResultsLook {
   follow: boolean;
 }
 
-export const NEW_LOOK: ResultsLook = { show: 'gantt', colourBy: null, follow: true };
+export const NEW_LOOK: ResultsLook = { show: 'summary', colourBy: null, follow: true };
 
 /** A schedule's results, read again whenever an object changes (a run again revises its tables): undefined while read, or
  * with no id (the tab not in front). */
@@ -80,7 +82,7 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
   return (
     <>
       <RibbonGroup name="Show">
-        <Choice value={look.show} options={SHOWS} labels={SHOW_WORDS} onChange={(show) => onLook({ ...look, show })} label="Every task on its unit, the output's lines, a row a period, or a row a leaf: each at the timeline's date" />
+        <Choice value={look.show} options={SHOWS} labels={SHOW_WORDS} onChange={(show) => onLook({ ...look, show })} label="What the run dug, with every task on its unit and a row a period; the output's lines; or a row a leaf: each at the timeline's date" />
       </RibbonGroup>
       <RibbonGroup name="Reporting fields">
         <RibbonRow>
@@ -95,7 +97,7 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
       <RibbonGroup name="Periods">
         <Choice value={kind} options={PERIOD_KEYS} labels={PERIOD_WORDS} onChange={setPeriodKind} label="What the reports, the period rows and the blocks go by: months, quarters or years" />
       </RibbonGroup>
-      {look.show === 'gantt' && (
+      {look.show === 'summary' && (
         <RibbonGroup name="Bars by">
           <Select className="h-7 w-32" aria-label="What colours each task's bar on the units chart" value={String(by)} onChange={(e) => onLook({ ...look, colourBy: e.target.value === 'process' ? 'process' : Number(e.target.value) })} data-slot="schedule-colour-by">
             {view.levels.map((l, k) => (
@@ -122,9 +124,10 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
 }
 
 /**
- * The Results tab (decision 0100, S2; 0123, SS4): every task a bar on its unit, the event log, a row a period or a row a
- * leaf, each following the timeline's date: the period it's in shaded, the rows under way marked and kept in sight. A
- * row's click takes the date there. All of it read from the tables the run wrote.
+ * The Output page (decision 0100, S2; 0123, SS4; 0149): what the run dug and when it finishes, its waste by period, every task
+ * a bar on its unit and a row a period, all on one page; or the output's lines, or a row a leaf. Each follows the timeline's
+ * date: the period it's in shaded, the rows under way marked and kept in sight. A row's click, or a bar's, takes the date
+ * there. All of it read from the tables the run wrote.
  */
 export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; look: ResultsLook; table: string | null }) {
   const colourThis = useColourThis();
@@ -135,6 +138,16 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
   if (!periods) return <div className="p-3 text-muted-foreground">The output has no tasks to cut into periods: run it again.</div>;
   const leaves = periods.dug.reduce((a, b) => a + b, 0);
   const label = periods.labels[pick] ?? '';
+  const tasks = `${numbered(view.unit_hours.reduce((n, u) => n + u.tasks, 0), 'task')} on ${numbered(view.units.length, 'unit')}`;
+  const upto = (
+    <p className="shrink-0 text-muted-foreground">
+      <span className="font-medium text-foreground">{timeWords(view.start)}</span> to <span className="font-medium text-foreground">{timeWords(view.end)}</span>
+      {look.show !== 'summary' && ` · ${tasks}`} · at {hourWhen(view.start, hour)}, in <span className="font-medium text-foreground">{periodWords(label)}</span>:{' '}
+      <span data-slot="schedule-upto" data-dug={dugTo(periods, pick)}>
+        {dugTo(periods, pick).toLocaleString('en-AU')} of {leaves.toLocaleString('en-AU')} leaves dug by its end
+      </span>
+    </p>
+  );
   // Right-clicked, a chart's key or a heading colours the solids by what it's of: a unit, a process or a level.
   const menuFor = (target: HTMLElement): Menu | null => {
     const of = target.closest<HTMLElement>('[data-colours]')?.dataset.colours;
@@ -144,26 +157,86 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
   };
   return (
     <RightClickMenu menuFor={menuFor}>
-    <div className="flex min-h-0 flex-1 flex-col gap-2 p-3" data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label} data-show={look.show}>
-      <div className="shrink-0 text-muted-foreground">
-        <span className="font-medium text-foreground">{timeWords(view.start)}</span> to <span className="font-medium text-foreground">{timeWords(view.end)}</span> · {numbered(view.unit_hours.reduce((n, u) => n + u.tasks, 0), 'task')} on {numbered(view.units.length, 'unit')} · at {hourWhen(view.start, hour)}, in{' '}
-        <span className="font-medium text-foreground">{periodWords(label)}</span>:{' '}
-        <span data-slot="schedule-upto" data-dug={dugTo(periods, pick)}>
-          {dugTo(periods, pick).toLocaleString('en-AU')} of {leaves.toLocaleString('en-AU')} leaves dug by its end
-        </span>
-      </div>
+    <div className={cn('flex min-h-0 flex-1 flex-col p-3', look.show === 'summary' ? 'gap-3 overflow-auto' : 'gap-2')} data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label} data-show={look.show}>
+      {look.show === 'summary' ? <Opening view={view} tasks={tasks}>{upto}</Opening> : upto}
       {view.fields_said.length > 0 && (
         <div className="shrink-0 text-warning" data-slot="schedule-results-fields-said" title={view.fields_said.join('\n')}>
           Reporting fields: {view.fields_said[0]}
           {view.fields_said.length > 1 ? ` (and ${view.fields_said.length - 1} more, on Reporting fields)` : ''}
         </div>
       )}
-      {look.show === 'gantt' && <GanttCard view={view} look={look} span={periodSpan(periods, pick, view.end_hour)} hour={hour} />}
+      {look.show === 'summary' && (
+        <>
+          <ByPeriod view={view} periods={periods} />
+          <GanttCard view={view} look={look} span={periodSpan(periods, pick, view.end_hour)} hour={hour} />
+          <section className="flex shrink-0 flex-col gap-1" style={{ height: Math.min(periods.labels.length * ROW + 52, 440) }} data-slot="schedule-periods">
+            <h3 className="font-semibold">Every {PERIOD_WORDS[periods.what].toLowerCase()}</h3>
+            <PeriodRows view={view} periods={periods} pick={pick} follow={look.follow} />
+          </section>
+        </>
+      )}
       {look.show === 'log' && <EventLog view={view} hour={hour} follow={look.follow} />}
-      {look.show === 'periods' && <PeriodRows view={view} periods={periods} pick={pick} follow={look.follow} />}
       {look.show === 'leaves' && <LeafRows view={view} hour={hour} follow={look.follow} />}
     </div>
     </RightClickMenu>
+  );
+}
+
+/** What the run came to, over the page: the sentence, then the strip ratio and how much work it was. */
+function Opening({ view, tasks, children }: { view: ScheduleResultsView; tasks: string; children: React.ReactNode }) {
+  const lead = useMemo(() => outputLead(view), [view]);
+  const { ratio } = dugInAll(view);
+  const [count, on] = tasks.split(' on ');
+  return (
+    <div className="flex shrink-0 flex-col gap-2">
+      <p className="max-w-[82ch] text-base" data-slot="output-lead" data-lead={lead.map((s) => s.words).join('')}>
+        <Words said={lead} />
+      </p>
+      <div className="flex flex-wrap gap-x-10 gap-y-1">
+        {ratio !== null && (
+          <Figure under value={fmt(ratio, 2)}>
+            strip ratio, BCM/t
+          </Figure>
+        )}
+        <Figure under value={count}>
+          on {on}
+        </Figure>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** The run's waste as a bar a period, its number over each where they fit; a bar's click takes the date to its start. */
+function ByPeriod({ view, periods }: { view: ScheduleResultsView; periods: PeriodsView }) {
+  const bars = useMemo(() => outputBars(view, periods), [view, periods]);
+  const fills = useNameFills('Process', view.processes.map((p) => p.name));
+  const fill = fills[view.processes.findIndex((p) => p.name === bars?.process)];
+  const edges = useRef(periods.edges);
+  edges.current = periods.edges;
+  const { box, chart } = useChart((c) => c.on('click', (e) => typeof e.dataIndex === 'number' && goToHour(edges.current[e.dataIndex] ?? 0)));
+  const places = bars && Math.max(...bars.values) < 10 ? 1 : 0;
+  useEffect(() => {
+    if (!chart.current || !box.current || !bars) return;
+    const ink = inkAt(box.current);
+    const names = periods.labels.map(periodWords);
+    chart.current.setOption(
+      {
+        animation: false,
+        grid: room(52, { top: 22 }),
+        tooltip: tipAt((k) => `<b>${escaped(names[k] ?? '')}</b><br/>${fmt(bars.values[k] ?? 0, places)} ${bars.unit}`),
+        xAxis: namesAxis(ink, names),
+        yAxis: amountsAxis(ink, { label: { formatter: (v: number) => fmt(v, v > 0 && v < 10 ? 1 : 0) } }),
+        series: [{ type: 'bar', name: bars.what, data: bars.values, barMaxWidth: 64, barCategoryGap: '28%', itemStyle: { color: fill, borderRadius: [3, 3, 0, 0] }, label: { show: true, position: 'top', color: ink.words, fontSize: 12, formatter: (p: { value: number }) => (p.value > 0 ? fmt(p.value, places) : '') }, labelLayout: { hideOverlap: true } }],
+      },
+      { notMerge: true },
+    );
+  }, [bars, periods, fill, places]);
+  if (!bars) return null;
+  return (
+    <Card slot="output-by-period" title={`${bars.what} ${periods.what === 'reporting' ? 'by reporting period' : periods.what}`} small={bars.unit} className="shrink-0">
+      <div ref={box} className="h-52 w-full" role="img" aria-label={`${bars.what} in each period, the same as in the rows below`} data-slot="output-bars" data-periods={bars.values.length} data-total={bars.values.reduce((a, v) => a + v, 0)} data-unit={bars.unit} />
+    </Card>
   );
 }
 
@@ -175,11 +248,12 @@ function GanttCard({ view, look, span, hour }: { view: ScheduleResultsView; look
   const fills = useNameFills(field, colours.keys);
   return (
     <Card
-      title="Units"
-      small={<>every task a bar, coloured by {by === 'process' ? 'process' : view.levels[by]}; the period at the date shaded, the date a line; hover for why it started then, click to go to its start</>}
+      title="What each unit was on"
+      tip="Every task is a bar. The period at the date is shaded, and the date is the line. Hover a bar for why it started then; click it to go to its start. Ctrl and the wheel zoom it, and a drag moves along; so does the slider under it."
+      small={`by ${by === 'process' ? 'process' : view.levels[by]}`}
       slot="gantt-card"
-      className="flex min-h-0 flex-1 flex-col"
-      bodyClassName="flex min-h-0 flex-1 flex-col gap-1 overflow-auto"
+      className="shrink-0"
+      bodyClassName="flex flex-col gap-1"
     >
       <Gantt view={view} colours={colours.of} fills={fills} span={span} hour={hour} />
       <Legend keys={colours.keys} fills={fills} of={by === 'process' ? 'process' : field} walks={view.deadheads.length > 0} />
@@ -298,7 +372,8 @@ function taskHtml(t: TaskWordsView): string {
 }
 
 /**
- * Every task a bar on its unit's row along the clock hours, dated; the period at the date shaded; a wheel or drag zooms.
+ * Every task a bar on its unit's row along the clock hours, dated; the period at the date shaded; Ctrl with the wheel zooms, as the wheel alone
+ * scrolls the page.
  * The date is a line laid over the chart, moved without drawing the bars again (the large mine has 140,000 of them).
  */
 function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView; colours: number[]; fills: readonly string[]; span: [number, number]; hour: number }) {
@@ -358,7 +433,7 @@ function Gantt({ view, colours, fills, span, hour }: { view: ScheduleResultsView
             return `${escape(view.units[value?.[2] ?? 0] ?? '')}: reading…`;
           },
         },
-        dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'weakFilter' }, { type: 'slider', xAxisIndex: 0, height: 14, bottom: 6, filterMode: 'weakFilter', labelFormatter: (v: number) => hourWhen(view.start, v, false) }],
+        dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'weakFilter', zoomOnMouseWheel: 'ctrl' }, { type: 'slider', xAxisIndex: 0, height: 14, bottom: 6, filterMode: 'weakFilter', labelFormatter: (v: number) => hourWhen(view.start, v, false) }],
         xAxis: amountsAxis(ink, { splitNumber: 5, min: 0, max: view.end_hour, label: { formatter: (v: number) => hourWhen(view.start, v, false), hideOverlap: true } }),
         yAxis: namesAxis(ink, view.units, { inverse: true, label: { color: ink.words, hideOverlap: false } }),
         series: [

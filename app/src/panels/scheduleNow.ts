@@ -63,10 +63,17 @@ export function leafState(span: { start: number; finish: number }, t: number): L
 const VOLUME_UNITS = new Set(['m3', 'bcm', 'm³']);
 const MASS_UNITS = new Set(['t', 'tonnes', 'tonne']);
 
-/** The strip ratio: the processes in bank volume (waste) over those in tonnes (coal), each added; none unless both. */
-export function stripRatio(processes: readonly { unit: string }[], done: readonly number[]): { ratio: number | null; waste: number; coal: number; wasteUnit: string; coalUnit: string } | null {
-  const wasteAt = processes.map((p, k) => (VOLUME_UNITS.has(p.unit.trim().toLowerCase()) ? k : -1)).filter((k) => k >= 0);
-  const coalAt = processes.map((p, k) => (MASS_UNITS.has(p.unit.trim().toLowerCase()) ? k : -1)).filter((k) => k >= 0);
+/** What a process is, for what it digs: one that doesn't dig, such as drilling, moves none of the ground it's measured by. */
+type Digs = { unit: string; digs?: boolean | null };
+/** The processes that dig waste, by bank volume, and those that dig coal, by tonnes: their places. */
+export function coalAndWaste(processes: readonly Digs[]): { waste: number[]; coal: number[] } {
+  const of = (units: Set<string>) => processes.flatMap((p, k) => (p.digs !== false && units.has(p.unit.trim().toLowerCase()) ? [k] : []));
+  return { waste: of(VOLUME_UNITS), coal: of(MASS_UNITS) };
+}
+
+/** The strip ratio: the processes that dig waste over those that dig coal, each added; none unless both. */
+export function stripRatio(processes: readonly Digs[], done: readonly number[]): { ratio: number | null; waste: number; coal: number; wasteUnit: string; coalUnit: string } | null {
+  const { waste: wasteAt, coal: coalAt } = coalAndWaste(processes);
   if (wasteAt.length === 0 || coalAt.length === 0) return null;
   const waste = wasteAt.reduce((a, k) => a + (done[k] ?? 0), 0);
   const coal = coalAt.reduce((a, k) => a + (done[k] ?? 0), 0);

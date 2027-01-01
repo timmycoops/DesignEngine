@@ -605,6 +605,17 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const resultButtons = await until(() => (document.querySelectorAll('[data-slot="schedule-result"]').length === 1 ? [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-result"]')] : null), 60_000);
   const said = saidNow();
   expect('Run schedule: 96 tasks on 2 units, its output on Results', !!resultButtons && resultButtons[0].dataset.what === 'output' && /96 tasks on 2 units/.test(said), { said: said.match(/Base: [^.]*/)?.[0], tables: resultButtons?.map((b) => b.dataset.what) });
+  // Output opens with what the run came to (0149): its sentence, the strip ratio and its work, then bars that add to the
+  // waste it dug, the Gantt and a row a month, all on the one page.
+  const opening = await until(() => q<HTMLElement>('[data-slot="output-lead"]'));
+  const runOf = pickedSchedule();
+  const whole = runOf ? await scheduleResults(runOf) : null;
+  const dug = (unit: RegExp) => (whole?.processes ?? []).filter((p) => p.digs !== false && unit.test(p.unit)).reduce((a, p) => a + p.done, 0);
+  const wasteBars = await until(() => q<HTMLElement>('[data-slot="output-bars"]'));
+  const drawn = Number(wasteBars?.dataset.total) * (wasteBars?.dataset.unit?.startsWith('k') ? 1000 : 1);
+  const months = whole?.periods.find((p) => p.what === 'by month');
+  expect('Output opens with what it dug and when it finishes', /^Base digs [\d.,]+ (k|M)?BCM of waste for [\d.,]+ (k|M)?t of coal and finishes on \d+ \w{3} \d{4}\./.test(opening?.dataset.lead ?? ''), opening?.dataset.lead);
+  expect("its bars add to the waste it dug, a bar and a row a month, on the Gantt's page", dug(/^(bcm|m3)$/i) > 0 && Math.abs(drawn - dug(/^(bcm|m3)$/i)) < 1 && Number(wasteBars?.dataset.periods) === months?.labels.length && Number(q('[data-slot="schedule-period-rows"]')?.dataset.rows) === months?.labels.length && !!q('[data-slot="schedule-gantt"]'), { drawn, dug: dug(/^(bcm|m3)$/i), bars: wasteBars?.dataset.periods, rows: q('[data-slot="schedule-period-rows"]')?.dataset.rows });
   await picture?.('schedule-6-results');
 
   // The Results tab (S2; SS4): every task a bar on its unit coloured by strip; the reports on the right have a chart a
@@ -646,7 +657,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const byProcess = await until(() => q('[data-slot="schedule-gantt"]')?.dataset.colours === '2');
   expect('bars by process: two colours', !!byProcess, q('[data-slot="schedule-gantt"]')?.dataset.colours);
   // Reporting fields (0130, S4): ash ticked on the Reporting fields part, carried by Coal dig; on the output schedule it
-  // is a column of By period and a chart and a figure of the reports, weighted by tonnes over the whole schedule:
+  // is a column of the months' rows and a chart and a figure of the reports, weighted by tonnes over the whole schedule:
   // (40,000 t × 12 % + 52,000 t × 18 %) / 92,000 t = 15.39 %, not the 15 % its seams averaged give.
   showCard('Reporting');
   await until(() => q('[data-slot="reporting-sheets"]'));
@@ -674,13 +685,11 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const fieldBars = await until(() => (q('[data-slot="schedule-reports"] [data-slot="schedule-period-bars"]')?.getAttribute('data-fields') === '1' ? true : null));
   showCard('Output');
   await until(() => q('[data-slot="schedule-results"]'));
-  const byPeriod = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-ribbon"] button')].find((b) => b.textContent === 'By period');
-  byPeriod?.click();
   const fieldCells = await until(() => (document.querySelectorAll('[data-slot="schedule-period-rows"] [data-slot="schedule-period-field"]').length > 0 ? document.querySelectorAll<HTMLElement>('[data-slot="schedule-period-rows"] [data-slot="schedule-period-field"]') : null));
   const firstAsh = fieldCells?.[0]?.textContent ?? '';
-  expect('the output schedule: ash a chart of the reports and a column of By period, between 12 and 18 %', !!fieldBars && !!fieldCells && Number(firstAsh) >= 12 && Number(firstAsh) <= 18, { bars: !!fieldBars, first: firstAsh });
+  expect('the output schedule: ash a chart of the reports and a column of its months, between 12 and 18 %', !!fieldBars && !!fieldCells && Number(firstAsh) >= 12 && Number(firstAsh) <= 18, { bars: !!fieldBars, first: firstAsh });
+  q('[data-slot="schedule-periods"]')?.scrollIntoView();
   await picture?.('schedule-6d-by-period-fields');
-  [...document.querySelectorAll<HTMLButtonElement>('[data-slot="schedule-ribbon"] button')].find((b) => b.textContent === 'Gantt')?.click();
   showCard('Reporting');
   await until(() => q('[data-slot="reporting-sheets"]'));
   reportingSheet('Periods');
@@ -1060,7 +1069,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   await picture?.('schedule-6j-run-again');
 
   // Results following the date and the reports on the right (0123, SS4): at the start of February the reports say
-  // February; By period marks it, the event log and By leaf mark what's under way and keep it in sight; a period's row
+  // February; its month's row is marked, the event log and By leaf mark what's under way and keep it in sight; a period's row
   // takes the date there. Trace February's waste: every step checks; a leaf's click picks its solids, and the picked block
   // says its leaf, its tasks, who may dig it (EX1 first) and its checks.
   const ribbonOf = '[data-slot="schedule-ribbon"]';
@@ -1072,9 +1081,9 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const febWaste = Number(q<HTMLElement>('[data-slot="schedule-period-figure"][data-process="Waste dig"]')?.dataset.done ?? -1);
   expect('the reports follow the date: February, its waste', !!feb && febWaste > 0, { period: q('[data-slot="schedule-reports"]')?.dataset.period, waste: febWaste });
   showCard('Output');
-  (await until(() => button('By period', ribbonOf)))?.click();
+  (await until(() => button('Summary', ribbonOf)))?.click();
   const periodNow = await until(() => (q('[data-slot="schedule-period-rows"]')?.dataset.now === '2027-02' && q('[data-slot="schedule-period-row"][data-now="yes"]') ? true : null), 5000);
-  expect('By period: February marked now', !!periodNow, q('[data-slot="schedule-period-rows"]')?.dataset.now);
+  expect('a row a month: February marked now', !!periodNow, q('[data-slot="schedule-period-rows"]')?.dataset.now);
   q<HTMLElement>('[data-slot="schedule-period-row"]')?.click();
   const toJan = await until(() => (timeNow() === 0 ? true : null), 3000);
   showCard('Play');
@@ -1095,7 +1104,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   button('By leaf', ribbonOf)?.click();
   const leafNow = await until(() => (Number(q('[data-slot="schedule-leaf-rows"]')?.dataset.now ?? 0) >= 1 && inSight('[data-slot="schedule-leaf-rows"]', '[data-slot="schedule-leaf-row"][data-state="digging"]') ? q('[data-slot="schedule-leaf-rows"]') : null), 5000);
   expect('By leaf: 48 leaves, those being dug at the date marked and in sight', leafNow?.dataset.rows === '48', { rows: leafNow?.dataset.rows, now: leafNow?.dataset.now });
-  button('Gantt', ribbonOf)?.click();
+  button('Summary', ribbonOf)?.click();
   const nowLine = await until(() => (q<HTMLElement>('[data-slot="schedule-gantt-now"]')?.style.display === '' ? true : null), 5000);
   expect('Gantt: the date a line over the bars', !!nowLine);
   showCard('Play');
