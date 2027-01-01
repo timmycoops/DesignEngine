@@ -2,7 +2,7 @@
 // filter as words, and a filter that's more than ticks turned into the ticks of what it keeps. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { accept, isOn, isTicked, measuresOf, readWhen, suggest, tick, valuesOf, whenFits, whenText } from '../src/filters.ts';
+import { accept, isOn, isTicked, listFits, measuresOf, readWhen, suggest, tick, valuesOf, whenFits, whenText, wordRange } from '../src/filters.ts';
 
 const rows = [
   { seam: 'U', strip: 3, material: 'coal', volume: 120 },
@@ -97,4 +97,31 @@ test('a filter that is more than ticks becomes the ticks of what it keeps', () =
   assert.equal(tick(read.when, 'strip', '9', false, strips).strip, '3');
   // A not keeps every value but the one it names: ticking coal off leaves nothing of the material kept, so it's left out.
   assert.equal(tick(read.when, 'material', 'coal', false, ['coal']).material, undefined);
+});
+
+test('a range of words holds the words numbered between its ends, as the engine reads it', () => {
+  // The engine's own cases (`zd-core` filters, `word_range_tests`), so the app and a run keep the same blocks.
+  const fits = (item, w) => listFits(item, w);
+  assert.ok(fits('B04-B09', 'B05') && fits('B04-B09', 'B9') && fits('b4-9', 'B07') && fits('S5-S3', 'S4'));
+  assert.ok(!fits('B04-B09', 'B10') && !fits('B04-B09', 'C05') && !fits('B04-B09', 'B'));
+  // A word with a hyphen in it is still itself: a made group's name `B1-B5` fits only `B1-B5`.
+  assert.ok(fits('B1-B5', 'B1-B5') && !fits('B04-B09', 'B1-B5') && !fits('U-M', 'U'));
+  // Each end of the range, a not, and a range beside other items.
+  const blocks = ['B03', 'B04', 'B05', 'B7', 'B09', 'B10', 'C05'];
+  const kept = (list) => blocks.filter((b) => listFits(list, b)).join(' ');
+  assert.equal(kept('B04-B09'), 'B04 B05 B7 B09');
+  assert.equal(kept('!B04-B09'), 'B03 B10 C05');
+  assert.equal(kept('B04-B05, C05'), 'B04 B05 C05');
+  assert.equal(kept('4-9'), '', 'a range of numbers holds no word');
+  assert.ok(listFits('4-9', 5) && listFits('4-9', '5') && !listFits('4-9', 10), 'numbers as before');
+  assert.ok(whenFits({ block: 'B04-B09' }, { Block: 'b05' }) && !whenFits({ block: 'B04-B09' }, { strip: 3 }), 'a row without the attribute fits none');
+  assert.deepEqual(wordRange('B9-4'), ['B', 4, 9]);
+  assert.equal(wordRange('U-M'), null);
+  assert.equal(wordRange('1-5'), null, 'a range of numbers is no range of words');
+  // More than ticks: it shows what it keeps ticked, and a tick turns it into those.
+  assert.ok(!isTicked('B04-B09') && isTicked('B04, B05'));
+  const when = { block: 'B04-B09' };
+  assert.ok(isOn(when, 'block', 'B05') && !isOn(when, 'block', 'B10'));
+  assert.equal(tick(when, 'block', 'B05', false, blocks).block, 'B04, B7, B09');
+  assert.equal(tick(when, 'block', 'B10', true, blocks).block, 'B04, B05, B7, B09, B10');
 });
