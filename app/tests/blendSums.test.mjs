@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { answersOf, answerWords, coalAt, densitiesRunOut, leadView, madeAt, pastAsh, pickDensity, plantLeftOut, plantWords, washedAt } from '../src/panels/blendSums.ts';
-import { addDensity, addProduct, addSpec, blendNext, bypassTicks, bypassWords, campaignsOf, changeCell, costWords, csvOf, curvesOf, cutWords, densityRuns, groupsWashed, notWashed, notWashedWords, periodRows, plannedWords, plantOf, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, setCell, setDensity, setOnProduct, setPlant, sinceWords, sourcesOf, specCell, sumOf, togetherOf, unfinished, withPair, worthWords, washWith, when, whyWords } from '../src/panels/blendSums.ts';
+import { blendLead, addDensity, addProduct, addSpec, blendNext, bypassTicks, bypassWords, campaignsOf, changeCell, costWords, csvOf, curvesOf, cutWords, densityRuns, groupsWashed, notWashed, notWashedWords, periodRows, plannedWords, plantOf, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, setCell, setDensity, setOnProduct, setPlant, sinceWords, sourcesOf, specCell, sumOf, togetherOf, unfinished, withPair, worthWords, washWith, when, whyWords } from '../src/panels/blendSums.ts';
 import { tabMark, tabOfPart } from '../src/workspace/scheduleSide.ts';
 import { dayWords, kt, periodWords } from '../src/panels/format.ts';
 
@@ -353,4 +353,32 @@ test("the CSV has the plant's best after the perfect cut", () => {
   assert.ok(rows.every((r) => r.length === rows[0].length));
   assert.deepEqual(["Coking, t", "Coking at the plant's best, t", "Rejects at the plant's best, t", 'No plant yield, t'].map((n) => cell(rows[1], n)), [30_000, 27_000, 23_000, 10_000]);
   assert.ok(!periodRows(VIEW)[0].some((h) => /plant/.test(h)));
+});
+
+// Decision 0149: the sentence the Blend page opens with.
+test('the page opens with what its coal makes and the limit worth easing the most', () => {
+  const words = (v) => blendLead(v).map((s) => s.words).join('');
+  // 80 kt of coal, 40 of it product; ash holds in January alone, 5,000 t a unit of ash, so 0.1 easier is 500 t.
+  assert.equal(words(VIEW), '80 kt of coal makes 40 kt of product, 50 %. Ash holds Coking back in 1 of 2 months: 0.1 easier adds under 1 kt.');
+  const every = (worth) => ({ ...VIEW, periods: VIEW.periods.map((p) => ({ ...p, made: p.made.map((m) => ({ ...m, specs: [{ ...m.specs[0], worth }] })) })) });
+  assert.match(words(every(50_000)), / Ash holds Coking back in both months: 0\.1 easier adds about 10 kt\.$/);
+  assert.match(words({ ...every(50_000), by_price: true }), / 0\.1 easier adds about \$10 k\.$/);
+  assert.equal(words(every(0)), '80 kt of coal makes 40 kt of product, 50 %.', 'nothing holds it back: nothing said');
+  const one = { ...every(50_000), periods: every(50_000).periods.slice(0, 1) };
+  assert.match(words(one), / Ash holds Coking back: 0\.1 easier/);
+  // A product with none made isn't held back by easing: what it says is why none was made.
+  const none = { ...one, periods: one.periods.map((p) => ({ ...p, made: p.made.map((m) => ({ ...m, tonnes: 0 })) })) };
+  assert.equal(words(none), '60 kt of coal makes 0 t of product, 0 %.');
+});
+
+test("with a plant it says which answer it is, and what's held back by the answer that knows", () => {
+  const words = (v) => blendLead(v).map((s) => s.words).join('');
+  const best = (m) => ({ tonnes: m.tonnes / 2, value: 0, qualities: m.qualities, densest: 1.45, why: '', specs: [{ came_to: 10, worth: 20_000, unmet: false }] });
+  const washed = { into: [1], rejects: 0, not_placed: 0, water: 0, washed: [0] };
+  const used = { ...VIEW, plant: { name: 'CHPP', used: true, washes: ['1.45'], densities: [1.45] }, periods: VIEW.periods.map((p) => ({ ...p, campaigns: [], made: p.made.map((m) => ({ ...m, plant: best(m) })), coal: p.coal.map((c) => ({ ...c, plant: washed })) })) };
+  assert.equal(words(used), "80 kt of coal makes 20 kt of product at the plant's best, 25 %. Ash holds Coking back in both months: 0.1 easier adds about 4 kt.");
+  const plan = (m) => ({ at_densities: 0, tonnes: m.tonnes / 4, value: 0, qualities: m.qualities, specs: [{ came_to: 9 }], why: '' });
+  const planned = { ...used, planned: true, periods: used.periods.map((p) => ({ ...p, made: p.made.map((m) => ({ ...m, plan: plan(m) })) })) };
+  assert.equal(words(planned), "80 kt of coal makes 10 kt of product in the plan, 13 %. At the plant's best, ash holds Coking back in both months: 0.1 easier adds about 4 kt.");
+  assert.match(words({ ...planned, plant: undefined }), / In the ideal, ash holds Coking back in 1 of 2 months/);
 });
