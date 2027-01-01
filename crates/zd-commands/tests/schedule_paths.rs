@@ -536,8 +536,13 @@ fn each_task_has_the_date_it_was_dug_until_a_path_changes() {
 
     let Body::Schedule(sc) = &s.project().object(id).unwrap().body else { unreachable!() };
     let table = sc.table.unwrap();
-    s.run("table.calculate", json!({ "table": table, "column": { "name": "twice", "script": "def formula(row):\n    row.twice = 2\n", "rule": { "by": "sum" } } })).unwrap();
+    // A new column is none of what the run read (0152); one of the table's own changed may be.
+    let twice = |s: &mut Session, by: u32| s.run("table.calculate", json!({ "table": table, "column": { "name": "twice", "script": format!("def formula(row):\n    row.twice = {by}\n"), "rule": { "by": "sum" } } })).map(|_| ()).unwrap();
+    twice(&mut s, 2);
+    assert_eq!(listed(&s, id, "EX1", None, None).stale, None);
+    twice(&mut s, 3);
     assert_eq!(listed(&s, id, "EX1", None, None).stale.as_deref(), Some("Reserves has changed since"));
+    s.undo().unwrap();
     s.undo().unwrap();
 
     // The hours it digs, by a calendar: changed, the dates are said to be another's, and undone they're not. A group made

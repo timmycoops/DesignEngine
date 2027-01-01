@@ -44,8 +44,9 @@ pub fn objects_table_with(project: &Project, ids: &[ObjectId], density: Option<&
 }
 
 /// Each calculated column of the Objects table worked out on these objects, by name, a value an object (none where its
-/// formula stopped on it), and what each said where it stopped.
-pub fn calculated_values(project: &Project, ids: &[ObjectId]) -> (BTreeMap<String, TableColumn>, Vec<CalcSaid>) {
+/// formula stopped on it); what each said where it stopped; and the scenarios they read that haven't run, or ran before
+/// something changed.
+pub fn calculated_values(project: &Project, ids: &[ObjectId]) -> (BTreeMap<String, TableColumn>, Vec<CalcSaid>, Vec<String>) {
     let table = objects_table_with(project, ids, Some(OBJECTS_DENSITY));
     let rows: Vec<usize> = (0..table.rows()).collect();
     let names = table.column("name");
@@ -57,7 +58,7 @@ pub fn calculated_values(project: &Project, ids: &[ObjectId]) -> (BTreeMap<Strin
     let values = table.calculated.iter().filter_map(|c| worked.column(&c.name)).map(|c| (c.name.clone(), c.clone())).collect();
     let refused = worked.refused.iter().map(|(name, why)| CalcSaid { column: name.clone(), stopped: ids.len(), first: Some(why.clone()) });
     let said = worked.said.iter().cloned().chain(refused).collect();
-    (values, said)
+    (values, said, worked.of_runs)
 }
 
 /// The run's blocks that take a calculated column of the Objects table as an attribute they haven't, each a copy with it
@@ -69,7 +70,7 @@ pub fn blocks_with_calculated(project: &Project, blocks: &[ObjectId]) -> HashMap
         return out;
     }
     let ids: Vec<ObjectId> = blocks.iter().copied().filter(|&id| project.object(id).is_some_and(|o| matches!(o.body, Body::Solid(_)))).collect();
-    let (values, _) = calculated_values(project, &ids);
+    let (values, ..) = calculated_values(project, &ids);
     for (k, &id) in ids.iter().enumerate() {
         let object = project.object(id).expect("kept above");
         let mut attributes = object.attributes.clone();
@@ -108,7 +109,7 @@ pub fn with_calculated<'a>(project: &Project, blocks: &[ObjectId], get: &'a dyn 
 pub fn objects_rows(project: &Project) -> Table {
     let ids = solids(project);
     let mut t = objects_table(project, &ids, Some(OBJECTS_DENSITY));
-    let (values, _) = calculated_values(project, &ids);
+    let (values, ..) = calculated_values(project, &ids);
     for (name, column) in values {
         if t.column(&name).is_none() {
             t.columns.push(column);

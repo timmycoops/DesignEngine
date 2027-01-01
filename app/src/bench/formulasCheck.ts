@@ -3,11 +3,13 @@
 // + Calculated: a revenue a line, a cost whose rate is looked up in a plain table, a margin reading both, a word from a test; each put on, saved formulas
 // opened again as the line typed; the total's figures against the grid's own stored columns added up here; a strip and a
 // row shown how they were worked out; a running margin best row first, from the example that starts one, its last row the
-// whole margin whatever the grid filters to (TC2, decision 0151); two that would read each other refused by name; and all of it undone. With
+// whole margin whatever the grid filters to (TC2, decision 0151); two that would read each other refused by name; and all of it undone.
+// Then a scenario on the table, run, and its dates and digger ticked in From the schedule: on the grid as its output has them, and moved
+// by a run again with the grid left as it was (TC3, decision 0152). With
 // `--pictures <folder>`, the window at each stage.
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
-import { calcCheck, openProject, type ProjectSummary, runCommand, tableGrid, undo, writePicture } from '../bridge';
+import { calcCheck, openProject, type ProjectSummary, projectSummary, runCommand, tableGrid, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { openItem } from '../workspace/tablesSide';
 import { showPanel } from '../workspace/Workspace';
@@ -172,5 +174,55 @@ export async function checkFormulas(path: string, log: (line: string) => void, s
   for (let k = 0; k < 6; k++) await undo();
   const left = (await tableGrid({ of: 'table', table: base.id }, { columns: [], limit: 1 })).every.filter((c) => c.kind === 'calculated').map((c) => c.name);
   expect('undone, they are off the table', !left.some((n) => ['revenue', 'cost', 'margin', 'pays', 'so_far'].includes(n)), { left });
+
+  // The grid forgets them too, and shows the table as it is.
+  await show(await projectSummary());
+  expect('undone, the grid shows the table without them', !!(await until(() => !head('revenue') && !head('so_far') && !/has no column/.test(document.body.textContent ?? ''), 10_000)), { revenue: !!head('revenue') });
+
+  // From the schedule: a scenario of one digger and one loader on this table.
+  const table = async (name: string, csv: string) => (await runCommand('table.import', { name, csv })).record.outputs[0].id;
+  const rates = await table('LOM rates', 'unit,process,rate\nEX1,Waste dig,2000\nLD1,Coal dig,1000\n');
+  const scenario = (await runCommand('schedule.new', {
+    name: 'LOM',
+    table: base.id,
+    processes: await table('LOM processes', `process,field,order,digs\nWaste dig,${WASTE},1,yes\nCoal dig,${COAL},2,yes\n`),
+    rates,
+    equipment: await table('LOM equipment', 'unit,calendar\nEX1,Site\nLD1,Site\n'),
+    calendars: await table('LOM calendar', 'calendar,from,hours\nSite,2027-01-01,24\n'),
+  })).record.outputs.find((o) => o.name === 'LOM')!.id;
+  const first = await runCommand('schedule.run', { schedule: scenario });
+  await show(await projectSummary());
+  const sheet = () => q('[data-slot="from-schedule"]');
+  (await until(() => [...(q('[data-slot="add-column"]')?.querySelectorAll('button') ?? [])].find((b) => /From the schedule/.test(b.textContent ?? ''))))?.click();
+  const ticks = await until(() => (sheet()?.querySelectorAll('[role="checkbox"]').length ?? 0) === 10 && sheet());
+  expect('the form lists the scenario run and its processes', !!ticks && /run \d+/.test(ticks.querySelector('[data-slot="from-schedule-run"]')?.textContent ?? ''), { said: sheet()?.textContent, ran: first.record.status });
+  for (const what of ['Coal dig, Start', 'Coal dig, Finish', 'Coal dig, Digger', 'Coal dig, Done']) sheet()?.querySelector<HTMLElement>(`[role="checkbox"][aria-label="${what}"]`)?.click();
+  await wait(300);
+  await picture('formulas-from-the-schedule');
+  [...(sheet()?.querySelectorAll('button') ?? [])].find((b) => /Put 4 columns on/.test(b.textContent ?? ''))?.click();
+  const NAMES = ['coal_dig_start', 'coal_dig_finish', 'coal_dig_digger', 'coal_dig_done'];
+  expect('four columns go on', !!(await until(() => !sheet() && NAMES.every((n) => head(n)), 20_000)), { said: sheet()?.textContent });
+  // The whole table's row against the run's own output: the coal dug, from its first start to its last finish.
+  const whole4 = async () => (await tableGrid({ of: 'table', table: base.id }, { group: [], columns: [COAL, ...NAMES], limit: 1 })).rows[0].cells;
+  const out = (await projectSummary()).objects.find((o) => o.kind === 'table' && o.name === 'LOM output')!;
+  const ran = async () => {
+    const r = (await tableGrid({ of: 'table', table: out.id }, { when: { Process: 'Coal dig' }, group: [], columns: ['Start', 'Finish', 'Done\\Coal dig'], limit: 5_000 })).rows.filter((x) => x.kind === 'leaf').map((x) => x.cells);
+    return { start: r.map((c) => String(c[0])).sort()[0], finish: r.map((c) => String(c[1])).sort().at(-1), done: r.reduce((w, c) => w + Number(c[2]), 0) };
+  };
+  const matches = (c: unknown[], o: { start?: string; finish?: string; done: number }) => c[1] === o.start && c[2] === o.finish && c[3] === 'LD1' && Math.abs(Number(c[4]) - o.done) < 1e-9 * o.done;
+  const [c1, o1] = [await whole4(), await ran()];
+  expect("the table's dates, digger and coal are the run's own (to 1 part in 1e9)", matches(c1, o1), { cells: c1, run: o1 });
+  await picture('formulas-dates');
+  // Run again at twice the rate: nothing on the grid is touched, and it shows the new run.
+  const shows = () => q('[data-slot="reserves-grid"]')?.textContent ?? '';
+  const then = String(c1[2]);
+  const had = shows().includes(then);
+  await runCommand('table.set_rows', { table: rates, columns: ['unit', 'process', 'rate'], rows: [['EX1', 'Waste dig', '4000'], ['LD1', 'Coal dig', '2000']] });
+  await runCommand('schedule.run', { schedule: scenario });
+  await show(await projectSummary());
+  const [c2, o2] = [await whole4(), await ran()];
+  const moved = await until(() => shows().includes(String(c2[2])) && !shows().includes(then), 10_000);
+  expect('run again, the grid on screen moves to the new dates by itself', had && !!moved && c2[2] !== c1[2] && matches(c2, o2), { then, now: c2[2], had });
+  await picture('formulas-run-again');
   return { ...results, failures };
 }

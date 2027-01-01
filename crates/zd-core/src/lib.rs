@@ -39,7 +39,7 @@ pub use attributes::intern;
 pub use bounds::Aabb;
 pub use colours::{ColourBy, ColourLook, ColourRamp, ColourRule, Colours, DateStep, FieldLegend, HiddenRow, MOST_WORD_COLOURS, Material, NO_VALUE, ReadAs, Rgb, RowKey, RunField, band_of, round_cuts, word_colour};
 pub use schedule::{BLEND_PARTS, CASE_PARTS, COST_PARTS, DUMP_PARTS, HAUL_PARTS, TRUCK_PARTS, OWNED_PARTS, REPORT_PARTS, SHARED_PARTS, Schedule, is_owned_part};
-pub use script::{RowsRead, Script, columns_looked_up_in, curves_in, loads_in, lookups_in, order_named, parameters_read_in, rows_in};
+pub use script::{RowsRead, RunAsked, Script, columns_looked_up_in, curves_in, loads_in, lookups_in, order_named, parameters_read_in, rows_in, runs_in, scenarios_in};
 pub use dataflow::{AllocationStep, Dataflow, DataflowField, DataflowStep, FieldSource, FormulaStep, FormulaTest, Level, TableStep, UNIT_LABELS, WordField, default_levels, is_schedule_field, row_column};
 pub use fields::{Field, FieldKind, Fields, FieldsError, Weight};
 pub use display::{BUILT_IN_FIELD_SETS, Colouring, Contours, DESIGN_SIDE, Display, FieldSet, Look, OnShow, ReservesFilter};

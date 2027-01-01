@@ -110,7 +110,7 @@ pub(crate) fn reported(project: &Project, id: ObjectId, output: &Object, levels:
         return out;
     };
     if let Some((_, revision)) = super::schedule_setup::ran_on(&output.attributes)
-        && revision != table_object.revision
+        && !table_object.reads_as_at(revision)
     {
         out.said.push(format!("{} has changed since this run: its fields are read as it is now. Run again to match them to what was dug.", table_object.name));
     }

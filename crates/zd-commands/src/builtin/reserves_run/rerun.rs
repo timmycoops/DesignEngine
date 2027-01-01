@@ -209,7 +209,7 @@ pub(crate) fn merge_rerun(old: &Table, new: &Table, upper: &[String], case: &str
     let moves = old.moves.iter().filter(|m| !rerun(&m.column)).chain(&new.moves).cloned().collect();
     let mut ends: BTreeMap<String, BTreeMap<String, f64>> = old.ends.iter().filter(|(k, _)| !rerun(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
     ends.extend(new.ends.iter().map(|(k, v)| (k.clone(), v.clone())));
-    let mut table = Table { columns, calculated: old.calculated.clone(), inputs: old.inputs.clone(), steps: old.steps.clone(), objects: old.objects, levels: old.levels.clone(), fraction_sets: old.fraction_sets.clone(), ranges: old.ranges.clone(), views: old.views.clone(), charts: old.charts.clone(), checks: old.checks.clone(), moves, ends };
+    let mut table = Table { columns, calculated: old.calculated.clone(), inputs: old.inputs.clone(), steps: old.steps.clone(), objects: old.objects, levels: old.levels.clone(), fraction_sets: old.fraction_sets.clone(), ranges: old.ranges.clone(), views: old.views.clone(), charts: old.charts.clone(), checks: old.checks.clone(), moves, ends, only_added_to: None };
     // A level the dataflow writes none of keeps its words column, empty (decision 0118).
     table.own_level_columns();
     (table, lost)

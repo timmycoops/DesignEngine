@@ -259,7 +259,7 @@ pub fn check_formula_with(d: &Dataflow, tables: &[&ParameterTable], index: usize
     let mut declared = declared(&fields, tables);
     declare_words(&mut declared, &d.words);
     declared.libraries = libraries;
-    declared.lookups = std::sync::Arc::new(zd_script::Lookups { own: tables.iter().map(|t| std::sync::Arc::new((*t).clone())).collect(), named });
+    declared.lookups = std::sync::Arc::new(zd_script::Lookups { own: tables.iter().map(|t| std::sync::Arc::new((*t).clone())).collect(), named, ..Default::default() });
     let names = FormulaNames {
         fields: declared.fields.iter().map(|f| (f.name.clone(), f.unit.clone())).collect(),
         labels: declared.labels.clone(),
@@ -332,7 +332,7 @@ pub fn check_row_formula(
         labels: words.to_vec(),
         parameters,
         libraries,
-        lookups: std::sync::Arc::new(zd_script::Lookups { own: tables.iter().map(|t| std::sync::Arc::new((*t).clone())).collect(), named }),
+        lookups: std::sync::Arc::new(zd_script::Lookups { own: tables.iter().map(|t| std::sync::Arc::new((*t).clone())).collect(), named, ..Default::default() }),
     };
     let names = FormulaNames {
         fields: declared.fields.iter().map(|f| (f.name.clone(), f.unit.clone())).collect(),

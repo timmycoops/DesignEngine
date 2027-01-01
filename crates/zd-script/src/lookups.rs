@@ -28,6 +28,8 @@ use crate::ScriptValue;
 pub struct Lookups {
     pub own: Vec<Arc<ParameterTable>>,
     pub named: Vec<(String, LookedUp)>,
+    /// The scenarios whose last runs it reads (decision 0152), by name: apart from the tables, which may share one.
+    pub schedules: Vec<(String, Arc<crate::ScheduleRun>)>,
 }
 
 /// A table looked up by name: a parameter table's rows are rules, the first that fits taken; any other table's are
@@ -459,7 +461,7 @@ mod tests {
     #[test]
     fn a_rate_is_looked_up_by_a_worked_value() {
         let script = "def formula(unit):\n    unit.rate = lookup(\"Rates\", \"bcm_per_hour\", equipment=\"DL1\", bench_height=unit.thickness)\n    unit.hours = unit.volume / unit.rate\n";
-        let f = Formula::compile(script, names(Lookups { own: Vec::new(), named: vec![("Rates".into(), rates().into())] })).unwrap();
+        let f = Formula::compile(script, names(Lookups { own: Vec::new(), named: vec![("Rates".into(), rates().into())], ..Default::default() })).unwrap();
         let ran = f.run(&unit(48_000.0, 12.0), &[0]).unwrap();
         assert_eq!(number(ran[0].get("rate")), 2_400.0);
         assert_eq!(number(ran[0].get("hours")), 20.0);
@@ -472,7 +474,7 @@ mod tests {
     /// a table not looked up here, are said too.
     #[test]
     fn a_lookup_no_row_gives_is_said_or_takes_its_default() {
-        let lookups = || Lookups { own: Vec::new(), named: vec![("Rates".into(), rates().into())] };
+        let lookups = || Lookups { own: Vec::new(), named: vec![("Rates".into(), rates().into())], ..Default::default() };
         let stops = |script: &str| Formula::compile(script, names(lookups())).unwrap().run(&unit(1.0, 20.0), &[0]).unwrap_err().message;
         let why = stops("def formula(unit):\n    unit.rate = lookup(\"Rates\", \"bcm_per_hour\", equipment=\"DL1\", bench_height=unit.thickness)\n");
         assert_eq!(why, "no row of Rates gives bcm_per_hour for bench_height 20, equipment DL1");
@@ -491,7 +493,7 @@ mod tests {
         let site = Arc::new(ParameterTable::from_csv("when equipment,bcm_per_hour (bcm/h)\nDL1,2000\n").unwrap());
         let f = Formula::compile(
             "def formula(unit, p):\n    unit.rate = p.at(equipment=\"DL1\", bench_height=unit.thickness).bcm_per_hour\n",
-            names(Lookups { own: vec![site, rates()], named: Vec::new() }),
+            names(Lookups { own: vec![site, rates()], named: Vec::new(), ..Default::default() }),
         )
         .unwrap();
         assert_eq!(number(f.run(&unit(1.0, 12.0), &[0]).unwrap()[0].get("rate")), 2_000.0, "the first table read first");
@@ -503,7 +505,7 @@ mod tests {
     #[test]
     fn a_factor_is_looked_up_nearest_on_one_key_and_between_on_another() {
         let factors = Arc::new(ParameterTable::from_csv("when method,dip (deg),zone_thickness (m),dragline\n2 zone,5,20,0.5\n2 zone,5,30,0.6\n2 zone,15,20,0.4\n2 zone,15,30,0.55\n").unwrap());
-        let lookups = || Lookups { own: vec![factors.clone()], named: vec![("Dragline factors".into(), factors.clone().into())] };
+        let lookups = || Lookups { own: vec![factors.clone()], named: vec![("Dragline factors".into(), factors.clone().into())], ..Default::default() };
         let script = "def formula(unit):\n    unit.rate = lookup(\"Dragline factors\", \"dragline\", method=\"2 zone\", dip=nearest(12), zone_thickness=between(unit.thickness))\n";
         let f = Formula::compile(script, names(lookups())).unwrap();
         let got = number(f.run(&unit(1.0, 24.0), &[0]).unwrap()[0].get("rate"));

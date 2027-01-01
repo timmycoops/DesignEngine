@@ -249,7 +249,7 @@ fn coal_dug(project: &Project, schedule: &Object, s: &Schedule, by: &str, given:
     let row_of = |t: usize| leaf_row[tasks.leaf[t] as usize];
     let mut said = Vec::new();
     if let (Some((_, ran)), Some(now)) = (super::schedule_setup::ran_on(&output.attributes), s.table.and_then(|id| project.object(id)))
-        && ran != now.revision
+        && !now.reads_as_at(ran)
     {
         said.push(format!("{table_name} has changed since {name} ran: its coal is read as it is now. Run {name} again to match them."));
     }

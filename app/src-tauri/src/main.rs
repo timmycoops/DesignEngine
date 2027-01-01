@@ -102,6 +102,7 @@ fn main() {
             commands::calc_check,
             commands::calc_trace,
             commands::calc_parameters,
+            commands::scenarios_to_read,
             commands::script_check,
             commands::reserves_step_grid,
             commands::reserves_case_step,

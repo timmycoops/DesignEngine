@@ -350,6 +350,8 @@ struct TableAt {
     /// Where its material ended, by destination (decision 0115).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     ends: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    only_added_to: Option<(ObjectId, u32, u32)>,
 }
 
 #[derive(Clone)]
@@ -622,6 +624,7 @@ fn place_bodies(objects: &[Arc<Object>]) -> Result<Placement, StoreError> {
                     checks: table.checks.clone(),
                     moves,
                     ends: table.ends.clone(),
+                    only_added_to: table.only_added_to,
                 };
                 Placed::Json(serde_json::to_string(&at).map_err(|e| StoreError::Format(e.to_string()))?)
             }
@@ -1119,7 +1122,7 @@ pub(crate) fn read_through(input: &(impl Container + Sync), steps: &[Migration],
                                 .collect::<Result<Vec<_>, StoreError>>()?;
                             zd_core::moves_of(&ResultsTable { columns, ..ResultsTable::default() })
                         };
-                        let table = ResultsTable { columns, calculated: at.calculated, inputs: at.inputs, steps: at.steps, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges, views: at.views, charts: at.charts, checks: at.checks, moves, ends: at.ends };
+                        let table = ResultsTable { columns, calculated: at.calculated, inputs: at.inputs, steps: at.steps, objects: at.objects, levels: at.levels, fraction_sets: at.fraction_sets, ranges: at.ranges, views: at.views, charts: at.charts, checks: at.checks, moves, ends: at.ends, only_added_to: at.only_added_to };
                         Body::Table(Arc::new(table))
                     }
                     _ => Body::Workflow(Arc::new(serde_json::from_str::<Workflow>(json).map_err(bad)?)),

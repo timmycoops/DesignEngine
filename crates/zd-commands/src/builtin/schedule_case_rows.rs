@@ -160,6 +160,10 @@ impl ReadById for TrialLookup<'_> {
     fn last_name(&self, id: ObjectId) -> Option<String> {
         ReadById::last_name(self.project, id)
     }
+
+    fn run_of(&self, scenario: ObjectId) -> Option<Arc<Object>> {
+        ReadById::run_of(self.project, scenario)
+    }
 }
 
 /// How a change moves a cell.

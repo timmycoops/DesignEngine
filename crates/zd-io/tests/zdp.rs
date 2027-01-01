@@ -320,6 +320,8 @@ fn parameter_tables_dataflows_and_results_tables_come_back_exactly() {
             row_dataflows: vec![zd_core::RowDataflow { dataflow: zd_core::ObjectId::new(), tables: Some(vec![zd_core::ObjectId::new()]), range: [("strip".to_string(), "1-6".to_string())].into() }],
         });
     // The Objects table's own calculated columns (Table setup plan, decision 9): a table of no rows, marked.
+    // The revision a new formula left its values at (decision 0152).
+    results.only_added_to = Some((zd_core::ObjectId::new(), 3, 5));
     let objects_own = Table { columns: vec![], calculated: results.calculated.clone(), objects: true, ..Default::default() };
     p.apply(RunId::new(), vec![Change::Create { name: "assumptions".into(), layer: "parameters".into(), attributes: Attributes::new(), body: Body::ParameterTable(Arc::new(parameters)) }])
         .unwrap();

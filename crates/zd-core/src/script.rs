@@ -332,6 +332,54 @@ pub fn rows_in(source: &str) -> Vec<RowsRead> {
     out
 }
 
+/// What a script reads of a scenario's last run (the Build Plan's "Table calculations plan", TC3,
+/// `docs/decisions/0152-the-schedule-on-any-row.md`), read off its source: a `schedule("LOM", process="Coal dig")`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunAsked {
+    /// The line it's on, from 1.
+    pub line: usize,
+    /// The scenario; none where its name is worked out as the script runs.
+    pub scenario: Option<String>,
+    /// The processes it names.
+    pub processes: Vec<String>,
+}
+
+/// Each time a script reads a scenario's last run.
+pub fn runs_in(source: &str) -> Vec<RunAsked> {
+    if !source.contains("schedule") {
+        return Vec::new();
+    }
+    let (p, lines) = pieces(source);
+    let other = |i: usize, c: char| p.get(i) == Some(&Piece::Other(c));
+    let mut out = Vec::new();
+    for (i, &line) in lines.iter().enumerate() {
+        if p[i] != Piece::Name("schedule".into()) || !other(i + 1, '(') || (i > 0 && other(i - 1, '.')) {
+            continue;
+        }
+        let mut asked = RunAsked { line, ..Default::default() };
+        for (k, a) in arguments(&p, i + 1).0 {
+            match (k, a) {
+                (None, [Piece::Words(w)]) if asked.scenario.is_none() => asked.scenario = Some(w.clone()),
+                (Some("process"), a) => asked.processes.extend(named(a).unwrap_or_default()),
+                _ => {}
+            }
+        }
+        out.push(asked);
+    }
+    out
+}
+
+/// The scenarios a script reads the last run of by name, in order, each once.
+pub fn scenarios_in(source: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in runs_in(source).into_iter().filter_map(|r| r.scenario) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 /// The parameter columns a script reads through `p` (Table setup plan, decision 4): `p.min_burden`, `u.p.dip`,
 /// `getattr(p, "rd_default", None)`, and a starter Move step's settings named in its top lines (`ROOF_LOSS =
 /// "roof_loss"`, decision 0115), each once in order. A name built as the script runs isn't seen.

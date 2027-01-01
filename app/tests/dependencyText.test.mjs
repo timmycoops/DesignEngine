@@ -345,7 +345,7 @@ test("every dependencies table in the engine's tests reads to text and back to t
   assert.ok(tables.length >= 14, `${tables.length} tables found`);
   // Each table's own words are not to hand, so none is refused for a word it hasn't.
   const { nodes, shown, ...rest } = CTX;
-  const usual = { ...rest, groupings: [...CTX.groupings, 'Area'], processes: ['Waste dig', 'Coal dig', ...CTX.processes] };
+  const usual = { ...rest, groupings: [...CTX.groupings, 'Area', 'Shot', 'Horizon'], processes: ['Waste dig', 'Coal dig', ...CTX.processes] };
   // The blocks and pits a ramp names are the made-up mines' own, so any is let by.
   let rows = 0, ramps = 0;
   for (const [file, text] of tables) {

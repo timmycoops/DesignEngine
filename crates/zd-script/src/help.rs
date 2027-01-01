@@ -85,6 +85,22 @@ pub const ROWS_CALLS: &[Call] = &[
     call("place", "rows(by=\"ash up\").place()", "this row's place among them, from 1; None where it isn't one of them"),
 ];
 
+/// What a calculated column's formula has besides those: a scenario's last run (decision 0152).
+pub const SCHEDULE_GLOBALS: &[Call] = &[call(
+    "schedule",
+    "schedule(\"LOM\", process=\"Coal dig\").finish()",
+    "what a scenario's last run did on this row, read where it stands so a run again moves it: process= one process or a list, every one where it's left out. Matched by the levels this table shares with the scheduled one; a strip takes all its blocks'. Nothing where it hasn't been run",
+)];
+
+/// What's read of a run on a row.
+pub const SCHEDULE_CALLS: &[Call] = &[
+    call("start", "schedule(\"LOM\", process=\"Waste dig\").start()", "when the first of it started, a date and time: \"2027-02-05 20:34\"; None where nothing was done"),
+    call("finish", "schedule(\"LOM\", process=\"Coal dig\").finish()", "when the last of it finished"),
+    call("unit", "schedule(\"LOM\", process=\"Waste dig\").unit()", "the digger or other unit that did it; several by who started first: \"EX1, EX2\""),
+    call("done", "schedule(\"LOM\", process=\"Coal dig\").done()", "how much was done, in the process's own unit; 0 where none was, None where a task here is on other rows too"),
+    call("hours", "schedule(\"LOM\", process=\"Coal dig\").hours()", "the hours worked on it; None where a task here is on other rows too"),
+];
+
 /// What a formula's unit holds besides its fields (decision 0077): read only, each a set of values.
 pub const UNIT_PARTS: &[Call] = &[
     call("section", "unit.section.volume", "its working section's fields added up; None outside a section"),
@@ -201,6 +217,20 @@ mod tests {
         let unit = UnitInput { fields: values([]), block: values([]), parameters: values([]), section: None, rom_coal: None };
         let ran = f.run(&ColumnInput { units: vec![unit], rows: Some(rows), ..Default::default() }, &[0]).unwrap();
         let mut offered: Vec<&str> = ROWS_CALLS.iter().map(|c| c.name).collect();
+        offered.sort_unstable();
+        assert_eq!(ran[0].get("x"), Some(&ScriptValue::Text(offered.join(","))));
+    }
+
+    /// What's offered on a run is exactly what it has, and `schedule` is there to call.
+    #[test]
+    fn the_calls_offered_on_a_run_are_the_runs_own() {
+        let lookups = Arc::new(crate::Lookups { schedules: vec![("LOM".into(), Arc::new(crate::ScheduleRun::not_run("LOM")))], ..Default::default() });
+        let declared = Declared { fields: vec![FieldDecl::text("x")], lookups, ..Default::default() };
+        let f = Formula::compile(&format!("def formula(row):\n    row.x = \",\".join(sorted(dir({}(\"LOM\"))))\n", SCHEDULE_GLOBALS[0].name), declared).unwrap();
+        let rows = crate::TableRows { sets: Arc::new(crate::RowSets::new(Arc::new(zd_core::Table::default()), vec![0], Vec::new(), Vec::new())), here: vec![crate::Here::Row(0)] };
+        let unit = UnitInput { fields: values([]), block: values([]), parameters: values([]), section: None, rom_coal: None };
+        let ran = f.run(&ColumnInput { units: vec![unit], rows: Some(rows), ..Default::default() }, &[0]).unwrap();
+        let mut offered: Vec<&str> = SCHEDULE_CALLS.iter().map(|c| c.name).collect();
         offered.sort_unstable();
         assert_eq!(ran[0].get("x"), Some(&ScriptValue::Text(offered.join(","))));
     }

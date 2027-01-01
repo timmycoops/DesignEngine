@@ -443,7 +443,7 @@ pub fn run_row_steps(out: &mut Outcome, inputs: &Inputs<'_>, main: ObjectId, lis
     for f in &flows {
         let libraries = super::libraries_of(&|id| inputs.object(id).ok().cloned(), &f.flow.scripts).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
         let named = super::lookups_by_id(&|id| inputs.object(id).ok().cloned(), &f.flow.lookups, &f.flow.lookup_names).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
-        let lookups = Arc::new(zd_script::Lookups { own: f.tables.clone(), named });
+        let lookups = Arc::new(zd_script::Lookups { own: f.tables.clone(), named, ..Default::default() });
         let (next, ran) = run_row_flow(&table, f, libraries, lookups, by_name).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
         table = next;
         let range = if f.range.is_empty() { String::new() } else { format!(" ({})", f.range.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ")) };
@@ -563,7 +563,7 @@ pub fn row_dataflow_at_step(project: &zd_core::Project, table: ObjectId, dataflo
     let f = row_flow(&get, listed)?;
     let libraries = super::libraries_of(&|id| get(id).ok(), &f.flow.scripts).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
     let named = super::lookups_by_id(&|id| get(id).ok(), &f.flow.lookups, &f.flow.lookup_names).map_err(|e| CommandError::Invalid(format!("{}: {e}", f.name)))?;
-    let lookups = Arc::new(zd_script::Lookups { own: f.tables.clone(), named });
+    let lookups = Arc::new(zd_script::Lookups { own: f.tables.clone(), named, ..Default::default() });
     let by_name = super::table_script::tables_by_name(project);
     let on: Vec<&zd_core::DataflowStep> = f.flow.steps.iter().filter(|s| s.on).collect();
     if step > on.len() {

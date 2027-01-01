@@ -226,7 +226,24 @@ fn still(seen: &Seen, now: &Arc<Object>) -> bool {
 }
 
 /// Everything formulas looked up, in the order asked, and what each was then (none where there was no such object).
-type LookedUp = Vec<(ObjectId, Option<Seen>)>;
+type LookedUp = Vec<(Asked, Option<Seen>)>;
+
+/// What a formula asked for: an object by its id, or a scenario's last run by the scenario's (decision 0152), so a first
+/// run is noticed too.
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    Object(ObjectId),
+    RunOf(ObjectId),
+}
+
+impl Asked {
+    fn of(self, lookup: ParameterLookup<'_>) -> Option<Arc<Object>> {
+        match self {
+            Asked::Object(id) => lookup.held(id),
+            Asked::RunOf(id) => lookup.run_of(id),
+        }
+    }
+}
 
 fn same_read(a: &LookedUp, b: &LookedUp) -> bool {
     let same = |x: &Option<Seen>, y: &Option<Seen>| match (x, y) {
@@ -240,7 +257,20 @@ fn same_read(a: &LookedUp, b: &LookedUp) -> bool {
 /// The same things looked up again. Asked through the reader given, so a run that uses what was kept still records what
 /// it read.
 fn read_again(read: &LookedUp, lookup: ParameterLookup<'_>) -> LookedUp {
-    read.iter().map(|&(id, _)| (id, lookup.held(id).as_ref().map(Arc::downgrade))).collect()
+    read.iter().map(|&(asked, _)| (asked, asked.of(lookup).as_ref().map(Arc::downgrade))).collect()
+}
+
+/// The scenarios among what was read whose last runs were, once each, with each run as it was.
+fn runs_among<'a>(read: impl Iterator<Item = &'a (Asked, Option<Seen>)>) -> Vec<(ObjectId, Option<u32>)> {
+    let mut out: Vec<(ObjectId, Option<u32>)> = Vec::new();
+    for (asked, seen) in read {
+        if let Asked::RunOf(id) = asked
+            && out.iter().all(|(o, _)| o != id)
+        {
+            out.push((*id, seen.as_ref().and_then(Weak::upgrade).map(|o| o.revision)));
+        }
+    }
+    out
 }
 
 /// Reads for formulas, noting each object they ask for.
@@ -253,13 +283,21 @@ impl<'a> Noting<'a> {
     fn new(from: ParameterLookup<'a>) -> Noting<'a> {
         Noting { from, read: RefCell::default() }
     }
+
+    fn note(&self, asked: Asked) -> Option<Arc<Object>> {
+        let found = asked.of(self.from);
+        self.read.borrow_mut().push((asked, found.as_ref().map(Arc::downgrade)));
+        found
+    }
 }
 
 impl ReadById for Noting<'_> {
     fn held(&self, id: ObjectId) -> Option<Arc<Object>> {
-        let found = self.from.held(id);
-        self.read.borrow_mut().push((id, found.as_ref().map(Arc::downgrade)));
-        found
+        self.note(Asked::Object(id))
+    }
+
+    fn run_of(&self, scenario: ObjectId) -> Option<Arc<Object>> {
+        self.note(Asked::RunOf(scenario))
     }
 
     fn last_name(&self, id: ObjectId) -> Option<String> {
@@ -271,6 +309,8 @@ impl ReadById for Noting<'_> {
 pub(crate) struct Checked {
     pub check: Check,
     pub said: Vec<String>,
+    /// The scenarios whose last runs its formulas read, each with the run as it stood: none where it hadn't been run.
+    pub runs: Vec<(ObjectId, Option<u32>)>,
 }
 
 /// A setup checked as far as its tasks and units, read as what a run would use.
@@ -678,7 +718,7 @@ impl SetupCache {
         };
         let given = worked.tables(given);
         let check = base.base.check(base.worked.as_ref().unwrap_or(&parts.table), PathTables { paths: given.paths, sorts: given.sorts, centres: Some(&centres) });
-        let checked = Arc::new(Checked { check, said: base.said.clone() });
+        let checked = Arc::new(Checked { check, said: base.said.clone(), runs: runs_among(base.setup_read.iter().chain(&base.table_read)) });
         *lock(&base.checked) = Some(PathsChecked { paths: parts.paths.clone(), sorts: parts.sorts.clone(), placed: placed.into_inner(), checked: checked.clone() });
         Ok(checked)
     }
@@ -900,7 +940,7 @@ impl SetupCache {
         };
         let centres = |plan: &Plan| self.centres(project, table_object, &parts.table, plan).0;
         let check = made.as_ref().unwrap_or(&base.base).check(tables.table, PathTables { paths: tables.paths, sorts: tables.sorts, centres: Some(&centres) });
-        Ok(Checked { check, said })
+        Ok(Checked { check, said, runs: Vec::new() })
     }
 
     /// The project's parameter tables by name, as a check reads them.

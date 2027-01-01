@@ -9,6 +9,7 @@
 pub mod builtin;
 mod calc_lookups;
 mod calc_order;
+mod calc_schedule;
 mod command;
 mod control;
 mod note;
