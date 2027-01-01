@@ -62,6 +62,11 @@ The sheet says whether a schedule can map the table and how many things it needs
 t or m³ that adds up, called what the table calls it, so a model needs nothing named coal or waste. This takes the place of 0117's coal and
 waste line and of `ready for coal and waste only`. The stages material goes through (`Loss`, `Summary` and the like) aren't things to dig.
 
+## Balance
+
+The page says whether every stage holds, and what the picked node's coal went from and to. A bar follows for each thing that moved it, then the
+stages as they were.
+
 ## Cases
 
 The sentence says which case comes first by the measure picked, when or by how much, and which comes last. The scenario itself is named where

@@ -1,4 +1,6 @@
 import type { BreakdownField } from '../bridge';
+import { fmt, listed } from './format.ts';
+import type { Said } from './truckSums.ts';
 
 /**
  * The Balance view of a reserves table's node (decision 0086): its coal, waste and total from Imported through Insitu
@@ -114,3 +116,46 @@ export function balanceRows(fields: BreakdownField[], column = 0): BalanceRow[] 
   check('unaccounted_scheduled', 'Unaccounted, ROM to scheduled');
   return rows;
 }
+
+/** What moved a part of the balance a word or two each, in the order the rows have them: the small words of the bars and the sentence. */
+const MOVED: Record<string, string> = { small_volume: 'Small volume set aside', to_waste: 'Coal to waste', to_coal: 'Waste to coal', from_outside: 'From underburden', not_mined: 'Not mined' };
+export interface MovedBar {
+  name: string;
+  by: number;
+  words: string;
+  length: number;
+  tone: 'better' | 'worse';
+}
+/** What moved the coal from Imported to Scheduled, a bar each (0149): what it gained and what it lost. */
+export function coalMoved(rows: readonly BalanceRow[]): MovedBar[] {
+  const moves = rows.filter((r) => r.kind === 'move' && r.coal);
+  const most = Math.max(...moves.map((r) => Math.abs(r.coal ?? 0)), 0);
+  return moves.map((r) => ({ name: MOVED[r.key] ?? r.label, by: r.coal ?? 0, words: `${(r.coal ?? 0) < 0 ? '−' : '+'}${fmt(Math.abs(r.coal ?? 0))}`, length: Math.abs(r.coal ?? 0) / most, tone: (r.coal ?? 0) < 0 ? 'worse' : 'better' }));
+}
+
+/** What the view opens with (0149): whether every stage holds, the first that doesn't and by how much, then what the node's coal went from and to. */
+export function balanceLead(rows: readonly BalanceRow[], node: string): Said {
+  const off = rows.filter((r) => r.kind === 'check' && !r.holds);
+  const out: Said = [];
+  if (off.length) {
+    const stages: Record<string, string> = { unaccounted_insitu: 'Insitu', unaccounted_rom: 'ROM', unaccounted_scheduled: 'Scheduled' };
+    const [first] = off;
+    const parts = (['coal', 'waste', 'total'] as const).filter((p) => p !== 'total' && first[p]).map((p) => `${smallVolume(first[p] as number)} of ${p}`);
+    out.push({ words: `${listed(off.map((r) => stages[r.key] ?? r.label))} ${off.length === 1 ? "doesn't" : "don't"} hold`, strong: true }, { words: `: ${parts.length ? listed(parts) : smallVolume(first.total ?? 0)} ${parts.length > 1 ? "aren't" : "isn't"} accounted for${off.length > 1 ? ` by ${stages[first.key] ?? first.label}` : ''}. ` });
+  } else if (rows.some((r) => r.kind === 'check')) out.push({ words: 'Every stage holds.', strong: true }, { words: ' ' });
+  const [from, to] = ['imported', 'scheduled'].map((k) => rows.find((r) => r.key === k)?.coal ?? null);
+  const waste = ['imported', 'scheduled'].map((k) => rows.find((r) => r.key === k)?.waste ?? null);
+  if (!from && !to) {
+    if (waste[0] !== null && waste[1] !== null) out.push({ words: `${node} has no coal. Its waste goes from ${fmt(waste[0])} to ` }, { words: `${fmt(waste[1])} m³`, strong: true }, { words: '.' });
+    return out;
+  }
+  if (from === null || to === null) return out;
+  const moves = coalMoved(rows);
+  if (!moves.length) return [...out, { words: `${node} has ` }, { words: `${fmt(to)} m³`, strong: true }, { words: ' of coal at every stage: nothing moves into it or out of it.' }];
+  const lost = moves.filter((m) => m.by < 0).reduce((a, m) => a - m.by, 0);
+  const gained = moves.filter((m) => m.by > 0).reduce((a, m) => a + m.by, 0);
+  const how = [lost ? `loses ${fmt(lost)}` : '', gained ? `gains ${fmt(gained)}` : ''].filter(Boolean).join(' and ');
+  return [...out, { words: `${node} goes from ${fmt(from)} to ` }, { words: `${fmt(to)} m³`, strong: true }, { words: ` of coal: it ${how}.` }];
+}
+/** A volume not accounted for is small: to a tenth under ten. */
+const smallVolume = (v: number) => `${fmt(Math.abs(v), Math.abs(v) < 10 ? 1 : 0)} m³`;

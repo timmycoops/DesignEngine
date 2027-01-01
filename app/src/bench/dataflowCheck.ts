@@ -1073,6 +1073,11 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
   pressIn(rt(), 'Balance');
   const balance = () => rt()?.querySelector<HTMLElement>('[data-slot="reserves-balance"]') ?? null;
   for (let k = 0; k < 50 && !balance()?.querySelector('tr[data-kind]'); k++) await wait(100);
+  // It opens with whether every stage holds and what the coal goes to, its bars adding up to the change (0149).
+  const opening = balance()?.querySelector<HTMLElement>('[data-slot="balance-opens"]')?.dataset.lead ?? '';
+  const [was, is] = [...(opening.match(/from ([\d,]+) to ([\d,]+) m³ of coal/) ?? [])].slice(1).map((w) => Number(w.replace(/,/g, '')));
+  const byBars = [...(balance()?.querySelectorAll<HTMLElement>('[data-slot="balance-bar"]') ?? [])].reduce((a, b) => a + Number(b.dataset.value), 0);
+  expect('the Balance view opens with every stage holding and what moved the coal', opening.startsWith('Every stage holds. ') && Math.abs(is - was - byBars) <= 1.5, { opening, byBars });
   const stages = [...(balance()?.querySelectorAll<HTMLElement>('tr[data-kind="stage"]') ?? [])].map((r) => r.dataset.balance);
   const checks = [...(balance()?.querySelectorAll<HTMLElement>('tr[data-kind="check"]') ?? [])].map((r) => r.dataset.holds);
   // Where the node's material ended, from the table's moves sent apart (decision 0115, 5d): ground and the losses, the

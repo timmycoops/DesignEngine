@@ -373,6 +373,15 @@ function nodeName(level: string | undefined, label: string): string {
   return w.split(/\s+/).includes(l) ? label : `${level[0].toUpperCase()}${level.slice(1)} ${label}`;
 }
 
+/** The node picked, as a sentence starts with it: `This pit`, `Strip 1`, and below them with what it's in, `Block B7 in strip 1`. */
+export function nodeCalled(b: Pick<Breakdown, 'node' | 'levels'>): string {
+  const n = b.node.length;
+  if (!n) return 'This table';
+  const its = (k: number) => nodeName(b.levels[k], b.node[k]);
+  const over = n > 2 ? its(n - 2) : '';
+  return over ? `${its(n - 1)} in ${over[0].toLowerCase()}${over.slice(1)}` : its(n - 1);
+}
+
 /**
  * What the Breakdown opens with (decision 0149): the coal in the node picked, the waste over it and their strip ratio, then
  * which of its children holds the most coal. Empty where the table has neither. Waste is in the ground, so it's in BCM.
