@@ -420,6 +420,7 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     let cal = view.tables.iter().find(|t| t.part == "calendars").unwrap();
     assert_eq!(cal.rows, [["Site", "2027-01-01", "24", "", "", "", ""]]);
     assert!(!view.ready && view.check.iter().any(|l| !l.ok && l.said.contains("the processes table has no rows")), "{:?}", view.check);
+    assert_eq!(view.tasks, 0, "no tasks till the check can make them");
 
     let part = |view: &zd_commands::builtin::ScheduleSetupView, p: &str| view.tables.iter().find(|t| t.part == p).unwrap().id;
     let write = |s: &mut Session, table: ObjectId, columns: &[&str], rows: Vec<Vec<&str>>| {
@@ -430,6 +431,7 @@ fn a_schedule_is_made_with_its_setup_tables_edited_checked_and_run_again_in_plac
     write(&mut s, part(&view, "rates"), &["unit", "process", "where", "rate"], vec![vec!["PC5500", "Waste dig", "", "1000"]]);
     let view = zd_commands::builtin::schedule_setup(s.project(), id).unwrap();
     assert!(view.ready, "{:?}", view.check);
+    assert_eq!(view.tasks, 5, "a task a block of five strips");
     let cap = &view.capacity[0];
     assert_eq!((cap.process.as_str(), cap.units.clone()), ("Waste dig", vec!["EX1".to_string()]));
     assert!((cap.work - 50.0).abs() <= TOLERANCE * 50.0 && (cap.hours - 17_520.0).abs() <= TOLERANCE * 17_520.0, "{cap:?}");

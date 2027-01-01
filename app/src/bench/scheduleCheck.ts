@@ -364,6 +364,12 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   // The Tables card first (SS3): it digs from the table; a starting surface picked; no dumps picked.
   const tablesRow = (part: string) => q<HTMLElement>(`[data-slot="schedule-tables-row"][data-part="${part}"]`);
   await until(() => tablesRow('table'));
+  // It opens with what stops it, and what it could have and hasn't is a line that opens (0149).
+  const stopped = q<HTMLElement>('[data-slot="scenario-opens"]')?.dataset.lead ?? '';
+  const tucked = !tablesRow('dumps') && !q('[data-slot="schedule-part"][data-part="tips"]');
+  q<HTMLButtonElement>('[data-slot="scenario-more"]')?.click();
+  await until(() => tablesRow('dumps'));
+  expect("the page opens with what stops the run, and what it hasn't folds into a line", /^Base can't run yet\. \S/.test(stopped) && tucked && !!tablesRow('dumps'), { stopped, spare: q<HTMLElement>('[data-slot="scenario-spare"]')?.dataset.count });
   expect('Settings first: digs from Sample reserves, Dump to is there to pick, with none', q('[data-slot="schedule-card"]')?.getAttribute('data-show') === 'settings' && tablesRow('table')?.dataset.picked === 'Sample reserves' && tablesRow('dumps')?.dataset.picked === '' && !!tablesRow('dumps')?.querySelector('select:enabled'), { picked: tablesRow('table')?.dataset.picked });
   // Where its waste goes, made there and taken back with one undo (0139).
   const tipsRow = () => q<HTMLElement>('[data-slot="schedule-part"][data-part="tips"]');
@@ -583,6 +589,14 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const ready = await until(() => page()?.dataset.ready === 'yes');
   const capacity = [...document.querySelectorAll('[data-slot="schedule-capacity"] .grid > span:first-child, [data-slot="schedule-capacity"] .grid > span')].length;
   expect('the check passes and says capacity for both processes', !!ready && capacity >= 6, { lines: [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-check-line"]')].map((l) => `${l.dataset.part}:${l.dataset.ok}`) });
+  // The Scenario page says so: its 96 tasks, its units, and how much of each first year the work takes, a bar a process.
+  tabOf('scenario')?.click();
+  const opens = await until(() => (/ready to run/.test(q<HTMLElement>('[data-slot="scenario-opens"]')?.dataset.lead ?? '') ? (q<HTMLElement>('[data-slot="scenario-opens"]')?.dataset.lead ?? null) : null));
+  const workBars = [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-hours-bar"]')].map((b) => `${b.dataset.name}:${Math.round(Number(b.dataset.value))}`);
+  expect('the Scenario page opens ready to run: its tasks, its units, and the share of each first year its work takes', /^Base is ready to run: 96 tasks on 2 units.* Waste dig needs \d+ % of EX1's first year and coal dig \d+ % of LD1's\.$/.test(opens ?? '') && workBars.length === 2, { opens, workBars });
+  await picture?.('schedule-5f-scenario');
+  showCard('Dependencies');
+  await until(() => grid('dependencies'));
   // Dependencies' Show on the pit (0132, P2): down the stack picked, its 24 L leaves strong and the 24 U leaves they wait
   // for pale, the pit opened beside the page; the kinds filter shows its rows alone.
   grid('dependencies')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="1"]')?.click();

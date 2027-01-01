@@ -3,7 +3,7 @@ import { type ComponentProps, createContext, type ReactNode, useContext, useEffe
 import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
 import { type CheckLineView, type ObjectSummary, scheduleLoop, scheduleNamesOnPit, schedulePathMap, scheduleReach, scheduleRunState, type ScheduleSetupView, scheduleSetup, type SetupTableView } from '@/bridge';
-import { Card, Check, Choice, ObjectMenu, ok, PageHead, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput } from '@/design-system/kit';
+import { BarRows, Card, Check, Choice, ObjectMenu, ok, PageHead, PanelButton, refused, type Said, SaidLine, Select, TextButton, TextInput, Tip } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { openItem } from '@/workspace/tablesSide';
@@ -22,7 +22,9 @@ import { besideRun, ranOf } from './scheduleRan';
 import { DumpsPage, useDumps } from './ScheduleDumps';
 import { CostsPage, useCosts } from './ScheduleCosts';
 import { HaulsPage, useHauls } from './ScheduleHauls';
-import { TrucksPage, useTrucks } from './ScheduleTrucks';
+import { TrucksPage, useTrucks, Words } from './ScheduleTrucks';
+import { scenarioLead, stops, usedParts } from './scenarioSums';
+import { wordsOf } from './truckSums';
 import { CasesPage, useCases } from './ScheduleCases';
 import { ReportSheet } from './ReportSheet';
 import { CaseNumberDialog, type NumberAsk, NumberMenu } from './CaseNumber';
@@ -41,7 +43,7 @@ import { NamedRanges, type PathEdit, type PathShown, unitLines, UnitPath, usePat
 import { AcrossUnits, PitBar } from './SchedulePit';
 import { coverBars, pitLabels } from './pitPaint';
 import { nextLine } from './pathLines';
-import { fmt, numbered, periodWords as monthWords, unitName } from './format';
+import { fmt, listed, numbered, periodWords as monthWords, unitName } from './format';
 import { NOT_YET, useNameFills } from './ColourThis';
 import { inView } from './colourSums';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
@@ -717,7 +719,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
             {show === 'reports' && <ReportSheet view={view} held={blend} run={{ ran, running, run }} say={setSaid} ribbonSlot={pageSlot} />}
             {show === 'cases' && <CasesPage view={view} held={blend} cases={cases} edit={edit} run={{ running: casesRunning, run: runCases }} ask={setAsking} ribbonSlot={pageSlot} quiet={quiet} overlayAt={overlayAt} />}
           </NumberMenu>
-          {checkShown && focus.kind === 'part' && <CheckColumn view={view} />}
+          {checkShown && focus.kind === 'part' && <CheckColumn view={view} hours={show !== 'settings'} />}
         </div>
         </ReachContext.Provider>
       ) : tab === 'blend' ? (
@@ -2501,6 +2503,9 @@ function DowntimePart({ view, edit, picked, onPick }: { view: ScheduleSetupView;
  * downtime; the dumps its waste goes to), then the parts it owns, copied with it and deleted with it, each picked,
  * made or opened. The parameter tables its setup names are listed under Inputs in the tree.
  */
+/** What every scenario is asked for, picked or not; the other two inputs, called what their rows are, show once there's one. */
+const ALWAYS_ASKED = ['table', 'surface', 'calendars', 'downtime'];
+const SPARE_INPUTS: Record<string, string> = { dumps: 'Dump to', washability: 'Washability' };
 function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said) => void }) {
   const { summary, runRecord } = useWorkspace();
   const tree = useSyncExternalStore(onTree, treeNow);
@@ -2508,6 +2513,13 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
   const inputTables = objects.filter((o) => o.kind === 'table' && !o.objects_own && o.attributes.schedule === undefined && !scheduleOwnerOf(o, objects));
   const surfaces = startingSurfaces(objects);
   const part = (p: string) => view.parts.find((x) => x.part === p) ?? null;
+  // What it could have and hasn't folds into one line, which opens to pick or make one.
+  const [more, setMore] = useState(false);
+  const own = view.parts.filter((p) => OWNED_PARTS.includes(p.part));
+  const spare = [...usedParts(view.parts.filter((p) => SPARE_INPUTS[p.part])).unused.map((p) => SPARE_INPUTS[p.part]), ...usedParts(own).unused.map((p) => partWords(p.part))];
+  const lead = scenarioLead(view);
+  const stopping = view.check.find(stops)?.part ?? '';
+  const longest = Math.max(1, ...view.capacity.map((c) => (c.hours > 0 ? c.work / c.hours : 0)));
   const set = async (p: string, id: string) => {
     const outcome = await runRecord('schedule.set', { schedule: view.id, parts: { [p]: id || null } });
     say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Picked'}; one undo puts it back`));
@@ -2521,11 +2533,17 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
   const ROLE: Record<string, InputRole> = { table: 'deposit', dumps: 'dumps', surface: 'surface', calendars: 'calendars', downtime: 'downtime', washability: 'washability' };
   const input = (p: string, label: string, list: readonly { id: string; name: string }[], line: string, none: string) => {
     const at = part(p);
+    if (!more && !at?.id && !ALWAYS_ASKED.includes(p)) return null;
     const others = alsoRead(at?.id ?? null);
     const editable = ROLE[p] !== undefined && at?.id && !at.gone;
     return (
       <tr className="border-b border-border" data-slot="schedule-tables-row" data-part={p} data-picked={at?.name ?? ''} data-role={ROLE[p]} data-shared={others.length}>
-        <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">{label}</td>
+        <td className="py-1.5 pr-3 font-semibold whitespace-nowrap">
+          <span className="inline-flex items-center gap-x-3">
+            {label}
+            <Tip words={line} />
+          </span>
+        </td>
         <td className="py-1.5 pr-3">
           <Select className="h-6 w-56" aria-label={label} value={at?.id ?? ''} onChange={(e) => void set(p, e.target.value)}>
             <option value="">{none}</option>
@@ -2545,7 +2563,6 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
             </TextButton>
           )}
         </td>
-        <td className="py-1.5 text-muted-foreground">{line}</td>
       </tr>
     );
   };
@@ -2580,132 +2597,160 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     reports: 'report, section, periods, year starts, view, look: the reports made of its run, where their pit pictures are from and the saved look they are in, a row a section in order (optional: without it, one with what it has the figures of)',
   };
   return (
-    <CardBody title="Settings" line="What it reads, each an input any scenario may share, and the parts it owns: copied with it, deleted with it, never another scenario's.">
-      <div className="mb-1 font-semibold text-muted-foreground">Inputs, shared</div>
-      <table className="mb-3 w-full text-xs">
-        <tbody>
-          {input('table', 'Dig from', inputTables, 'The table it schedules: a leaf a task, its levels the places, its solids what plays on the pit.', 'none picked')}
-          {input('dumps', 'Dump to', inputTables, 'The table of dumps its waste goes to: a leaf a dump block, its room column how much each takes (optional).', 'none')}
-          {input('surface', 'Starting surface', surfaces, 'The ground the pit starts from: the topography or the last survey.', 'none')}
-          {input('calendars', 'Calendars', inputTables, 'calendar, from, hours, availability, utilisation, count, note', 'none')}
-          {input('downtime', 'Downtime', inputTables, 'who, from, to, hours, reason (optional)', 'none')}
-          {input('washability', 'Washability', inputTables, 'its levels, density, mass, then the qualities: what the blend washes its coal by (optional)', 'none')}
-        </tbody>
-      </table>
-      <div className="mb-1 font-semibold text-muted-foreground">Its own</div>
-      <table className="w-full text-xs">
-        <tbody>
-          {view.parts
-            .filter((p) => OWNED_PARTS.includes(p.part))
-            .map((p) => (
-              <tr key={p.part} className="border-b border-border" data-slot="schedule-part" data-part={p.part}>
-                <td className="py-1 pr-2 font-semibold whitespace-nowrap">{partWords(p.part)}</td>
-                <td className="py-1 pr-2">
-                  <Select className="h-6 w-56" aria-label={`The ${p.part} table`} value={p.id ?? ''} onChange={(e) => void set(p.part, e.target.value)}>
-                    <option value="">none</option>
-                    {offered.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </Select>
-                </td>
-                <td className="py-1 pr-2 whitespace-nowrap">
-                  {p.id && !p.gone && (p.part === 'trucks' || p.part === 'cycles') && (
-                    <TextButton
-                      onClick={() => {
-                        showTrucksSheet(p.part === 'trucks' ? 'fleets' : 'cycles');
-                        focusPart(view.id, 'trucks');
-                      }}
-                      title="Its rows, on the Trucks page"
-                    >
-                      Show
-                    </TextButton>
-                  )}
-                  {p.id && !p.gone && (p.part === 'tips' || p.part === 'releases') && (
-                    <TextButton
-                      onClick={() => {
-                        showDumpsSheet(p.part === 'tips' ? 'lines' : 'releases');
-                        focusPart(view.id, 'dumps');
-                      }}
-                      title="Its rows, on the Dumps page"
-                    >
-                      Show
-                    </TextButton>
-                  )}
-                  {p.id && !p.gone && (p.part === 'roads' || p.part === 'speeds') && (
-                    <TextButton
-                      onClick={() => {
-                        showHaulsSheet(p.part as 'roads' | 'speeds');
-                        focusPart(view.id, 'hauls');
-                      }}
-                      title="Its rows, on the Hauls page"
-                    >
-                      Show
-                    </TextButton>
-                  )}
-                  {p.id && !p.gone && p.part === 'costs' && (
-                    <TextButton
-                      onClick={() => {
-                        showCostsSheet('rates');
-                        focusPart(view.id, 'costs');
-                      }}
-                      title="Its rows, on the Costs page"
-                    >
-                      Show
-                    </TextButton>
-                  )}
-                  {p.id && !p.gone && (p.part === 'levers' || p.part === 'cases') && (
-                    <TextButton
-                      onClick={() => {
-                        setCasesLook({ sheet: p.part as 'levers' | 'cases' });
-                        focusPart(view.id, 'cases');
-                      }}
-                      title="Its rows, on the Cases page"
-                    >
-                      Show
-                    </TextButton>
-                  )}
-                  {p.id && !p.gone && p.part !== 'trucks' && p.part !== 'cases' && p.part !== 'costs' && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
-                    <TextButton onClick={() => focusPart(view.id, p.part as ScenarioPart)} title="Its rows, on its tab's page">
-                      Show
-                    </TextButton>
-                  )}
-                  {p.id && !p.gone && (p.part === 'products' || p.part === 'prices' || p.part === 'feed' || p.part === 'plant' || p.part === 'stockpiles') && (
-                    <TextButton
-                      onClick={() => {
-                        showBlendSheet(p.part as 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles');
-                        focusPart(view.id, 'blend');
-                      }}
-                      title="Its rows, on the Blend page"
-                    >
-                      Show
-                    </TextButton>
-                  )}
-                  {p.id && !p.gone && (
-                    <TextButton className="ml-2" onClick={() => openItem('case', p.id)} title="Open it in a tab of its own on the Tables side">
-                      Open
-                    </TextButton>
-                  )}
-                  {!p.id && ['tips', 'releases', 'roads', 'speeds', 'costs'].includes(p.part) && (
-                    <TextButton onClick={() => void make(p.part)} title={p.part === 'costs' ? 'A table of its own, a line for each thing this scenario has, its rates to type' : 'An empty table of its own, to fill in'} data-slot="schedule-make-part">
-                      Make
-                    </TextButton>
-                  )}
-                  {p.gone && <span className="text-destructive">{p.name ? `${p.name}, deleted since` : 'deleted since'}</span>}
-                </td>
-                <td className="py-1 text-muted-foreground">{WHAT[p.part]}</td>
-              </tr>
-            ))}
-        </tbody>
-      </table>
-    </CardBody>
+    <div className="flex max-w-5xl flex-col gap-4">
+      <div>
+        <PageHead title={view.name} line="" tip="What it reads, each an input any scenario may share, and the tables of its own: copied with it, deleted with it, never another scenario's." />
+        <p className="max-w-[82ch] pt-1 text-base" data-slot="scenario-opens" data-lead={wordsOf(lead)}>
+          <Words said={lead} />
+        </p>
+        {stopping && (SCENARIO_PARTS as readonly string[]).includes(stopping) && (
+          <PanelButton row className="mt-2" onClick={() => focusPart(view.id, stopping as ScenarioPart)} data-slot="scenario-fix">
+            Open {partWords(stopping)}
+          </PanelButton>
+        )}
+      </div>
+      {view.capacity.length > 0 && (
+        <Card title="Hours of work against operating hours, first year" tip="The work of each process at its fastest unit, against the operating hours its units' calendars give them in the first year. A long plan has more than a year of it." slot="scenario-hours">
+          <BarRows slot="scenario-hours-bar" rows={view.capacity.map((c) => ({ name: c.process, label: c.units.length ? `${c.process}, ${c.units.join(', ')}` : c.process, length: c.hours > 0 ? c.work / c.hours / longest : 0, words: c.units.length ? `${fmt(c.work)} of ${fmt(c.hours)} h` : 'no unit', value: c.work }))} />
+        </Card>
+      )}
+      <Card title="What it reads" slot="scenario-reads" flush bodyClassName="px-3">
+        <table className="w-full text-xs">
+          <tbody>
+            {input('table', 'Dig from', inputTables, 'The table it schedules: a leaf a task, its levels the places, its solids what plays on the pit.', 'none picked')}
+            {input('dumps', 'Dump to', inputTables, 'The table of dumps its waste goes to: a leaf a dump block, its room column how much each takes (optional).', 'none')}
+            {input('surface', 'Starting surface', surfaces, 'The ground the pit starts from: the topography or the last survey.', 'none')}
+            {input('calendars', 'Calendars', inputTables, 'calendar, from, hours, availability, utilisation, count, note', 'none')}
+            {input('downtime', 'Downtime', inputTables, 'who, from, to, hours, reason (optional)', 'none')}
+            {input('washability', 'Washability', inputTables, 'its levels, density, mass, then the qualities: what the blend washes its coal by (optional)', 'none')}
+          </tbody>
+        </table>
+      </Card>
+      <Card title="Its own" slot="scenario-own" flush bodyClassName="px-3">
+        <table className="w-full text-xs">
+          <tbody>
+            {(more ? own : usedParts(own).used).map((p) => (
+                <tr key={p.part} className="border-b border-border" data-slot="schedule-part" data-part={p.part}>
+                  <td className="py-1 pr-2 font-semibold whitespace-nowrap">
+                    <span className="inline-flex items-center gap-x-3">
+                      {partWords(p.part)}
+                      <Tip words={WHAT[p.part]} />
+                    </span>
+                  </td>
+                  <td className="py-1 pr-2">
+                    <Select className="h-6 w-56" aria-label={`The ${p.part} table`} value={p.id ?? ''} onChange={(e) => void set(p.part, e.target.value)}>
+                      <option value="">none</option>
+                      {offered.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </td>
+                  <td className="py-1 pr-2 whitespace-nowrap">
+                    {p.id && !p.gone && (p.part === 'trucks' || p.part === 'cycles') && (
+                      <TextButton
+                        onClick={() => {
+                          showTrucksSheet(p.part === 'trucks' ? 'fleets' : 'cycles');
+                          focusPart(view.id, 'trucks');
+                        }}
+                        title="Its rows, on the Trucks page"
+                      >
+                        Show
+                      </TextButton>
+                    )}
+                    {p.id && !p.gone && (p.part === 'tips' || p.part === 'releases') && (
+                      <TextButton
+                        onClick={() => {
+                          showDumpsSheet(p.part === 'tips' ? 'lines' : 'releases');
+                          focusPart(view.id, 'dumps');
+                        }}
+                        title="Its rows, on the Dumps page"
+                      >
+                        Show
+                      </TextButton>
+                    )}
+                    {p.id && !p.gone && (p.part === 'roads' || p.part === 'speeds') && (
+                      <TextButton
+                        onClick={() => {
+                          showHaulsSheet(p.part as 'roads' | 'speeds');
+                          focusPart(view.id, 'hauls');
+                        }}
+                        title="Its rows, on the Hauls page"
+                      >
+                        Show
+                      </TextButton>
+                    )}
+                    {p.id && !p.gone && p.part === 'costs' && (
+                      <TextButton
+                        onClick={() => {
+                          showCostsSheet('rates');
+                          focusPart(view.id, 'costs');
+                        }}
+                        title="Its rows, on the Costs page"
+                      >
+                        Show
+                      </TextButton>
+                    )}
+                    {p.id && !p.gone && (p.part === 'levers' || p.part === 'cases') && (
+                      <TextButton
+                        onClick={() => {
+                          setCasesLook({ sheet: p.part as 'levers' | 'cases' });
+                          focusPart(view.id, 'cases');
+                        }}
+                        title="Its rows, on the Cases page"
+                      >
+                        Show
+                      </TextButton>
+                    )}
+                    {p.id && !p.gone && p.part !== 'trucks' && p.part !== 'cases' && p.part !== 'costs' && (SCENARIO_PARTS as readonly string[]).includes(p.part) && (
+                      <TextButton onClick={() => focusPart(view.id, p.part as ScenarioPart)} title="Its rows, on its tab's page">
+                        Show
+                      </TextButton>
+                    )}
+                    {p.id && !p.gone && (p.part === 'products' || p.part === 'prices' || p.part === 'feed' || p.part === 'plant' || p.part === 'stockpiles') && (
+                      <TextButton
+                        onClick={() => {
+                          showBlendSheet(p.part as 'products' | 'prices' | 'feed' | 'plant' | 'stockpiles');
+                          focusPart(view.id, 'blend');
+                        }}
+                        title="Its rows, on the Blend page"
+                      >
+                        Show
+                      </TextButton>
+                    )}
+                    {p.id && !p.gone && (
+                      <TextButton className="ml-2" onClick={() => openItem('case', p.id)} title="Open it in a tab of its own on the Tables side">
+                        Open
+                      </TextButton>
+                    )}
+                    {!p.id && ['tips', 'releases', 'roads', 'speeds', 'costs'].includes(p.part) && (
+                      <TextButton onClick={() => void make(p.part)} title={p.part === 'costs' ? 'A table of its own, a line for each thing this scenario has, its rates to type' : 'An empty table of its own, to fill in'} data-slot="schedule-make-part">
+                        Make
+                      </TextButton>
+                    )}
+                    {p.gone && <span className="text-destructive">{p.name ? `${p.name}, deleted since` : 'deleted since'}</span>}
+                  </td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </Card>
+      {spare.length > 0 && (
+        <div className="text-muted-foreground" data-slot="scenario-spare" data-count={spare.length}>
+          {more ? 'Every table it could have is above.' : `It could also have ${listed(spare.map((w) => w.charAt(0).toLowerCase() + w.slice(1)))}.`}
+          <TextButton className="ml-2" onClick={() => setMore(!more)} data-slot="scenario-more">
+            {more ? 'Only those it has' : 'Show them'}
+          </TextButton>
+        </div>
+      )}
+    </div>
   );
 }
 
 // ---- The check -----------------------------------------------------------------------------------------------------
 
-function CheckColumn({ view }: { view: ScheduleSetupView }) {
+function CheckColumn({ view, hours }: { view: ScheduleSetupView; hours: boolean }) {
   const tone = (l: CheckLineView) => (l.ok ? 'border-ok bg-ok/5' : l.refuses ? 'border-destructive bg-destructive/5' : 'border-muted-foreground bg-muted/40');
   return (
     <aside className="flex w-80 shrink-0 flex-col gap-2 overflow-auto border-l border-border p-3" aria-label="The check before the run" data-slot="schedule-check">
@@ -2716,7 +2761,7 @@ function CheckColumn({ view }: { view: ScheduleSetupView }) {
           {l.said && <div className="text-muted-foreground">{l.said}</div>}
         </div>
       ))}
-      {view.capacity.length > 0 && (
+      {hours && view.capacity.length > 0 && (
         <div className="rounded-r-md border-l-[3px] border-muted-foreground bg-muted/40 px-2 py-1.5" data-slot="schedule-capacity">
           <div className="mb-1 text-muted-foreground">Hours of work against operating hours, first year</div>
           <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1">

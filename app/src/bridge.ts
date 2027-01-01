@@ -1068,6 +1068,8 @@ export interface ScheduleSetupView {
   tables: SetupTableView[];
   check: CheckLineView[];
   ready: boolean;
+  /** How many tasks a run would dig, 0 till the check gets as far as making them. */
+  tasks: number;
   capacity: { process: string; work: number; units: string[]; hours: number }[];
   unit_hours: { unit: string; hours: number }[];
   /** Each dependency rule as the check read it, by its row (none for the three a schedule has with no table), and its

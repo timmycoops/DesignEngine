@@ -4,7 +4,7 @@
  */
 export { IconButton, RoadBadge, StatusBadge } from './badges';
 export { type BarRow, BarRows } from './BarRows';
-export { Card, Figure, PageHead } from './Card';
+export { Card, Figure, PageHead, Tip } from './Card';
 export { CellInput, Choice, Field, InlineField, NumberInput, NumberOrBlank, Select, TargetInput, TargetOptions } from './fields';
 export { MENU_LIT, MENU_SURFACE } from './Select';
 export { DropCard } from './DropCard';
