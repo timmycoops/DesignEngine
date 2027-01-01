@@ -313,6 +313,12 @@ pub(super) fn open_column(project: &zd_core::Project, log: &[crate::LogEntry], g
             // A run before the table owned its recipe named the originals; its own copies are what it reads now (0112).
             onto_own_copies(project, table, &mut ran);
             ran.blocks.retain(|id| project.object(*id).is_some());
+            // A parameter put on since that gives nothing new isn't a change (0157).
+            if let (Some(then), Some(now)) = (&ran.tables, &p.tables)
+                && super::super::parameters_new::same_list(project, then, now)
+            {
+                ran.tables = p.tables.clone();
+            }
             let differs = setup_changed(&ran, &p);
             if !differs.is_empty() {
                 changed.push(format!("{}'s setup ({})", object.name, differs.join(", ")));

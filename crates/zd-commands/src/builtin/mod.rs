@@ -36,6 +36,7 @@ mod surface;
 mod workflow;
 mod dataflow;
 pub mod parameter_rows;
+mod parameters_new;
 pub mod parameters_split;
 mod reserves_run;
 mod formulas;

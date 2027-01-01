@@ -131,6 +131,17 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
                     then.len() == now.len()
                         && then.iter().zip(now).all(|(a, b)| a.dataflow == b.dataflow && a.tables == b.tables && (a.range == b.range || rows_of(&a.range) == rows_of(&b.range)))
                 };
+                // Its own list of parameters, but for ones put on since that give nothing new (0157).
+                let same_tables = |setup: &TableSetup| {
+                    p.tables == setup.tables
+                        || setup.tables.as_ref().is_some_and(|now| {
+                            let listed = match project.object(setup.dataflow).map(|o| &o.body) {
+                                Some(Body::Dataflow(d)) => d.parameters.as_slice(),
+                                _ => &[],
+                            };
+                            super::parameters_new::same_list(project, p.tables.as_deref().unwrap_or(listed), now)
+                        })
+                };
                 let same = |setup: &TableSetup| {
                     p.dataflow == setup.dataflow
                         && p.model == setup.model
@@ -138,7 +149,7 @@ pub fn case_state(project: &zd_core::Project, log: &[LogEntry], table: ObjectId)
                         && p.parameters == setup.parameters
                         && p.add_ons == setup.add_ons
                         && p.sources == setup.sources
-                        && p.tables == setup.tables
+                        && same_tables(setup)
                         && p.input == setup.input
                 };
                 // A run before the table owned its recipe read the originals: the setup with its own copies put back to

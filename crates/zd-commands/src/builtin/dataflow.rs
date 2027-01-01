@@ -36,6 +36,13 @@ pub struct SaveParametersParams {
     /// A CSV file to read the table from, instead of `content` or `csv`.
     #[serde(default)]
     pub path: Option<String>,
+    /// The table a new one belongs to (decision 0157): listed with that table's own, and read by its dataflow after the
+    /// rest. Left out, it's the project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub belongs_to: Option<ObjectId>,
+    /// The folder a new one is kept in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 impl Command for SaveParameters {
@@ -53,6 +60,8 @@ impl Command for SaveParameters {
                 Field::new("content", FieldType::Text, "The table as rows"),
                 Field::new("csv", FieldType::Text, "Or the table as CSV text"),
                 Field::new("path", FieldType::Text, "Or a CSV file to read it from"),
+                Field::new("belongs_to", FieldType::Text, "The table a new one belongs to, read by its dataflow after the rest"),
+                Field::new("folder", FieldType::Text, "The folder a new one is kept in"),
             ],
             outputs: vec![Field::object("table", ObjectKind::ParameterTable, "The saved table")],
         }
@@ -71,6 +80,17 @@ impl Command for SaveParameters {
             }
             _ => return Err(CommandError::Invalid("give the table one way: its rows, CSV text or a CSV file".into())),
         };
+        if p.table.is_some() && (p.belongs_to.is_some() || p.folder.is_some()) {
+            return Err(CommandError::Invalid("a table saved again stays with the table it belongs to, in its folder: give those for a new one".into()));
+        }
+        if p.belongs_to.is_some() {
+            if p.name.trim().is_empty() {
+                return Err(CommandError::Invalid("the parameter needs a name".into()));
+            }
+            if let Some(first) = inputs.objects().find(|o| matches!(o.body, Body::ParameterTable(_)) && o.name.trim().eq_ignore_ascii_case(p.name.trim())) {
+                return Err(CommandError::Invalid(format!("there's a parameter named {} already: give this one another name", first.name)));
+            }
+        }
         // A table read as a curve somewhere holds no two rows with the same filters at one x (Schedule quantities plan,
         // decision 2): said with what reads it.
         for (reader, x) in super::curve_readers(inputs.objects(), &p.name) {
@@ -84,7 +104,7 @@ impl Command for SaveParameters {
         // keeps the names it's given, found on whichever table it's read for.
         let mut table = table;
         if table.names_a_range()
-            && let Some(owner) = p.table.and_then(|id| inputs.project().object(id)).and_then(|o| zd_core::recipe::owner_of(&o.attributes))
+            && let Some(owner) = p.belongs_to.or_else(|| p.table.and_then(|id| inputs.project().object(id)).and_then(|o| zd_core::recipe::owner_of(&o.attributes)))
             && let Some(Body::Table(t)) = inputs.project().object(owner).map(|o| &o.body)
         {
             let (by_id, said) = table.with_range_ids(&t.ranges);
@@ -94,6 +114,7 @@ impl Command for SaveParameters {
             table = by_id;
         }
         let body = Body::ParameterTable(Arc::new(table.clone()));
+        let mut changes = Vec::new();
         let change = match p.table {
             Some(id) => {
                 let object = inputs.object(id)?;
@@ -102,11 +123,25 @@ impl Command for SaveParameters {
                 }
                 Change::Revise { id, base: object.revision, name: Some(p.name.clone()), layer: None, attributes: None, body: Some(body) }
             }
-            None => Change::Create { name: p.name.clone(), layer: PARAMETERS_LAYER.into(), attributes: Attributes::new(), body },
+            None => {
+                let mut attributes = Attributes::new();
+                if let Some(folder) = p.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+                    attributes.insert(super::parameters_split::FOLDER.into(), zd_core::AttrValue::Text(folder.to_string()));
+                }
+                match p.belongs_to {
+                    Some(owner) => {
+                        let id = ObjectId::new();
+                        changes.extend(super::parameters_new::read_last(inputs, owner, id)?);
+                        Change::CreateAs { id, name: p.name.trim().to_string(), layer: PARAMETERS_LAYER.into(), attributes: super::recipe::owned(&attributes, owner), body }
+                    }
+                    None => Change::Create { name: p.name.clone(), layer: PARAMETERS_LAYER.into(), attributes, body },
+                }
+            }
         };
+        changes.insert(0, change);
         let (rows, columns) = (table.rows.len(), table.columns.len());
         let filters = if table.filters.is_empty() { "no filters".to_string() } else { format!("filters on {}", table.filters.join(", ")) };
-        Ok(Outcome::new(vec![change]).message(format!("saved {}: {rows} row{}, {columns} value{}, {filters}", p.name, plural(rows), plural(columns))))
+        Ok(Outcome::new(changes).message(format!("saved {}: {rows} row{}, {columns} value{}, {filters}", p.name, plural(rows), plural(columns))))
     }
 }
 

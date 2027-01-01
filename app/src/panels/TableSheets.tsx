@@ -10,6 +10,7 @@ import { FieldsDialog } from './FieldsDialog';
 import { LevelsDialog } from './LevelsDialog';
 import { Parameters, paramsAskOpen } from './ParametersPanel';
 import { MeasuresSheet } from './MeasuresSheet';
+import { ParameterNew } from './ParameterNew';
 import { PlantSheet } from './PlantSheet';
 import { SchemaSheet } from './SchemaSheet';
 import { DataflowSteps } from './SheetLists';
@@ -216,32 +217,48 @@ function ParametersSheet({ table, onClose, run, onRun, running }: { table: Table
   const [again, setAgain] = useState(0);
   // Asked for from elsewhere (the Setup's Edit, a formula's Edit, a setting's cell, Add a dataflow) before the editor is
   // here to take it: the object asked for shown, and the editor takes the rest once it's in sight.
-  const { toolAsk } = useWorkspace();
+  const { toolAsk, drafts } = useWorkspace();
   useEffect(() => {
     if (toolAsk?.panel !== 'params' || !toolAsk.mode || !paramsAskOpen(toolAsk.n)) return;
     const id = toolAsk.mode.split(':')[1];
     if (id) showParam(id, table.id);
   }, [toolAsk]);
+  // New parameter's form, in the place of the one open; edits not saved yet are kept by asking for them first.
+  const [adding, setAdding] = useState(false);
+  useEffect(() => setAdding(false), [table.id]);
+  const unsaved = !adding && shown && drafts[shown.id] ? shown.name : null;
+  const add = (
+    <PanelButton row className="w-full justify-start" disabled={!!unsaved} aria-pressed={adding} onClick={() => setAdding(true)} title={unsaved ? `Save or discard the edits to ${unsaved} first` : "A parameter of this table's own: its name, first column and unit"} data-slot="parameter-new">
+      <Plus className="size-3.5" /> New parameter
+    </PanelButton>
+  );
   return (
     <KitSheet title={`Parameters of ${table.name}`} line="Each parameter has its own columns; its rows are ranges of blocks, read from the top." onClose={onClose} foot={run}>
       {own.length === 0 && !pending ? (
-        <div className="text-xs text-muted-foreground" data-slot="sheet-parameters-none">
-          Nothing of its own yet: Add from library, or Use a template….
-        </div>
+        adding ? (
+          <ParameterNew table={table.id} onDone={() => setAdding(false)} />
+        ) : (
+          <div className="flex flex-col items-start gap-2 text-xs text-muted-foreground" data-slot="sheet-parameters-none">
+            Nothing of its own yet: make a new one here, or use Add from library or Use a template….
+            <div>{add}</div>
+          </div>
+        )
       ) : (
         <div className="@container min-h-0 flex-1">
           <div className="flex h-full min-h-0 flex-col rounded border border-border @2xl:flex-row">
             <OwnObjects
               table={table.id}
               own={own}
-              shown={shown?.id ?? null}
+              shown={adding ? null : (shown?.id ?? null)}
+              head={add}
               onShow={(id) => {
+                setAdding(false);
                 showParam(id, table.id);
                 setAgain((n) => n + 1);
               }}
             />
             <div className="min-h-0 min-w-0 flex-1">
-              <Parameters shown={pending ? param : (shown?.id ?? null)} again={again} onRun={onRun} running={running} />
+              {adding ? <ParameterNew table={table.id} onDone={() => setAdding(false)} /> : <Parameters shown={pending ? param : (shown?.id ?? null)} again={again} onRun={onRun} running={running} />}
             </div>
           </div>
         </div>
