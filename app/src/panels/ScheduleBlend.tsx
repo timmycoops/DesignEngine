@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
 import { type BlendFraction, type BlendView, joinRuns, runLog, scheduleBlend, scheduleBlendFractions, type ScheduleSetupView, scheduleSetup, type SetupTableView, undoMark, writeCsv } from '@/bridge';
 import { amountsAxis, type Ink, escaped, inkAt, namesAxis, room, tipAt } from '@/design-system/chart';
-import { Card, Check, Choice, Figure, ok, PanelButton, refused, type Said, Select, TextButton } from '@/design-system/kit';
+import { Card, Check, Choice, Figure, ok, PageHead, PanelButton, refused, type Said, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { blendSheet, onBlendSheet, showBlendSheet } from '@/workspace/blendSheet';
 import { useWorkspace } from '@/workspace/context';
@@ -32,8 +32,9 @@ import { fromWords, givePrices, leastWords, moneyAt, millions, movesOf, noPriceW
 import { AddPlant, Campaigns, hasPlant, noPlantWords, NotWashed, PlanSteps, PlantGantt, PlantSheet, WashedAt } from './BlendPlan';
 import { alike, Box, FEED_COLUMNS, LEFT, partOf, PeriodChart, picks, Pill, PLANT_COLUMNS, PRICE_COLUMNS, PRODUCT_COLUMNS, RIGHT, rowsFor, Swatch, TD, TDN, TH, THN, tonnes, useColours, wide } from './blendKit';
 import { fmt, kt, numbered, periodWords } from './format';
-import { addProduct, addSpec, allAt, type Answer, answerColour, answerIn, answersOf, answerWords, averageOf, BLEND_BYS, type BlendBy, type BlendColours, blendNext, type BlendSum, BY_WORDS, bypassTicks, bypassWords, changeCell, coalAt, densitiesRunOut, csvOf, curvesOf, cutWords, type Looked, madeAt, oneOf, pairsOf, pastAsh, pasteOf, plannedWords, plantLeftOut, plantOf, plantUnfinished, plantWords, productColour, type ProductSheet, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, type Rows, setCell, setOnProduct, sinceWords, specCell, sumOf, unfinished, washQualities, whyWords, withPair, worthWords } from './blendSums';
+import { addProduct, addSpec, allAt, type Answer, answerColour, answerIn, answersOf, answerWords, averageOf, BLEND_BYS, type BlendBy, type BlendColours, blendLead, blendNext, type BlendSum, BY_WORDS, bypassTicks, bypassWords, changeCell, coalAt, densitiesRunOut, csvOf, curvesOf, cutWords, type Looked, madeAt, oneOf, pairsOf, pastAsh, pasteOf, plannedWords, plantLeftOut, plantOf, plantUnfinished, plantWords, productColour, type ProductSheet, productsOf, qualityIn, qualityRange, qualityText, qualityWords, rawCheck, type Rows, setCell, setOnProduct, sinceWords, specCell, sumOf, unfinished, washQualities, whyWords, withPair, worthWords } from './blendSums';
 import type { PathEdit } from './SchedulePath';
+import { Words } from './ScheduleTrucks';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 
 echarts.use([GraphicComponent, LineChart, MarkLineComponent, TitleComponent]);
@@ -343,7 +344,7 @@ export function BlendPage({ view, held, ran, edit, look, onLook }: { view: Sched
   };
   const head = (line: string, children: ReactNode) => (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3" data-slot="blend-page" data-sheet={sheet} data-given={held.given ? 'yes' : 'no'} data-blended={b?.state.blended ? 'yes' : 'no'} data-changed={b?.state.changed ?? ''} data-busy={held.busy ? 'yes' : 'no'} data-by={b?.state.by ?? ''} data-refused={held.refused ?? ''}>
-      <p className="text-muted-foreground">{line}</p>
+      <PageHead title={sheet === 'result' ? 'Blend' : SHEET_WORDS[sheet]} line={line} />
       {held.refused && (
         <p className="rounded-md border border-destructive/50 px-3 py-2 text-destructive" data-slot="blend-refused">
           {held.refused}
@@ -473,6 +474,7 @@ function Result({ id, view, blend, products, held, edit, look, onLook }: { id: s
   const settings = ownPlant ? plantOf(wide(ownPlant, PLANT_COLUMNS)).densities.map(Number) : (blend.plant?.densities ?? []);
   const shadeWords = `Pale is ${inWords.ideal}, ${all.length === 3 ? `darker ${inWords.plant}, ` : ''}full is ${inWords[lead]}.`;
   const run = useMemo(() => runSum(blend, at), [blend, at]);
+  const opens = useMemo(() => blendLead(blend), [blend]);
   const where = at === null ? 'the run' : periodWords(blend.periods[at].label);
   const since = (name: string) => opened.get(was)?.get(name)?.[at === null ? 0 : at + 1] ?? null;
   const sheets = useMemo(() => productsOf(wide(products, PRODUCT_COLUMNS)), [products]);
@@ -531,31 +533,29 @@ function Result({ id, view, blend, products, held, edit, look, onLook }: { id: s
 
   return (
     <div ref={root} className="flex flex-col gap-3" data-slot="blend-result" data-at={at === null ? 'whole' : blend.periods[at].label} data-coal={sum.total} data-in-products={sum.inProducts} data-rejects={sum.rejects} data-not-placed={sum.notPlaced} data-plant={sum.plant ? sum.plant.inProducts : ''} data-planned={sum.plan ? sum.plan.inProducts : ''} data-campaigns={sum.plan?.campaigns ?? ''} data-changes={sum.plan?.changes ?? ''} data-washed={run?.washed ?? ''} data-could={run?.could ?? ''} data-railed={run?.railed ?? ''}>
-      {!hasPlant(view) && (
-        <div className="flex flex-wrap items-center gap-3 rounded-md border border-border px-3 py-2" data-slot="blend-plant-offer">
-          <span className="min-w-60 flex-1">{noPlantWords(view, blend)}</span>
-          <AddPlant view={view} blend={blend} edit={edit} />
-        </div>
-      )}
       {leftOut && (
         <p className="rounded-md bg-warning/15 px-3 py-2 text-warning" data-slot="blend-plant-left-out">
           {leftOut}
         </p>
       )}
       {blend.planned && <NotWashed view={view} blend={blend} at={at} />}
-      {unvalued && (
-        <p className="max-w-[78ch] text-muted-foreground" data-slot="blend-give-prices">
-          {unvalued}
-        </p>
-      )}
+      {blend.rated && <OverRoom blend={blend} open />}
+      <p className="max-w-[82ch] text-base" data-slot="blend-opens" data-lead={opens.map((x) => x.words).join('')}>
+        <Words said={opens} />
+      </p>
       <WorthLead blend={blend} />
+      {blend.rated && <RunLead blend={blend} />}
+      <div className="flex flex-wrap gap-x-10 gap-y-1" data-slot="blend-figures">
+        {blend.products.map((p, k) => (
+          <Figure key={p.name} under value={kt(madeAt(whole.made[k], lead).tonnes)}>
+            <Swatch colour={productColour(colours, k)} />
+            {p.name}
+          </Figure>
+        ))}
+      </div>
       <WorthCards blend={blend} colours={colours} />
       {blend.rated && (
-        <>
-          <RunLead blend={blend} />
-          <OverRoom blend={blend} open />
-          <RunPanels blend={blend} at={at} onPick={pick} colours={colours} />
-        </>
+        <RunPanels blend={blend} at={at} onPick={pick} colours={colours} />
       )}
       <Card
         slot="blend-by-period"
@@ -605,19 +605,33 @@ function Result({ id, view, blend, products, held, edit, look, onLook }: { id: s
         {look.table ? <PeriodTable blend={blend} by={by} at={at} onPick={pick} colours={colours} /> : quality ? <QualityChart key="quality" blend={blend} quality={quality} drawn={drawn} at={at} onPick={pick} colours={colours} /> : <TonnesChart key="tonnes" blend={blend} money={money} drawn={drawn} at={at} onPick={pick} colours={colours} />}
       </Card>
 
+      {!hasPlant(view) && (
+        <div className="flex flex-wrap items-center gap-3" data-slot="blend-plant-offer">
+          <span className="text-muted-foreground">{noPlantWords(view, blend)}</span>
+          <AddPlant view={view} blend={blend} edit={edit} />
+        </div>
+      )}
+      {unvalued && (
+        <p className="max-w-[78ch] text-muted-foreground" data-slot="blend-give-prices">
+          {unvalued}
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center gap-3" data-slot="blend-where">
         <span className="text-sm font-bold">{at === null ? 'The whole run' : periodWords(blend.periods[at].label)}</span>
-        <span className="text-muted-foreground" data-slot="blend-headline">
-          {run ? (
-            <>
-              {kt(run.washed)} washed{run.used !== null && `, ${Math.round(run.used)} % of the plant's hours`}
-            </>
-          ) : (
-            <>
-              {kt(sum.total)} of coal, {kt(made)} {lead === 'plan' ? 'planned ' : ''}in products{lead === 'plant' && " at the plant's best"} ({share(made)} %)
-            </>
-          )}
-        </span>
+        {(run || at !== null) && (
+          <span className="text-muted-foreground" data-slot="blend-headline">
+            {run ? (
+              <>
+                {kt(run.washed)} washed{run.used !== null && `, ${Math.round(run.used)} % of the plant's hours`}
+              </>
+            ) : (
+              <>
+                {kt(sum.total)} of coal, {kt(made)} {lead === 'plan' ? 'planned ' : ''}in products{lead === 'plant' && " at the plant's best"} ({share(made)} %)
+              </>
+            )}
+          </span>
+        )}
         {sum.plan && (
           <span className="text-muted-foreground" data-slot="blend-plan-count">
             {fmt(sum.plan.campaigns)} campaign{sum.plan.campaigns === 1 ? '' : 's'}, {fmt(sum.plan.changes)} density change{sum.plan.changes === 1 ? '' : 's'}

@@ -4,7 +4,8 @@
  * rows hold them, and when a scenario blends by itself. Nothing is blended here: every tonne and quality comes from the tables the blend wrote.
  */
 import type { BlendCampaign, BlendCoal, BlendMade, BlendView } from '@/bridge';
-import { dollars, kt } from './format.ts';
+import { dollars, kt, numbered } from './format.ts';
+import type { Said } from './truckSums.ts';
 
 /** A colour by a product's place, light and dark: rejects and coal not placed are greys, never a product's. */
 export interface BlendColours {
@@ -380,9 +381,32 @@ export function washedAt(view: BlendView, sum: BlendSum): { words: string; tonne
 
 /** What a spec that holds a product back is worth: `In 9 of 17 months. 0.1 easier adds about 5 kt.`, or by price in dollars. */
 export function worthWords(spec: { worth: number; held: number }, periods: number, by: string, money = false): string {
-  const where = periods > 1 ? `In ${spec.held} of ${periods} ${oneOf(by)}s. ` : '';
-  if (money) return `${where}0.1 easier adds about ${dollars(spec.worth * 0.1)}.`;
-  return `${where}0.1 easier adds ${spec.worth * 0.1 < 1000 ? 'under 1 kt' : `about ${kt(spec.worth * 0.1)}`}.`;
+  return `${periods > 1 ? `In ${spec.held} of ${periods} ${oneOf(by)}s. ` : ''}${easierWords(spec.worth, money)}.`;
+}
+const easierWords = (worth: number, money: boolean) => `0.1 easier adds ${money ? `about ${dollars(worth * 0.1)}` : worth * 0.1 < 1000 ? 'under 1 kt' : `about ${kt(worth * 0.1)}`}`;
+
+/**
+ * What the page opens with (decision 0149): what the whole run's coal makes by the answer that counts, and the limit that
+ * adds the most if it's eased. What holds a plan back is known of the answer before its campaigns, so that's named.
+ */
+export function blendLead(view: BlendView): Said {
+  const sum = sumOf(view, null);
+  const all = answersOf(view);
+  const lead = all[all.length - 1];
+  const made = allAt(sum, lead).inProducts;
+  const where: Record<Answer, string> = { ideal: '', plant: " at the plant's best", plan: ' in the plan' };
+  const out: Said = [{ words: `${kt(sum.total)} of coal makes ` }, { words: `${kt(made)} of product`, strong: true }, { words: `${where[lead]}, ${sum.total > 0 ? Math.round((100 * made) / sum.total) : 0} %.` }];
+  const of: Answer = view.plant?.used ? 'plant' : 'ideal';
+  const held = view.products.flatMap((p, k) => {
+    const m = sum.made[k].plant ?? sum.made[k];
+    return m.tonnes > 0 ? m.specs.flatMap((s, j) => (s.held > 0 ? [{ product: p.name, quality: p.specs[j].quality, worth: s.worth, held: s.held }] : [])) : [];
+  });
+  if (!held.length) return out;
+  const most = held.reduce((a, x) => (x.worth > a.worth ? x : a));
+  const n = sum.periods;
+  const when = n === 1 ? '' : most.held === n ? ` in ${n === 2 ? 'both' : `all ${n}`} ${oneOf(view.state.by)}s` : ` in ${most.held} of ${numbered(n, oneOf(view.state.by))}`;
+  const before = lead !== 'plan' ? ' ' : of === 'plant' ? " At the plant's best, " : ' In the ideal, ';
+  return [...out, { words: before }, { words: lead === 'plan' ? qualityIn(most.quality) : qualityWords(most.quality), strong: true }, { words: ` holds ${most.product} back${when}: ${easierWords(most.worth, view.by_price)}.` }];
 }
 
 /** What a highest cut does to its product: what it costs, and the cut it was read as where the washability has none there. */

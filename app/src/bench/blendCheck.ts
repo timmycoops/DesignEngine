@@ -328,7 +328,11 @@ export async function checkBlend(viewport: Viewport, log: (line: string) => void
   await until(() => !!q('[data-slot="blend-add-plant"]'));
   q<HTMLButtonElement>('[data-slot="blend-whole"]')?.click();
   await until(() => result().at === 'whole');
-  expect('with no plant, one is offered over the ideal', !!q('[data-slot="blend-plant-offer"]') && !q('[data-slot="blend-plant-gantt"]'));
+  // The page opens with what the coal makes (0149), as the result under it has it: in the thousands they're both said in.
+  const opens = q('[data-slot="blend-opens"]')?.dataset.lead ?? '';
+  const ktSaid = (w: string) => Number(opens.match(new RegExp(`([\\d,.]+) kt of ${w}`))?.[1].replace(/,/g, '') ?? NaN);
+  expect('it opens with the coal and what it makes', Math.abs(ktSaid('coal') - Number(result().coal) / 1000) <= 0.5 && Math.abs(ktSaid('product') - Number(result().inProducts) / 1000) <= 0.5 && all('[data-slot="blend-figures"] > div').length === view.products.length, { opens, coal: result().coal, made: result().inProducts });
+  expect('with no plant, one is offered under the ideal', !!q('[data-slot="blend-plant-offer"]') && !q('[data-slot="blend-plant-gantt"]'));
   t0 = performance.now();
   q<HTMLButtonElement>('[data-slot="blend-add-plant"]')?.click();
   await until(() => !!q('[data-slot="blend-plant-gantt"]'));

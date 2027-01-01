@@ -33,3 +33,12 @@ The strip ratio leaves out a process that doesn't dig, such as drilling measured
 read the same sum, so they change with it.
 
 `--schedule` holds the sentence, and its bars to the waste dug.
+
+## Blend
+
+The sentence says what the coal makes by the answer that counts (the ideal, the plant's best, or the plan), then the limit that adds the most
+if it's eased, and how many months it holds in. A plan's own limits aren't known, so the limit named is the plant's best's or the ideal's, and
+it says which. A figure a product follows, then the chart. That there's no plant, or no prices, comes under the chart. The worth and the
+plant's hours, where it has them, keep their own sentences after the first.
+
+`--blend` holds the coal and the product said to the result.
