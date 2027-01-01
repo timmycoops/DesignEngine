@@ -2,7 +2,7 @@
 // shows, on a made-up breakdown. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { breakdownCsv, cellText, childWords, nodeAt, nodeLead, nodeSummary, plural, wordsOnce, decimals, densityOfTonnes, fieldLabel, fieldRows, isDetail, asPutBack, isolation, mainFields, nodeForLeaf } from '../src/panels/reservesTable.ts';
+import { breakdownCsv, cellText, childWords, nodeAt, nodeCalled, nodeLead, nodeSummary, plural, wordsOnce, decimals, densityOfTonnes, fieldLabel, fieldRows, isDetail, asPutBack, isolation, mainFields, nodeForLeaf } from '../src/panels/reservesTable.ts';
 
 const field = (column, unit, values, words = null) => {
   const parts = column.split('\\');
@@ -300,4 +300,10 @@ test('the line above the table: coal and waste, scheduled first, then what is ac
   assert.deepEqual(nodeAt(tree, ['Pit', '3'])?.path, ['Pit', '3']);
   assert.equal(nodeAt(tree, ['Pit', '9']), null);
   assert.equal(nodeAt(tree, []), tree);
+});
+
+test('the node picked as a sentence starts with it, with what it is in from the third level down', () => {
+  const levels = ['pit', 'strip', 'block'];
+  const called = (...node) => nodeCalled({ node, levels });
+  assert.deepEqual([called(), called('Pit'), called('Pit', '3'), called('Pit', '3', 'B1')], ['This table', 'This pit', 'Strip 3', 'Block B1 in strip 3']);
 });

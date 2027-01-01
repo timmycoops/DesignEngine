@@ -7,7 +7,7 @@ import { CellInput, Check, Choice, FilterInput, GroupBy, type Menu, type MenuLin
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeLead, nodeSummary, plural, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith } from './reservesTable';
+import { asPutBack, breakdownCsv, cellText, childWords, nodeAt, nodeCalled, nodeLead, nodeSummary, plural, soleTop, columnsOnScreen, columnsShown, columnsSorted, fieldRows, fieldRowTsv, nodeKey, findNode, followSaid, type Isolation, isolation, nodeForLeaf, openedDownTo, openedTo, sameNodeIn, samePath, startsWith } from './reservesTable';
 import { FrameGroups, FrameRight, FrameRun, FrameSaid, FrameTools, FrameTop } from '@/workspace/Frame';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { itemNow, onItem, onPickNode, openItem, pickedNodeNow, pickNode, poppedNow, setTableView, tableViewOf } from '@/workspace/tablesSide';
@@ -1454,7 +1454,7 @@ export function ReservesTable({
                 </div>
               </div>
             )}
-            {breakdown && !empty && view === 'balance' && <ReservesBalance fields={breakdown.fields} node={crumbs.map((c) => c.label).join(' › ')} table={tableId} path={node} />}
+            {breakdown && !empty && view === 'balance' && <ReservesBalance fields={breakdown.fields} node={nodeCalled(breakdown)} table={tableId} path={node} />}
             {breakdown && !empty && view === 'breakdown' && (
               <table className="table-fixed border-separate border-spacing-0 tabular-nums" style={{ width: FIELD_WIDTH + order.length * COLUMN_WIDTH }} data-slot="reserves-breakdown" data-columns={order.length}>
                 <thead className="sticky top-0 z-10 bg-card">

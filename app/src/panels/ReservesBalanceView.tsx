@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { type BreakdownField, type MovesUnder, type TableBalance, tableBalance, tableMoves } from '@/bridge';
-import { StatusBadge } from '@/design-system/kit';
+import { BarRows, Card, StatusBadge } from '@/design-system/kit';
 import { cn } from 'cn';
 import { valueText } from './columnSteps';
-import { balanceRows, hasBalance, mineChecks } from './reservesBalance';
+import { balanceLead, balanceRows, coalMoved, hasBalance, mineChecks } from './reservesBalance';
+import { Words } from './ScheduleTrucks';
 import { endRows, groupWords } from './stepMoves';
+import { wordsOf } from './truckSums';
 
 /**
  * The Balance view of the Reserves table tab (decision 0086): the node's coal, waste and total a row a stage, Imported ›
@@ -22,58 +24,67 @@ export function ReservesBalance({ fields, node, table, path }: { fields: Breakdo
     );
   }
   const rows = balanceRows(fields);
+  const lead = balanceLead(rows, node);
+  const bars = coalMoved(rows);
   const moved = (x: number | null) => (x === null ? '' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${valueText(Math.abs(x), 'm3')}`);
   return (
-    <div className="p-2" data-slot="reserves-balance">
-      <div className="mb-1 text-muted-foreground">
-        {node}: volumes in m³, coal and waste from Imported to Scheduled, what moved between them, and each stage checked against the one before.
-      </div>
-      <table className="border-separate border-spacing-0 tabular-nums">
-        <thead>
-          <tr>
-            <th className="border-b border-border px-2 py-1 text-left font-medium text-muted-foreground">stage</th>
-            {['Coal', 'Waste', 'Total'].map((p) => (
-              <th key={p} className="min-w-28 border-b border-border px-2 py-1 text-right font-medium">
-                {p}
-              </th>
-            ))}
-            <th className="border-b border-border px-2 py-1" />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr
-              key={r.key}
-              data-balance={r.key}
-              data-kind={r.kind}
-              data-holds={r.holds === undefined ? undefined : r.holds ? 'yes' : 'no'}
-              className={cn(r.kind === 'stage' && 'font-semibold', r.kind === 'move' && 'text-muted-foreground', r.kind === 'check' && 'text-xs')}
-            >
-              <td className={cn('px-2 py-0.5', r.kind !== 'stage' && 'pl-6', r.kind === 'stage' && 'border-t border-border')}>{r.label}</td>
-              {[r.coal, r.waste, r.total].map((x, i) => (
-                <td
-                  key={i}
-                  className={cn('px-2 py-0.5 text-right', r.kind === 'stage' && 'border-t border-border', r.kind === 'check' && (r.holds ? 'text-ok' : 'text-destructive'))}
-                >
-                  {r.kind === 'move' ? moved(x) : valueText(r.kind === 'check' && r.holds && x !== null ? 0 : x, 'm3')}
-                </td>
+    <div className="flex flex-col gap-3 p-3" data-slot="reserves-balance">
+      <p className="max-w-[82ch] text-base" data-slot="balance-opens" data-lead={wordsOf(lead)}>
+        <Words said={lead} />
+      </p>
+      {bars.length > 0 && (
+        <Card slot="balance-moved" title="What moved the coal" small="m³" className="max-w-3xl">
+          <BarRows slot="balance-bar" rows={bars.map((b) => ({ ...b, value: b.by }))} />
+        </Card>
+      )}
+      <Card slot="balance-stages" title="Stage by stage" small="m³, each stage checked against the one before" flush className="w-fit max-w-full">
+        <table className="border-separate border-spacing-0 tabular-nums">
+          <thead>
+            <tr>
+              <th className="border-b border-border px-2 py-1 text-left font-medium text-muted-foreground">stage</th>
+              {['Coal', 'Waste', 'Total'].map((p) => (
+                <th key={p} className="min-w-28 border-b border-border px-2 py-1 text-right font-medium">
+                  {p}
+                </th>
               ))}
-              <td className={cn('px-2 py-0.5', r.kind === 'stage' && 'border-t border-border')}>
-                {r.kind === 'check' &&
-                  (r.holds ? (
-                    <StatusBadge tone="ok" title="Coal, waste and the total each hold to within 1e-6 of the imported volume">
-                      holds
-                    </StatusBadge>
-                  ) : (
-                    <StatusBadge tone="refused" title="Volume isn't accounted for between these stages: open the block's column in the Dataflow tab to see where">
-                      off
-                    </StatusBadge>
-                  ))}
-              </td>
+              <th className="border-b border-border px-2 py-1" />
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr
+                key={r.key}
+                data-balance={r.key}
+                data-kind={r.kind}
+                data-holds={r.holds === undefined ? undefined : r.holds ? 'yes' : 'no'}
+                className={cn(r.kind === 'stage' && 'font-semibold', r.kind === 'move' && 'text-muted-foreground', r.kind === 'check' && 'text-xs')}
+              >
+                <td className={cn('px-2 py-0.5', r.kind !== 'stage' && 'pl-6', r.kind === 'stage' && 'border-t border-border')}>{r.label}</td>
+                {[r.coal, r.waste, r.total].map((x, i) => (
+                  <td
+                    key={i}
+                    className={cn('px-2 py-0.5 text-right', r.kind === 'stage' && 'border-t border-border', r.kind === 'check' && (r.holds ? 'text-ok' : 'text-destructive'))}
+                  >
+                    {r.kind === 'move' ? moved(x) : valueText(r.kind === 'check' && r.holds && x !== null ? 0 : x, 'm3')}
+                  </td>
+                ))}
+                <td className={cn('px-2 py-0.5', r.kind === 'stage' && 'border-t border-border')}>
+                  {r.kind === 'check' &&
+                    (r.holds ? (
+                      <StatusBadge tone="ok" title="Coal, waste and the total each hold to within 1e-6 of the imported volume">
+                        holds
+                      </StatusBadge>
+                    ) : (
+                      <StatusBadge tone="refused" title="Volume isn't accounted for between these stages: open the block's column in the Dataflow tab to see where">
+                        off
+                      </StatusBadge>
+                    ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
       <WhereItEnded table={table} path={path} node={node} fields={fields} />
       {checks.length > 0 && <MineChecks checks={checks} node={node} />}
     </div>
@@ -86,7 +97,7 @@ export function ReservesBalance({ fields, node, table, path }: { fields: Breakdo
  */
 function MineChecks({ checks, node }: { checks: ReturnType<typeof mineChecks>; node: string }) {
   return (
-    <div className="mt-3" data-slot="reserves-mine-checks">
+    <div data-slot="reserves-mine-checks">
       <div className="mb-1 text-muted-foreground">{node}: the mine's own checks, from its table script step.</div>
       <table className="border-separate border-spacing-0 tabular-nums">
         <thead>
@@ -147,19 +158,19 @@ function WhereItEnded({ table, path, node, fields }: { table: string; path: stri
     };
     // Read again when the node changes or the table's figures do (a run writes both).
   }, [table, key, fields]);
-  if (why) return <div className="mt-3 text-destructive">{why}</div>;
+  if (why) return <div className="text-destructive">{why}</div>;
   if (!read) return null;
   const { balance, moves } = read;
   if (balance.columns === 0) {
     return (
-      <div className="mt-3 text-muted-foreground" data-slot="reserves-ends">
+      <div className="text-muted-foreground" data-slot="reserves-ends">
         {node}: no block column's ends are kept on this table. A run since its Move steps (decision 0115) writes them.
       </div>
     );
   }
   const th = 'border-b border-border px-2 py-1 font-medium';
   return (
-    <div className="mt-3" data-slot="reserves-ends">
+    <div data-slot="reserves-ends">
       <div className="mb-1 text-muted-foreground">
         {node}: where its material ended, BCM by destination over {balance.columns.toLocaleString('en-AU')} block column{balance.columns === 1 ? '' : 's'}, from their moves.
       </div>

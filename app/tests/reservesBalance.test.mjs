@@ -2,7 +2,7 @@
 // change each part, every check holding. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { balanceRows, hasBalance, mineChecks } from '../src/panels/reservesBalance.ts';
+import { balanceLead, balanceRows, coalMoved, hasBalance, mineChecks } from '../src/panels/reservesBalance.ts';
 
 const f = (part, name, value) => ({ column: `Summary\\Balance\\${part}\\${name}`, folders: ['Summary', 'Balance', part], name, unit: 'm3', values: [value], words: null });
 // The 4c column, dilution only: coal 25,000 and waste 95,000 in; 1,760 to coal; 19,500 not mined.
@@ -53,4 +53,23 @@ test("the mine's checks: each one's difference and its leaves out or missing", (
     ['coal mined', 'adds', 0, 't', 0, true],
   ]);
   assert.deepEqual(mineChecks(fields), [], 'none without a check step');
+});
+
+test('it opens with whether it holds and where the coal went, by hand', () => {
+  const said = (f, node = 'Block B1') => balanceLead(balanceRows(f), node).map((s) => s.words).join('');
+  assert.equal(said(fields), 'Every stage holds. Block B1 goes from 25,000 to 26,760 m³ of coal: it gains 1,760.');
+  // 300 lost to waste and 200 from under the floor: 25,000 - 300 + 1,760 + 200.
+  const set = (f, column, v) => f.map((x) => (x.column === `Summary\\Balance\\${column}` ? { ...x, values: [v] } : x));
+  const more = [...set(set(fields, 'Coal\\rom', 26660), 'Coal\\scheduled', 26660), f('Coal', 'to_waste', 300), f('Coal', 'from_outside', 200)];
+  assert.equal(said(more), 'Every stage holds. Block B1 goes from 25,000 to 26,660 m³ of coal: it loses 300 and gains 1,960.');
+  assert.deepEqual(coalMoved(balanceRows(more)).map((b) => [b.name, b.words, b.tone]), [['Coal to waste', '−300', 'worse'], ['Waste to coal', '+1,760', 'better'], ['From underburden', '+200', 'better']]);
+  assert.equal(coalMoved(balanceRows(more))[1].length, 1);
+  // A stage that doesn't hold comes first, with what's missing from it.
+  assert.match(said(set(fields, 'Coal\\unaccounted_rom', 5)), /^ROM doesn't hold: 5\.0 m³ of coal isn't accounted for\. Block B1 goes from/);
+  assert.match(said(set(set(fields, 'Coal\\unaccounted_rom', 50), 'Waste\\unaccounted_scheduled', 9)), /^ROM and Scheduled don't hold: 50 m³ of coal isn't accounted for by ROM\. /);
+  // No coal, and coal nothing moves.
+  const none = set(set(set(fields, 'Coal\\imported', 0), 'Coal\\scheduled', 0), 'Coal\\to_coal', 0);
+  assert.equal(said(none, 'Strip 9'), 'Every stage holds. Strip 9 has no coal. Its waste goes from 95,000 to 73,740 m³.');
+  const still = set(set(fields, 'Coal\\to_coal', 0), 'Coal\\scheduled', 25000);
+  assert.match(said(still), /Block B1 has 25,000 m³ of coal at every stage: nothing moves into it or out of it\.$/);
 });
