@@ -1100,6 +1100,8 @@ pub struct ScheduleSetupView {
     pub check: Vec<CheckLineView>,
     /// Whether Run may go ahead.
     pub ready: bool,
+    /// How many tasks a run would dig, 0 till the check gets as far as making them.
+    pub tasks: usize,
     pub capacity: Vec<CapacityView>,
     /// Each unit's operating hours in the first year.
     pub unit_hours: Vec<UnitHoursView>,
@@ -1356,6 +1358,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         }
     });
 
+    let mut tasks = 0;
     let mut capacity = Vec::new();
     let mut unit_hours = Vec::new();
     let mut rules = Vec::new();
@@ -1385,6 +1388,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
                     let said = if !l.ok && !w.said.is_empty() { format!("{} ({})", l.said, w.said.join("; ")) } else { l.said.clone() };
                     check.push(CheckLineView { part: l.part.word().into(), title: l.title.into(), ok: l.ok, refuses: l.refuses, said });
                 }
+                tasks = c.plan.as_ref().map_or(0, |p| p.tasks.len());
                 capacity = c.capacity.iter().map(|k| CapacityView { process: k.process.clone(), work: k.work, units: k.units.clone(), hours: k.hours }).collect();
                 unit_hours = c.unit_hours.iter().map(|(u, h)| UnitHoursView { unit: u.clone(), hours: *h }).collect();
                 let ramp = |i: usize| c.plan.as_ref().and_then(|p| p.ramps.lines.iter().find(|l| l.rule == i)).map(RampLineView::from);
@@ -1433,7 +1437,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         })
         .collect();
     params.sort_by_key(|a| a.name.to_lowercase());
-    Ok(ScheduleSetupView { generation: project.generation(), logged: log.len(), id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, made_by: MADE_BY.into_iter().find(|(held, _)| *held == s.made_by).map_or(MADE_BY[0].1, |(_, words)| words).into(), truck_limit: s.truck_limit, truck_share: share_of(s).word(), parts, table, tables, check, ready, capacity, unit_hours, rules, results, params })
+    Ok(ScheduleSetupView { generation: project.generation(), logged: log.len(), id, name: o.name.clone(), layer: if s.layer.is_empty() { SCHEDULES_LAYER.into() } else { s.layer.clone() }, made_by: MADE_BY.into_iter().find(|(held, _)| *held == s.made_by).map_or(MADE_BY[0].1, |(_, words)| words).into(), truck_limit: s.truck_limit, truck_share: share_of(s).word(), parts, table, tables, check, ready, tasks, capacity, unit_hours, rules, results, params })
 }
 
 /// The schedule's setup page with what the run log knows besides (decision 0123, SS5): the table it schedules out of

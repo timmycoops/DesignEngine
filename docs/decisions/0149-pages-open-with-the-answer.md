@@ -88,6 +88,11 @@ changes at the page's full width. How cases work is behind the mark by the page'
 
 `--cases` holds the case named first, and the bars, to the engine's own figures.
 
+## Scenario
+
+The page says whether the scenario can run and what stops it. Where it can, it says how much of each first year its work takes, or how long the
+work lasts its units. Then a bar a process, and the tables it has. Those it hasn't fold into one line.
+
 ## Costs
 
 The sentence says what the run costs, a BCM of waste and a tonne of coal, then the share hauling and dumping take, then how hauling's cost a
