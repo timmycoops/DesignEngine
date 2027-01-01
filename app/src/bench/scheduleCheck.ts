@@ -1105,6 +1105,24 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   q<HTMLButtonElement>('[data-slot="timeline-on"]')?.click();
   const feb = await until(() => (q('[data-slot="schedule-reports"]')?.dataset.period === '2027-02' ? true : null), 5000);
   const febWaste = Number(q<HTMLElement>('[data-slot="schedule-period-figure"][data-process="Waste dig"]')?.dataset.done ?? -1);
+  // Play opens by the processes' own names, and Show leaves one out of the sentence, the rows and the charts (0149).
+  const playSaid = () => q<HTMLElement>('[data-slot="play-opens"]')?.dataset.lead ?? '';
+  const opensFeb = playSaid();
+  expect("Play opens with February by the processes' own names, and how busy each unit is", /^In Feb 2027: Waste dig [\d.,]+ .*BCM.*\. EX1 is .*; LD1 is .*\.$/.test(opensFeb), opensFeb);
+  const chartCount = () => q<HTMLElement>('[data-slot="schedule-reports"] [data-slot="schedule-period-bars"]')?.dataset.charts;
+  const chartsWas = Number(chartCount());
+  const tickShow = async (name: string) => {
+    q<HTMLButtonElement>('[data-slot="play-show"]')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    (await until(() => q<HTMLElement>(`[data-slot="play-show-item"][data-name="${name}"]`), 3000))?.click();
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await until(() => (q('[data-slot="play-show-item"]') ? null : true), 3000);
+  };
+  await tickShow('Waste dig');
+  const without = await until(() => (!/Waste dig/.test(playSaid()) && !q('[data-slot="schedule-period-figure"][data-process="Waste dig"]') && Number(chartCount()) === chartsWas - 1 ? true : null), 3000);
+  await picture?.('schedule-6k-play-show');
+  await tickShow('Waste dig');
+  const withIt = await until(() => (playSaid() === opensFeb && Number(chartCount()) === chartsWas ? true : null), 3000);
+  expect('Show leaves Waste dig out and puts it back', !!without && !!withIt, { said: playSaid(), charts: chartCount() });
   expect('the reports follow the date: February, its waste', !!feb && febWaste > 0, { period: q('[data-slot="schedule-reports"]')?.dataset.period, waste: febWaste });
   showCard('Output');
   (await until(() => button('Summary', ribbonOf)))?.click();

@@ -34,6 +34,17 @@ read the same sum, so they change with it.
 
 `--schedule` holds the sentence, and its bars to the waste dug.
 
+## Play
+
+The panel beside the pit opens with the period at the date: what each process does in it, by the process's own name and in its unit, then how
+busy each unit is. Nothing is called waste or coal here, so a model with other processes reads as its planner named them. Over four units it
+says how many are busy throughout and which is the least.
+
+**Show** ticks the processes and reporting fields the panel says. An unticked one leaves the sentence, the rows and the charts. It's kept a
+schedule on the machine, not in the project, as it changes nothing the run gives. A new figure is added on Reporting, which Show opens.
+
+`--schedule` holds the sentence in February, and a process left out and put back.
+
 ## Blend
 
 The sentence says what the coal makes by the answer that counts (the ideal, the plant's best, or the plan), then the limit that adds the most

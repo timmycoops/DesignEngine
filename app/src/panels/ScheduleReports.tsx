@@ -3,17 +3,22 @@
 // to, the units in it and what each digs now, and the whole schedule against its table. A block picked in the view goes
 // on top: its leaf, what the schedule digs of it and when, why then, and who may dig it. Each figure is the run's own
 // tables read back, each Trace step checked against the one above.
-import { ChevronLeft, ChevronRight, PenLine, Search } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, PenLine, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type PeriodTraceView, type ScheduleResultsView, type SchedulePickView, schedulePeriodTrace, schedulePick } from '@/bridge';
 import { Choice, PanelButton, TextButton, ToolSection } from '@/design-system/kit';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { goToHour, setPeriodKind } from '@/workspace/scheduleDate';
+import { focusPart } from '@/workspace/scheduleSide';
 import { datesSaid, fmt, periodWords, timeWords, unitName } from './format';
+import { hiddenOf, hideKey, keepHidden, playLead } from './playSums';
 import { PickedProperties } from './PropertiesPanel';
 import { deadheadsAt, dugBefore, dugShare, stripRatio, unitTasksAt } from './scheduleNow';
 import { fieldWords, PeriodBars, useScheduleDate } from './ScheduleResults';
+import { Words } from './ScheduleTrucks';
+import { wordsOf } from './truckSums';
 import { agrees, busy, PERIOD_KEYS, PERIOD_WORDS, periodAt } from './schedulePeriods';
 
 const share = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)} %`);
@@ -29,6 +34,8 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
   const { hour, kind } = useScheduleDate();
   const [open, setOpen] = useState(true);
   const [trace, setTrace] = useState<TraceAsk | null>(null);
+  const [hidden, setHidden] = useState(() => hiddenOf(view.id));
+  useEffect(() => setHidden(hiddenOf(view.id)), [view.id]);
   const periods = view.periods.find((p) => p.what === kind) ?? view.periods[0];
   if (!open) {
     return (
@@ -41,11 +48,20 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
   }
   if (!periods) return null;
   const pick = periodAt(periods.edges, hour);
+  const lead = playLead(view, periods, pick, hidden);
+  const show = (key: string, on: boolean) => {
+    const next = new Set(hidden);
+    if (on) next.delete(key);
+    else next.add(key);
+    setHidden(next);
+    keepHidden(view.id, next);
+  };
   return (
     <aside className={cn('flex shrink-0 flex-col overflow-hidden border-l border-border bg-card text-xs', trace ? 'w-[34rem]' : 'w-96')} aria-label="The schedule's reports at the date" data-slot="schedule-reports" data-open="yes" data-period={periods.labels[pick]}>
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
         <span className="font-semibold">Reports</span>
         <Choice value={periods.what} options={PERIOD_KEYS} labels={PERIOD_WORDS} onChange={setPeriodKind} label="The reports by month, quarter or year" />
+        <ShowMenu view={view} hidden={hidden} onShow={show} />
         <PanelButton variant="ghost" className="ml-auto size-6 p-0" title="Fold the reports away" onClick={() => setOpen(false)}>
           <ChevronRight className="size-4" />
         </PanelButton>
@@ -55,10 +71,13 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
           <Trace view={view} of={of} ask={trace} onBack={() => setTrace(null)} />
         ) : (
           <>
+            <p className="px-3 pb-1 text-sm" data-slot="play-opens" data-lead={wordsOf(lead)}>
+              <Words said={lead} />
+            </p>
             <Picked view={view} of={of} hour={hour} />
-            <PeriodCard view={view} pick={pick} onTrace={(process) => setTrace({ what: periods.what, period: pick, process })} />
+            <PeriodCard view={view} pick={pick} hidden={hidden} onTrace={(process) => setTrace({ what: periods.what, period: pick, process })} />
             <ReportPart title={`A bar a ${PERIOD_WORDS[periods.what].toLowerCase()}`} note="click one to go to its start">
-              <PeriodBars view={view} periods={periods} pick={pick} onPick={(k) => goToHour(periods.edges[k] ?? 0)} each={122} />
+              <PeriodBars view={view} periods={periods} pick={pick} onPick={(k) => goToHour(periods.edges[k] ?? 0)} each={122} hidden={hidden} />
             </ReportPart>
             <UnitsNow view={view} pick={pick} hour={hour} />
             <WholeSchedule view={view} />
@@ -66,6 +85,32 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
         )}
       </div>
     </aside>
+  );
+}
+
+/** What the panel shows: a tick a process and a reporting field, kept for this schedule; a field is added on Reporting. */
+function ShowMenu({ view, hidden, onShow }: { view: ScheduleResultsView; hidden: ReadonlySet<string>; onShow: (key: string, on: boolean) => void }) {
+  const item = (kind: 'process' | 'field', name: string) => (
+    <DropdownMenuCheckboxItem key={`${kind}-${name}`} checked={!hidden.has(hideKey(kind, name))} data-slot="play-show-item" data-name={name} onSelect={(e) => e.preventDefault()} onCheckedChange={(on) => onShow(hideKey(kind, name), on === true)}>
+      {name}
+    </DropdownMenuCheckboxItem>
+  );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <PanelButton variant="ghost" className="h-6 px-1.5" title="Which processes and reporting fields the reports show" data-slot="play-show">
+          Show <ChevronDown className="size-3" />
+        </PanelButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuLabel>Processes</DropdownMenuLabel>
+        {view.processes.map((p) => item('process', p.name))}
+        {view.fields.length > 0 && <DropdownMenuLabel>Reporting fields</DropdownMenuLabel>}
+        {view.fields.map((f) => item('field', f.name))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => focusPart(view.id, 'fields')}>Add a field on Reporting…</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -81,7 +126,7 @@ function ReportPart({ title, note, children, slot }: { title: string; note?: str
 }
 
 /** The period at the date: each process's figure with Trace, the strip ratio, and what was dug before it. */
-function PeriodCard({ view, pick, onTrace }: { view: ScheduleResultsView; pick: number; onTrace: (process: string) => void }) {
+function PeriodCard({ view, pick, hidden, onTrace }: { view: ScheduleResultsView; pick: number; hidden: ReadonlySet<string>; onTrace: (process: string) => void }) {
   const { kind } = useScheduleDate();
   const periods = view.periods.find((p) => p.what === kind) ?? view.periods[0];
   const done = view.processes.map((_, k) => periods.done[k]?.[pick] ?? 0);
@@ -92,7 +137,7 @@ function PeriodCard({ view, pick, onTrace }: { view: ScheduleResultsView; pick: 
     <ReportPart title={periodWords(periods.labels[pick])} note={`${timeWords(periods.from[pick])} to ${timeWords(periods.to[pick])}`} slot="schedule-period-card">
       <table className="w-full tabular-nums">
         <tbody>
-          {view.processes.map((p, k) => (
+          {view.processes.map((p, k) => hidden.has(hideKey('process', p.name)) ? null : (
             <tr key={p.name} className="border-t border-border" data-slot="schedule-period-figure" data-process={p.name} data-done={done[k]}>
               <td className="py-0.5">{p.name}</td>
               <td className="text-right">
@@ -112,7 +157,7 @@ function PeriodCard({ view, pick, onTrace }: { view: ScheduleResultsView; pick: 
               <td />
             </tr>
           )}
-          {view.fields.map((f, j) => (
+          {view.fields.map((f, j) => hidden.has(hideKey('field', f.name)) ? null : (
             <tr key={f.name} className="border-t border-border" data-slot="schedule-period-field" data-field={f.name} data-value={periods.fields[j]?.[pick] ?? ''} title={`${f.field}, carried by ${f.process}: ${f.rule}`}>
               <td className="py-0.5">{f.name}</td>
               <td className="text-right">
