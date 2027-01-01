@@ -1978,13 +1978,25 @@ pub async fn library_items(library: String) -> Result<Vec<zd_core::recipe::Libra
 
 /// Add from library previewed: each key's place and the rows that would come in and be left out (decision 5).
 #[tauri::command]
-pub async fn library_add_preview(table: ObjectId, library: String, item: String, map: std::collections::BTreeMap<String, Option<String>>, state: State<'_, AppState>) -> Result<zd_commands::builtin::AddPreview, String> {
+pub async fn library_add_preview(table: ObjectId, library: String, item: String, map: std::collections::BTreeMap<String, Option<String>>, parts: Vec<zd_commands::builtin::TemplatePart>, state: State<'_, AppState>) -> Result<zd_commands::builtin::AddPreview, String> {
     let app = state.app.clone();
     blocking(move || {
         let lib = zd_commands::builtin::read_library(&library).map_err(|e| e.to_string())?;
         let app = app.lock();
         live(&app.session, table)?;
-        zd_commands::builtin::library_add_preview(app.session.project(), table, &lib, &item, None, &map)
+        zd_commands::builtin::library_add_preview(app.session.project(), table, &lib, &item, None, &map, &parts)
+    })
+    .await?
+}
+
+/// What saving a table as a template would keep, and what it wouldn't (0158).
+#[tauri::command]
+pub async fn template_holds(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::TemplateHolds, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        live(&app.session, table)?;
+        zd_commands::builtin::template_holds(app.session.project(), table)
     })
     .await?
 }
@@ -2003,13 +2015,13 @@ pub async fn library_save(library: String, table: ObjectId, object: Option<Objec
 
 /// What Update from library would do to one of a table's parameter tables (decision 6).
 #[tauri::command]
-pub async fn library_changes(object: ObjectId, library: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::LibraryChanges, String> {
+pub async fn library_changes(object: ObjectId, item: Option<String>, library: String, state: State<'_, AppState>) -> Result<zd_commands::builtin::LibraryChanges, String> {
     let app = state.app.clone();
     blocking(move || {
         let lib = zd_commands::builtin::read_library(&library).map_err(|e| e.to_string())?;
         let app = app.lock();
         live(&app.session, object)?;
-        zd_commands::builtin::library_changes(app.session.project(), object, &lib).map(|(c, _)| c)
+        zd_commands::builtin::library_changes(app.session.project(), object, item.as_deref(), &lib).map(|(c, _)| c)
     })
     .await?
 }

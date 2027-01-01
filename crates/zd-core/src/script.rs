@@ -3,6 +3,8 @@
 //! `load("qualities", "by_tonnes")`, so a site's own functions are written once and used everywhere. What loads it keeps
 //! its id, so a run names the revision it read.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 /// Its Starlark, and a line on what it's for.
@@ -182,8 +184,15 @@ impl Piece {
 
 /// A script's pieces, its comments and spaces left out, and the line each is on.
 fn pieces(source: &str) -> (Vec<Piece>, Vec<usize>) {
-    let chars: Vec<char> = source.chars().collect();
-    let (mut out, mut lines) = (Vec::new(), Vec::new());
+    let (out, lines, _) = pieces_at(source);
+    (out, lines)
+}
+
+/// [`pieces`], and where each is in the source, its quotes included.
+fn pieces_at(source: &str) -> (Vec<Piece>, Vec<usize>, Vec<Range<usize>>) {
+    let (bytes, chars): (Vec<usize>, Vec<char>) = source.char_indices().unzip();
+    let byte = |i: usize| bytes.get(i).copied().unwrap_or(source.len());
+    let (mut out, mut lines, mut spans) = (Vec::new(), Vec::new(), Vec::new());
     let (mut i, mut line) = (0, 1);
     while i < chars.len() {
         let c = chars[i];
@@ -224,15 +233,16 @@ fn pieces(source: &str) -> (Vec<Piece>, Vec<usize>) {
         }
         if out.len() > was {
             lines.push(line);
+            spans.push(byte(start)..byte(i));
         }
         i = i.min(chars.len());
         line += chars[start..i].iter().filter(|c| **c == '\n').count();
     }
-    (out, lines)
+    (out, lines, spans)
 }
 
-/// One argument of a call: its name where it's given one, and its pieces.
-type Argument<'a> = (Option<&'a str>, &'a [Piece]);
+/// One argument of a call: its name where it's given one, and which pieces it is.
+type Argument<'a> = (Option<&'a str>, Range<usize>);
 
 /// A call's arguments, each its name where it's given one and its pieces, and where the call ends; `open` is its bracket.
 fn arguments(p: &[Piece], open: usize) -> (Vec<Argument<'_>>, usize) {
@@ -240,8 +250,8 @@ fn arguments(p: &[Piece], open: usize) -> (Vec<Argument<'_>>, usize) {
     let mut out = Vec::new();
     let mut take = |from: usize, to: usize| match &p[from..to] {
         [] => {}
-        [Piece::Name(n), Piece::Other('='), rest @ ..] if rest.first() != Some(&Piece::Other('=')) => out.push((Some(n.as_str()), rest)),
-        arg => out.push((None, arg)),
+        [Piece::Name(n), Piece::Other('='), rest @ ..] if rest.first() != Some(&Piece::Other('=')) => out.push((Some(n.as_str()), from + 2..to)),
+        _ => out.push((None, from..to)),
     };
     while i < p.len() {
         match &p[i] {
@@ -281,7 +291,7 @@ pub fn rows_in(source: &str) -> Vec<RowsRead> {
     let is = |i: usize, c: char| p.get(i) == Some(&Piece::Other(c));
     // `.total(` and the like, from its dot.
     let method = |dot: usize| is(dot, '.') && name(dot + 1).is_some_and(|n| OF_ROWS.contains(&n)) && is(dot + 2, '(');
-    let read = |r: &mut RowsRead, dot: usize| arguments(&p, dot + 2).0.iter().for_each(|(_, a)| r.column(a));
+    let read = |r: &mut RowsRead, dot: usize| arguments(&p, dot + 2).0.into_iter().for_each(|(_, a)| r.column(&p[a]));
     let mut out: Vec<RowsRead> = Vec::new();
     // Names that hold rows, `r = rows(within="strip")`, and the dots read with the call before them.
     let mut held: Vec<(&str, usize)> = Vec::new();
@@ -290,8 +300,9 @@ pub fn rows_in(source: &str) -> Vec<RowsRead> {
         if name(i) == Some("rows") && is(i + 1, '(') && !(i > 0 && is(i - 1, '.')) {
             let (args, end) = arguments(&p, i + 1);
             let mut r = RowsRead { line, ..Default::default() };
-            for (k, a) in &args {
-                match *k {
+            for (k, a) in args {
+                let a = &p[a];
+                match k {
                     Some("of") => match named(a) {
                         Some(w) if w.len() == 1 => r.of = w.into_iter().next(),
                         _ => r.either = true,
@@ -332,6 +343,163 @@ pub fn rows_in(source: &str) -> Vec<RowsRead> {
     out
 }
 
+/// What the names in a formula become (the Build Plan's "Table calculations plan", TC7,
+/// `docs/decisions/0158-templates-hold-everything.md`), each none to leave it as it's written.
+pub struct Respell<'a> {
+    /// A column or a level of the formula's own table.
+    pub column: &'a dyn Fn(&str) -> Option<String>,
+    /// A table it looks up.
+    pub table: &'a dyn Fn(&str) -> Option<String>,
+    /// A scenario it reads the last run of.
+    pub scenario: &'a dyn Fn(&str) -> Option<String>,
+    /// What a parameter table it looks up is filtered by: the table as written, and the key.
+    pub key: &'a dyn Fn(&str, &str) -> Option<String>,
+}
+
+/// A formula with the names it has for its own table's columns, the tables it looks up and the scenarios it reads spelled
+/// another way, and the rest of it as written; none where nothing changes. Only a name where a name is read is changed: words a
+/// formula compares or gives (`"coal"`), a comment, and another table's own columns aren't.
+pub fn respelled(source: &str, to: &Respell<'_>) -> Option<String> {
+    let (p, _, at) = pieces_at(source);
+    let name = |i: usize| if let Some(Piece::Name(n)) = p.get(i) { Some(n.as_str()) } else { None };
+    let words = |i: usize| p.get(i).and_then(Piece::words);
+    let is = |i: usize, c: char| p.get(i) == Some(&Piece::Other(c));
+    // What a row is called: `row`, and what each function in it calls the first thing it's handed.
+    let mut rows_called = vec!["row"];
+    rows_called.extend((0..p.len()).filter(|&i| name(i) == Some("def") && is(i + 2, '(')).filter_map(|i| name(i + 3)));
+    let mut out: Vec<(Range<usize>, String)> = Vec::new();
+    // Where a name that had to go in brackets is closed.
+    let mut closed: Vec<(Range<usize>, String)> = Vec::new();
+    let mut put = |i: usize, new: Option<String>| out.extend(new.map(|n| (at[i].clone(), n)));
+    let column = |w: &str| (to.column)(w);
+    let in_order = |w: &str| column(w).or_else(|| Some(format!("{}{}", column(order_named(w).0)?, &w.trim()[order_named(w).0.len()..])));
+    let in_filter = |w: &str| with_keys_named(w, &column);
+    // The pieces of an argument that are words, each put through one of these.
+    let each = |a: Range<usize>, how: &dyn Fn(&str) -> Option<String>| -> Vec<(usize, Option<String>)> { a.filter_map(|i| words(i).map(|w| (i, how(w).map(|n| in_quotes(&n))))).collect() };
+    // Names that hold this table's rows, `r = rows(within="strip")`.
+    let mut held: Vec<&str> = Vec::new();
+    let mut own_call_ends = std::collections::HashSet::new();
+    for i in 0..p.len() {
+        let after_dot = i > 0 && is(i - 1, '.');
+        if !after_dot && name(i).is_some_and(|n| rows_called.contains(&n)) {
+            if is(i + 1, '.')
+                && let Some(n) = name(i + 2)
+                && !is(i + 3, '(')
+                && let Some(new) = column(n)
+            {
+                if plain_word(&new) {
+                    put(i + 2, Some(new));
+                } else {
+                    put(i + 1, Some(String::new()));
+                    put(i + 2, Some(format!("[{}]", in_quotes(&new))));
+                }
+            } else if is(i + 1, '[')
+                && is(i + 3, ']')
+                && let Some(w) = words(i + 2)
+            {
+                put(i + 2, column(w).map(|n| in_quotes(&n)));
+            } else if i >= 2
+                && name(i - 2) == Some("getattr")
+                && is(i + 1, ',')
+                && let Some(w) = words(i + 2)
+            {
+                put(i + 2, column(w).map(|n| in_quotes(&n)));
+            }
+        }
+        match name(i) {
+            Some("rows") if !after_dot && is(i + 1, '(') => {
+                let (args, end) = arguments(&p, i + 1);
+                let own = !args.iter().any(|(k, _)| *k == Some("of"));
+                for (k, a) in args {
+                    let found = match k {
+                        Some("of") => each(a, &|w| (to.table)(w)),
+                        Some("within") if own => each(a, &column),
+                        Some("by") if own => each(a, &in_order),
+                        Some("where") if own => each(a, &in_filter),
+                        _ => Vec::new(),
+                    };
+                    found.into_iter().for_each(|(i, new)| put(i, new));
+                }
+                if own {
+                    own_call_ends.insert(end + 1);
+                    if i >= 2 && is(i - 1, '=') {
+                        held.extend(name(i - 2));
+                    }
+                }
+            }
+            Some("schedule") if !after_dot && is(i + 1, '(') => {
+                if let Some(w) = words(i + 2) {
+                    put(i + 2, (to.scenario)(w).map(|n| in_quotes(&n)));
+                }
+            }
+            Some("lookup" | "interpolate") if !after_dot && is(i + 1, '(') => {
+                let Some(table) = words(i + 2) else { continue };
+                put(i + 2, (to.table)(table).map(|n| in_quotes(&n)));
+                for (k, a) in arguments(&p, i + 1).0 {
+                    let Some(new) = k.and_then(|k| (to.key)(table, k)) else { continue };
+                    // The name and its `=` are the two pieces before what it's given.
+                    if plain_word(&new) {
+                        put(a.start - 2, Some(new));
+                    } else {
+                        put(a.start - 2, Some(format!("**{{{}", in_quotes(&new))));
+                        put(a.start - 1, Some(": ".into()));
+                        closed.push((at[a.end - 1].end..at[a.end - 1].end, "}".into()));
+                    }
+                }
+            }
+            _ => {}
+        }
+        // `.total("coal")` and the like, on this table's rows.
+        if is(i, '.') && name(i + 1).is_some_and(|n| OF_ROWS.contains(&n)) && is(i + 2, '(') {
+            let on_held = i.checked_sub(1).and_then(name).is_some_and(|n| held.contains(&n));
+            if on_held || own_call_ends.contains(&i) {
+                for (_, a) in arguments(&p, i + 2).0 {
+                    each(a, &column).into_iter().for_each(|(i, new)| put(i, new));
+                }
+            }
+        }
+    }
+    out.extend(closed);
+    out.sort_by_key(|(at, _)| at.start);
+    let mut made = String::with_capacity(source.len());
+    let mut from = 0;
+    for (at, new) in out {
+        made.push_str(&source[from..at.start]);
+        made.push_str(&new);
+        from = at.end;
+    }
+    made.push_str(&source[from..]);
+    (made != source).then_some(made)
+}
+
+/// Filter words with what each part goes by spelled another way: `strip: 1-5; ash: <18`. What a part may hold isn't a name.
+pub fn with_keys_named(words: &str, named: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let mut any = false;
+    let out: Vec<String> = words
+        .split(';')
+        .map(|part| {
+            let Some((k, rest)) = part.split_once(':') else { return part.to_string() };
+            let Some(new) = named(k.trim()) else { return part.to_string() };
+            any = true;
+            let start = k.len() - k.trim_start().len();
+            format!("{}{new}{}:{rest}", &k[..start], &k[start + k.trim().len()..])
+        })
+        .collect();
+    any.then(|| out.join(";"))
+}
+
+/// Whether a name can follow a dot, or name an argument: letters, digits and `_`, not starting with a digit, and no word of the
+/// language's own.
+fn plain_word(name: &str) -> bool {
+    const KEPT: [&str; 17] = ["and", "or", "not", "in", "if", "else", "for", "def", "return", "load", "lambda", "pass", "break", "continue", "is", "as", "class"];
+    name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !KEPT.contains(&name)
+}
+
+/// A name in quotes as a script has it, its backslashes and quotes escaped.
+fn in_quotes(name: &str) -> String {
+    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 /// What a script reads of a scenario's last run (the Build Plan's "Table calculations plan", TC3,
 /// `docs/decisions/0152-the-schedule-on-any-row.md`), read off its source: a `schedule("LOM", process="Coal dig")`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -358,7 +526,7 @@ pub fn runs_in(source: &str) -> Vec<RunAsked> {
         }
         let mut asked = RunAsked { line, ..Default::default() };
         for (k, a) in arguments(&p, i + 1).0 {
-            match (k, a) {
+            match (k, &p[a]) {
                 (None, [Piece::Words(w)]) if asked.scenario.is_none() => asked.scenario = Some(w.clone()),
                 (Some("process"), a) => asked.processes.extend(named(a).unwrap_or_default()),
                 _ => {}
@@ -492,6 +660,52 @@ pub fn loads_in(source: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A formula with the columns, tables, scenarios and keys in these pairs spelled another way.
+    fn spelled(source: &str, columns: &[(&str, &str)], tables: &[(&str, &str)], keys: &[(&str, &str)]) -> Option<String> {
+        let of = |pairs: &[(&str, &str)], n: &str| pairs.iter().find(|(a, _)| a.eq_ignore_ascii_case(n)).map(|(_, b)| b.to_string());
+        respelled(source, &Respell { column: &|n| of(columns, n), table: &|n| of(tables, n), scenario: &|n| of(tables, n), key: &|_, n| of(keys, n) })
+    }
+
+    /// A run's column has its folders in its name, a backslash between, written twice in quotes: read and written so.
+    #[test]
+    fn a_name_with_folders_is_read_and_spelled_with_its_backslashes() {
+        let to = [(r"Insitu\Coal\ash", r"ROM\Coal\ash"), ("coal", r"ROM\Coal\tonnes")];
+        assert_eq!(spelled(r#"row["Insitu\\Coal\\ash"] * row.coal"#, &to, &[], &[]).as_deref(), Some(r#"row["ROM\\Coal\\ash"] * row["ROM\\Coal\\tonnes"]"#));
+    }
+
+    #[test]
+    fn a_formula_s_columns_are_spelled_another_way_wherever_they_re_named_and_nowhere_else() {
+        let to = [("coal", "Coal t"), ("waste", "waste_bcm"), ("strip", "Panel"), ("ash", "ash_ad")];
+        for (was, now) in [
+            ("row.waste / row.coal", Some(r#"row.waste_bcm / row["Coal t"]"#)),
+            (r#"row["coal"] + getattr(row, 'waste', 0)"#, Some(r#"row["Coal t"] + getattr(row, "waste_bcm", 0)"#)),
+            (r#"rows(by="coal down", upto=True).total("coal")"#, Some(r#"rows(by="Coal t down", upto=True).total("Coal t")"#)),
+            (r#"row.coal / rows(within=["strip", "block"]).total("coal")"#, Some(r#"row["Coal t"] / rows(within=["Panel", "block"]).total("Coal t")"#)),
+            (r#"rows(where="ash: <18; strip: 1-5").average("ash", by="coal")"#, Some(r#"rows(where="ash_ad: <18; Panel: 1-5").average("ash_ad", by="Coal t")"#)),
+            // Words it compares or gives, a comment, a longer name and a number's own point aren't the column.
+            (r#""coal" if row.material == "coal" else "waste"  # row.coal"#, None),
+            ("row.coal_in + row.washed.coal", None),
+            // Another table's rows are its own, and words it's handed.
+            (r#"rows(of="Trucks", where="coal: >0").total("coal")"#, None),
+        ] {
+            assert_eq!(spelled(was, &to, &[], &[]).as_deref(), now, "{was}");
+        }
+        let long = "def formula(u, p):\n    r = rows(within=\"strip\")\n    u.ratio = r.total(\"waste\") / r.total(\"coal\")  # waste\n";
+        assert_eq!(spelled(long, &to, &[], &[]).unwrap(), "def formula(u, p):\n    r = rows(within=\"Panel\")\n    u.ratio = r.total(\"waste_bcm\") / r.total(\"Coal t\")  # waste\n");
+    }
+
+    #[test]
+    fn what_a_formula_looks_up_is_spelled_another_way_with_the_keys_it_s_found_by() {
+        let tables = [("Prices", "Prices 2"), ("LOM", "LOM 2")];
+        assert_eq!(spelled(r#"lookup("Prices", "price", on=row.end) + 1"#, &[], &tables, &[]).unwrap(), r#"lookup("Prices 2", "price", on=row.end) + 1"#);
+        assert_eq!(spelled(r#"schedule("LOM", process="LOM").end"#, &[], &tables, &[]).unwrap(), r#"schedule("LOM 2", process="LOM").end"#);
+        assert_eq!(spelled(r#"rows(of="Prices").total("LOM")"#, &[], &tables, &[]).unwrap(), r#"rows(of="Prices 2").total("LOM")"#);
+        // A key by a name that can't be an argument's is handed over in brackets, what it's given spelled as well.
+        let (columns, keys) = ([("seam", "Working section")], [("seam", "Working section")]);
+        assert_eq!(spelled(r#"lookup("Prices", "price", seam=row.seam)"#, &columns, &[], &keys).unwrap(), r#"lookup("Prices", "price", **{"Working section": row["Working section"]})"#);
+        assert_eq!(spelled(r#"lookup("Prices", "price", seam=row.seam, pit="A")"#, &[("seam", "ply")], &[], &[("seam", "ply")]).unwrap(), r#"lookup("Prices", "price", ply=row.ply, pit="A")"#);
+    }
 
     /// A starter Move step's settings, named in its top lines (decision 0115), read as the parameters it reads.
     #[test]

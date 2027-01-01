@@ -1,8 +1,8 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import { BookDown, BookUp, Copy, LayoutTemplate, RefreshCw } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryItems, libraryKind, librarySave, type OwnObject, type TableComparison, tableCompare, tableRecipe } from '@/bridge';
-import { CellInput, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
+import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryItems, libraryKind, librarySave, objectsAttributes, type OwnObject, type TableComparison, tableCompare, tableRecipe, type TemplateAdded, type TemplateHolds, templateHolds, type TemplatePart } from '@/bridge';
+import { CellInput, Check, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { fileName, setLibraryFile, useLibraryFile } from '@/workspace/libraryFile';
@@ -26,8 +26,8 @@ export const TABLE_FORMS: Record<TableForm, { icon: ReactNode; words: string; ti
   template: { icon: <LayoutTemplate className="size-3" />, words: 'Use a template…', tip: 'Reserves: its blocks, seam model and recipe asked, and its solids, Interrogate and reserves dataflow added as steps, one undo' },
   again: { icon: <RefreshCw className="size-3" />, words: 'Take in again…', tip: "Its own solids set beside the design as it is now, block by block by name: what's added, gone or changed, ticked to take in" },
   copy: { icon: <Copy className="size-3" />, words: 'Copy table…', tip: 'A copy with its own solids and its own recipe, to change one and compare' },
-  save: { icon: <BookUp className="size-3" />, words: 'Save to library…', tip: 'One of its parameter tables or dataflows, or its whole recipe, into the library: a new name or the next revision' },
-  add: { icon: <BookDown className="size-3" />, words: 'Add from library…', tip: "A library item copied into this table, its keys mapped to the table's levels first" },
+  save: { icon: <BookUp className="size-3" />, words: 'Save to library…', tip: 'The table as a template (its dataflow, formulas, measures, views and scenarios), or one of its parameter tables or dataflows, into the library: a new name or the next revision' },
+  add: { icon: <BookDown className="size-3" />, words: 'Add from library…', tip: "A library item copied into this table: a template's fields matched to this table's, the keys of a parameter table to its levels" },
 };
 
 const forms = new Map<string, TableForm | null>();
@@ -254,7 +254,8 @@ export async function chooseLibraryFile(): Promise<string | null> {
   return path;
 }
 
-/** Save to library (decision 7): the whole recipe or one of the table's own objects, a name and what it's for. */
+/** Save to library (decision 7): the table as a template (decision 0158), said what it keeps and what it doesn't, or one of the
+ * table's own objects; a name and what it's for. */
 function SaveToLibrary({ table, onDone }: { table: { id: string; name: string }; onDone: (s: Said) => void }) {
   const library = useLibraryFile();
   const own = useOwnObjects(table.id).filter((o) => o.owned);
@@ -264,9 +265,23 @@ function SaveToLibrary({ table, onDone }: { table: { id: string; name: string };
   const picked = own.find((o) => o.id === object);
   const pickedRange = ranges.find((r) => r.id === object);
   const plain = (n: string) => n.replace(` (${table.name})`, '');
-  const [name, setName] = useState(`${table.name} recipe`);
-  useEffect(() => setName(picked ? (picked.library_item ?? plain(picked.name)) : pickedRange ? pickedRange.name : `${table.name} recipe`), [object]);
+  const [name, setName] = useState(table.name);
+  useEffect(() => setName(picked ? (picked.library_item ?? plain(picked.name)) : pickedRange ? pickedRange.name : table.name), [object]);
   const [note, setNote] = useState('');
+  // What a template of it keeps, read again as the table changes under the form.
+  const { summary } = useWorkspace();
+  const changed = revisionsOf(summary?.objects);
+  const [holds, setHolds] = useState<TemplateHolds | null>(null);
+  const [none, setNone] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    void templateHolds(table.id)
+      .then((h) => current && (setHolds(h), setNone(null)))
+      .catch((e) => current && (setHolds(null), setNone(String(e))));
+    return () => {
+      current = false;
+    };
+  }, [table.id, changed]);
   const [busy, setBusy] = useState(false);
   const write = async () => {
     setBusy(true);
@@ -285,7 +300,7 @@ function SaveToLibrary({ table, onDone }: { table: { id: string; name: string };
   return (
     <div className={FORM} data-slot="save-library-form">
       <Select className="h-6 w-56" aria-label="What to save" value={object} onChange={(e) => setObject(e.target.value)}>
-        <option value="">The whole recipe</option>
+        <option value="">The table as a template</option>
         {own.map((o) => (
           <option key={o.id} value={o.id}>
             {o.name} ({o.kind})
@@ -303,9 +318,20 @@ function SaveToLibrary({ table, onDone }: { table: { id: string; name: string };
       <span className="text-muted-foreground" data-slot="save-library-file">
         into {library ? fileName(library) : 'a library file to pick'}
       </span>
-      <PanelButton row variant="default" disabled={busy || !name.trim()} onClick={() => void write()} data-slot="save-library-make">
+      <PanelButton row variant="default" disabled={busy || !name.trim() || (!object && !holds)} onClick={() => void write()} data-slot="save-library-make">
         {busy ? 'Saving…' : 'Save to library'}
       </PanelButton>
+      {!object && none && <div className="basis-full text-muted-foreground">{none}</div>}
+      {!object && holds && (
+        <div className="basis-full" data-slot="save-library-holds" data-holds={holds.holds.length} data-left={holds.left.length}>
+          <div className="text-muted-foreground">Keeps {holds.holds.join('; ')}</div>
+          {holds.left.map((line) => (
+            <div key={line} className="text-warning">
+              Not kept: {line}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -358,9 +384,30 @@ export function useOwnObjects(table: string | null): OwnObject[] {
   return own;
 }
 
+const PART_WORDS: Record<TemplatePart, string> = { dataflow: 'Its dataflow', formulas: 'Formulas and measures', analysis: 'Ranges, views, charts and checks', scenarios: 'Scenarios' };
+
+/** The templates noted on a table (decision 0158), read again whenever anything moves. */
+function useTemplatesOn(table: string): TemplateAdded[] {
+  const { summary } = useWorkspace();
+  const [on, setOn] = useState<TemplateAdded[]>([]);
+  const changed = revisionsOf(summary?.objects);
+  useEffect(() => {
+    let current = true;
+    void objectsAttributes([table])
+      .then(([a]) => current && setOn(typeof a?.templates === 'string' ? (JSON.parse(a.templates) as TemplateAdded[]) : []))
+      .catch(() => current && setOn([]));
+    return () => {
+      current = false;
+    };
+  }, [table, changed]);
+  // One put on twice is there once, as it was last.
+  return on.filter((t, k) => !on.slice(k + 1).some((u) => u.item === t.item));
+}
+
 /**
  * Add from library (decision 5): an item, then its keys mapped to the table's levels or fields, each previewed (the rows
- * that come in, and those keyed by something this table hasn't, left out and listed), then added, one undo.
+ * that come in, and those keyed by something this table hasn't, left out and listed), then added, one undo. A template
+ * (decision 0158) has its parts ticked, and each field it reads matched to one of this table's.
  */
 export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; item?: string; onDone: (s: Said) => void }) {
   const { runRecord } = useWorkspace();
@@ -371,28 +418,34 @@ export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; 
     if (!item && items[0]) setItem(items[0].name);
   }, [items]);
   const [map, setMap] = useState<Record<string, string | null>>({});
-  useEffect(() => setMap({}), [item, table]);
+  // A template's parts not taken.
+  const [without, setWithout] = useState<TemplatePart[]>([]);
+  useEffect(() => (setMap({}), setWithout([])), [item, table]);
   const [preview, setPreview] = useState<AddPreview | null>(null);
+  const has = preview?.parts ?? [];
+  // None named is all of them; with every one unticked there's nothing to add.
+  const taken = without.length === 0 ? [] : has.filter((p) => !without.includes(p));
+  const nothing = without.length > 0 && taken.length === 0;
+  useEffect(() => setPreview(null), [library, item, table]);
   const [previewError, setPreviewError] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
-    setPreview(null);
     setPreviewError(null);
     if (library && item)
-      void libraryAddPreview(table, library, item, map)
+      void libraryAddPreview(table, library, item, map, taken)
         .then((p) => current && setPreview(p))
         .catch((e) => current && setPreviewError(String(e)));
     return () => {
       current = false;
     };
-  }, [library, item, table, JSON.stringify(map)]);
+  }, [library, item, table, JSON.stringify(map), without.join()]);
   const [busy, setBusy] = useState(false);
   const add = async () => {
     if (!library || !preview) return;
     setBusy(true);
     try {
-      const keys = Object.fromEntries(preview.keys.map((k) => [k.key, k.to]));
-      const reply = await runRecord('library.add', { table, library, item, map: keys });
+      const keys = Object.fromEntries([...preview.keys.map((k) => [k.key, k.to]), ...(preview.fields ?? []).map((f) => [f.name, f.to])]);
+      const reply = await runRecord('library.add', { table, library, item, map: keys, parts: taken });
       if (reply.error || !reply.record) throw new Error(reply.error ?? 'nothing added');
       onDone(ok(reply.record.messages.join(' ') || `${item} added`));
     } catch (e) {
@@ -422,10 +475,20 @@ export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; 
             ))}
           </Select>
         )}
-        {items.length === 0 && !error && <span className="text-muted-foreground">{fileName(library)} holds nothing yet: Save to library puts a table's recipe or one of its tables there.</span>}
+        {items.length === 0 && !error && <span className="text-muted-foreground">{fileName(library)} holds nothing yet: Save to library puts a table there as a template, or one of its parameter tables.</span>}
         {(error || previewError) && <span className="text-destructive">{error ?? previewError}</span>}
         {preview?.note && <span className="text-muted-foreground">{preview.note}</span>}
       </div>
+      {preview?.holds && <div className="mt-1 text-muted-foreground">Holds {preview.holds.join('; ')}</div>}
+      {has.length > 1 && (
+        <div className="mt-1 flex flex-wrap items-center gap-x-3" data-slot="add-library-parts">
+          {has.map((p) => (
+            <Check key={p} checked={!without.includes(p)} onChange={(on) => setWithout(on ? without.filter((w) => w !== p) : [...without, p])} label={PART_WORDS[p]}>
+              {PART_WORDS[p]}
+            </Check>
+          ))}
+        </div>
+      )}
       {preview && preview.keys.length > 0 && (
         <table className="mt-1 border-collapse" data-slot="add-library-keys">
           <thead>
@@ -453,17 +516,72 @@ export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; 
           </tbody>
         </table>
       )}
+      {preview?.fields && preview.fields.length > 0 && <FieldMatches preview={preview} onMatch={(name, to) => setMap({ ...map, [name]: to })} />}
       {preview && (
         <div className="mt-1 flex flex-wrap items-center gap-2">
-          <span data-slot="add-library-rows" data-in={preview.rows_in} data-left={preview.rows_left.length}>
-            {numbered(preview.rows_in, 'row comes', 'rows come')} in
-            {preview.rows_left.length > 0 && <span className="text-warning">, {preview.rows_left.length} left out: {preview.rows_left.join('; ')}</span>}
-          </span>
-          <PanelButton row variant="default" disabled={busy} onClick={() => void add()} data-slot="add-library-make">
+          {(preview.rows_in > 0 || preview.rows_left.length > 0 || !preview.holds) && (
+            <span data-slot="add-library-rows" data-in={preview.rows_in} data-left={preview.rows_left.length}>
+              {numbered(preview.rows_in, 'parameter row comes', 'parameter rows come')} in
+              {preview.rows_left.length > 0 && <span className="text-warning">, {preview.rows_left.length} left out: {preview.rows_left.join('; ')}</span>}
+            </span>
+          )}
+          <PanelButton row variant="default" disabled={busy || nothing} onClick={() => void add()} data-slot="add-library-make">
             {busy ? 'Adding…' : `Add ${preview.item} r${preview.revision}`}
           </PanelButton>
         </div>
       )}
+      <TemplatesOn table={table} library={library} onDone={onDone} />
+    </div>
+  );
+}
+
+/**
+ * A template's fields, each with the one of this table's it goes to (decision 0158): numbers to numbers, words to words. One
+ * with none is left as it's written, and what reads it says so.
+ */
+function FieldMatches({ preview, onMatch }: { preview: AddPreview; onMatch: (name: string, to: string | null) => void }) {
+  const fields = preview.fields ?? [];
+  const without = fields.filter((f) => !f.to).length;
+  return (
+    <div className="mt-1" data-slot="add-library-fields" data-fields={fields.length} data-without={without}>
+      <div className={without > 0 ? 'text-warning' : 'text-muted-foreground'}>{without > 0 ? `${numbered(without, 'field it reads isn’t', 'fields it reads aren’t')} matched to one of this table's` : `Every field it reads is matched to one of this table's`}</div>
+      <div className="max-h-56 overflow-auto">
+        <table className="border-collapse">
+          <thead>
+            <tr className="text-muted-foreground">
+              <th className="pr-3 text-left font-normal">Its field</th>
+              <th className="pr-3 text-left font-normal">This table's</th>
+              <th className="text-left font-normal">Read by</th>
+            </tr>
+          </thead>
+          <tbody>
+            {fields.map((f) => (
+              <tr key={f.name} data-field={f.name} data-to={f.to ?? ''}>
+                <td className="pr-3 whitespace-nowrap">
+                  {f.name}
+                  {f.unit && <span className="text-muted-foreground"> {f.unit}</span>}
+                </td>
+                <td className="pr-3">
+                  <Select className="h-6 w-56" aria-label={`The field for ${f.name}`} value={f.to ?? ''} onChange={(e) => onMatch(f.name, e.target.value || null)}>
+                    <option value="">None: left as it's written</option>
+                    {(preview.field_choices ?? [])
+                      .filter((c) => c.words === !!f.words || c.name === f.to)
+                      .map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name}
+                          {c.unit && ` (${c.unit})`}
+                        </option>
+                      ))}
+                  </Select>
+                </td>
+                <td className="max-w-64 truncate text-muted-foreground" title={f.read_by.join(', ')}>
+                  {f.read_by.join(', ')}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -495,8 +613,6 @@ export function OwnObjects({ table, own, shown, onShow }: { table: string; own: 
     setSaid(reply.error || !reply.record ? refused(reply.error ?? 'not updated') : ok(reply.record.messages.join(' ') || 'updated'));
     setUpdating(null);
   };
-  // The library has nothing this table hasn't: its revision the one taken and none of its rows changed since.
-  const nothing = !!changes && changes.from === changes.to && changes.library.length === 0 && changes.both.length === 0;
   return (
     <div className="shrink-0 border-b border-border px-2 py-1" data-slot="own-objects" data-table={table}>
       <div className="flex flex-wrap items-center gap-1">
@@ -518,26 +634,78 @@ export function OwnObjects({ table, own, shown, onShow }: { table: string; own: 
         ))}
       </div>
       <SaidLine said={said} oneLine slot="own-objects-said" />
-      {changes && (
-        <div className="mt-1 rounded border border-border p-1.5" data-slot="library-changes">
-          <div data-slot="library-changes-head" data-nothing={nothing ? 'yes' : 'no'}>
-            {nothing ? `${changes.item}: up to date with the library's revision ${changes.to}, nothing to take` : `${changes.item}: revision ${changes.from} to ${changes.to}`}
-          </div>
-          <Changed words="The library changed, taken" rows={changes.library} />
-          <Changed words="This table changed, kept" rows={changes.local} />
-          <Changed words="Both changed, kept as this table has them" rows={changes.both} tone="text-warning" />
-          <div className="mt-1 flex gap-2">
-            {!nothing && (
-              <PanelButton row variant="default" onClick={() => void update()} data-slot="library-update-make">
-                Take the library's
-              </PanelButton>
-            )}
-            <PanelButton row onClick={() => setUpdating(null)}>
-              {nothing ? 'Close' : 'Not now'}
-            </PanelButton>
-          </div>
-        </div>
-      )}
+      {changes && <LibraryChangesCard changes={changes} onTake={() => void update()} onClose={() => setUpdating(null)} />}
+    </div>
+  );
+}
+
+/** What Update from library would do, to one of a table's parameter tables or to a template on it, and the way to take it. */
+function LibraryChangesCard({ changes, onTake, onClose }: { changes: LibraryChanges; onTake: () => void; onClose: () => void }) {
+  // The library has nothing this table hasn't: its revision the one taken and nothing in it changed since.
+  const nothing = changes.from === changes.to && changes.library.length === 0 && changes.both.length === 0;
+  return (
+    <div className="mt-1 rounded border border-border p-1.5" data-slot="library-changes">
+      <div data-slot="library-changes-head" data-nothing={nothing ? 'yes' : 'no'}>
+        {nothing ? `${changes.item}: up to date with the library's revision ${changes.to}, nothing to take` : `${changes.item}: revision ${changes.from} to ${changes.to}`}
+      </div>
+      <Changed words="The library changed, taken" rows={changes.library} />
+      <Changed words="This table changed, kept" rows={changes.local} />
+      <Changed words="Both changed, kept as this table has them" rows={changes.both} tone="text-warning" />
+      {!nothing && <Changed words="Also" rows={changes.said ?? []} />}
+      <div className="mt-1 flex gap-2">
+        {!nothing && (
+          <PanelButton row variant="default" onClick={onTake} data-slot="library-update-make">
+            Take the library's
+          </PanelButton>
+        )}
+        <PanelButton row onClick={onClose}>
+          {nothing ? 'Close' : 'Not now'}
+        </PanelButton>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The templates put on a table (decision 0158), each with its revision, and Update…: what the library changed since taken,
+ * what was changed here kept.
+ */
+function TemplatesOn({ table, library, onDone }: { table: string; library: string; onDone: (s: Said) => void }) {
+  const { runRecord } = useWorkspace();
+  const templates = useTemplatesOn(table);
+  const [updating, setUpdating] = useState<string | null>(null);
+  const [changes, setChanges] = useState<LibraryChanges | null>(null);
+  useEffect(() => {
+    let current = true;
+    setChanges(null);
+    if (updating)
+      void libraryChanges(table, library, updating)
+        .then((c) => current && setChanges(c))
+        .catch((e) => current && (setUpdating(null), onDone(refused(String(e)))));
+    return () => {
+      current = false;
+    };
+  }, [updating, library, table]);
+  const take = async () => {
+    const reply = await runRecord('library.update', { object: table, library, item: updating });
+    setUpdating(null);
+    onDone(reply.error || !reply.record ? refused(reply.error ?? 'not updated') : ok(reply.record.messages.join(' ') || 'updated'));
+  };
+  if (templates.length === 0) return null;
+  return (
+    <div className="mt-1.5 border-t border-border pt-1.5" data-slot="templates-on">
+      <div className="flex flex-wrap items-center gap-x-3">
+        <span className="text-muted-foreground">On this table already</span>
+        {templates.map((t) => (
+          <span key={t.item} className="flex items-center gap-1.5" data-slot="template-on" data-name={t.item} data-revision={t.revision}>
+            {t.item} <span className="text-muted-foreground">r{t.revision}</span>
+            <TextButton onClick={() => setUpdating(updating === t.item ? null : t.item)} title={`What the library's latest ${t.item} changes here`} data-slot="template-update">
+              Update…
+            </TextButton>
+          </span>
+        ))}
+      </div>
+      {changes && <LibraryChangesCard changes={changes} onTake={() => void take()} onClose={() => setUpdating(null)} />}
     </div>
   );
 }
@@ -561,7 +729,7 @@ export function LibraryItemView({ name }: { name: string }) {
   const [table, setTable] = useState(tables[0]?.id ?? '');
   const [said, setSaid] = useState<Said | null>(null);
   if (!item) return <div className="p-3 text-muted-foreground">{error ?? `${library ? fileName(library) : 'The library'} has no ${name}.`}</div>;
-  const body = item.body as { kind: string; table?: { name?: string }; flow?: { name: string; tables: { name: string }[] }; tables?: { name: string }[]; levels?: string[] };
+  const body = item.body as { kind: LibraryItem['body']['kind']; table?: { name?: string }; flow?: { name: string; tables: { name: string }[] }; tables?: { name: string }[]; levels?: string[] };
   const holds = [
     body.flow && `the dataflow ${body.flow.name}`,
     ...(body.flow?.tables ?? []).map((t) => `${t.name}`),
@@ -577,7 +745,7 @@ export function LibraryItemView({ name }: { name: string }) {
           </span>
         </div>
         {item.note && <div className="mt-0.5">{item.note}</div>}
-        {holds.length > 0 && <div className="mt-0.5 text-muted-foreground">Holds {holds.join(', ')}</div>}
+        {body.kind !== 'recipe' && holds.length > 0 && <div className="mt-0.5 text-muted-foreground">Holds {holds.join(', ')}</div>}
         {body.levels && body.levels.length > 0 && <div className="mt-0.5 text-muted-foreground">Expects levels {body.levels.join(', ')}</div>}
       </div>
       <div className="flex items-center gap-2 px-3 pt-2">

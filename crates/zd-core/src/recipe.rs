@@ -144,8 +144,16 @@ pub fn repoint_table(table: &mut Table, map: &BTreeMap<ObjectId, ObjectId>) {
         }
     }
     for c in &mut table.calculated {
-        c.parameters.iter_mut().for_each(at);
-        c.lookups.iter_mut().for_each(at);
+        repoint_formula(c, map);
+    }
+}
+
+/// Points what a formula reads at new ids where `map` names them.
+pub fn repoint_formula(c: &mut crate::CalculatedColumn, map: &BTreeMap<ObjectId, ObjectId>) {
+    for id in c.parameters.iter_mut().chain(&mut c.lookups).chain(&mut c.scripts) {
+        if let Some(n) = map.get(id) {
+            *id = *n;
+        }
     }
 }
 
@@ -191,30 +199,118 @@ pub enum LibraryBody {
     ParameterTable { table: ParameterTable },
     /// A dataflow with what it reads, by name, since ids differ from project to project: its parameter tables and
     /// lookups, its add-ons, and the scripts it loads.
-    Dataflow { flow: LibraryFlow },
-    /// A whole recipe: the dataflow, the parameter tables the table's setup reads in order, the levels it expects, and
-    /// the table's ranges (0113), their words naming other ranges by name, since ids differ from table to table; and
-    /// its views and charts (0117, workstream 3), their words naming ranges by name the same way.
-    Recipe {
-        flow: LibraryFlow,
-        tables: Vec<NamedTable>,
-        levels: Vec<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        ranges: Vec<crate::Range>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        views: Vec<crate::TableView>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        charts: Vec<crate::TableChart>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        checks: Vec<crate::TableCheck>,
-    },
+    Dataflow { flow: Box<LibraryFlow> },
+    /// A template: all a table is worked out and scheduled by. Its kind in the file is the one it had when it held only a
+    /// table's recipe.
+    Recipe(Box<Template>),
     /// A range (0113): its words, other ranges named by name, or the nodes it picked.
     Range { range: crate::Range },
+}
+
+/// A table's setup kept to add to another project (decision 0158): its dataflow and the parameter tables its setup reads in
+/// order, its ranges, views, charts and checks, its formulas and measures, the tables they look up, and its scenarios. Nothing
+/// in it is the table's own data. Ids differ from project to project, so what one names is found again by what it stood for.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Template {
+    /// None for a table with no reserves dataflow: one read from a CSV or typed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<LibraryFlow>,
+    #[serde(default)]
+    pub tables: Vec<NamedTable>,
+    /// The levels of the table it was saved from, top down.
+    #[serde(default)]
+    pub levels: Vec<String>,
+    /// Its ranges (0113), their words naming other ranges by name, as its views, charts and checks do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<crate::Range>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<crate::TableView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub charts: Vec<crate::TableChart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<crate::TableCheck>,
+    /// The table's formulas, its measures among them, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formulas: Vec<crate::CalculatedColumn>,
+    /// What its formulas and scenarios read beside the table, each by the id they have for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<Held>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenarios: Vec<LibraryScenario>,
+    /// The name of everything it has an id for, as it was where it was saved.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub called: BTreeMap<ObjectId, String>,
+    /// The fields and levels of its table that it reads and doesn't make itself, to be matched to another table's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<FieldNeeded>,
+    /// The table it was saved from, which its formulas and scenarios name as their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<(ObjectId, String)>,
+}
+
+/// A table or a script a template reads, by name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Held {
+    pub id: ObjectId,
+    pub name: String,
+    #[serde(rename = "as")]
+    pub held_as: HeldAs,
+    pub what: HeldBody,
+}
+
+/// How a template reads what it holds, which says what's done where the project has one of its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldAs {
+    /// Looked up by its name, as the project's prices are: the project's own is read where it has one.
+    ByName,
+    /// The table's own, read through `p`: always made for it.
+    Own,
+    /// A calendar, downtime or washability its scenarios read: the project's where it's the same, else made beside it.
+    Input,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldBody {
+    ParameterTable(ParameterTable),
+    Table(Box<Table>),
+    Script(Script),
+}
+
+/// A scenario in a template: its settings, and each table of its own by its part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LibraryScenario {
+    pub id: ObjectId,
+    pub name: String,
+    /// Its inputs' ids are those of what the template holds; its own tables are in `parts`.
+    pub schedule: crate::Schedule,
+    pub parts: BTreeMap<String, Table>,
+}
+
+/// A field or a level a template reads, and what reads it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldNeeded {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// Words, as a level or a material is, rather than numbers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words: bool,
+    /// Its dataflow writes it, so a table that takes the dataflow has it once it's run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub made: bool,
+    /// What reads it, in words: `margin`, `LOM rates`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_by: Vec<String>,
 }
 
 /// A parameter table and its name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NamedTable {
+    /// The id it had where it was saved, for what else names it; none in an older file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<ObjectId>,
     pub name: String,
     pub table: ParameterTable,
 }
@@ -255,7 +351,7 @@ impl LibraryItem {
         match self.body {
             LibraryBody::ParameterTable { .. } => "parameter table",
             LibraryBody::Dataflow { .. } => "dataflow",
-            LibraryBody::Recipe { .. } => "recipe",
+            LibraryBody::Recipe(_) => "template",
             LibraryBody::Range { .. } => "range",
         }
     }

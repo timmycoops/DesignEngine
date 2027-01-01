@@ -236,11 +236,27 @@ impl PySession {
         zd_commands::builtin::library_save(self.inner.project(), library, object_id(table)?, object, name, note).map_err(CommandError::new_err)
     }
 
-    /// What Update from library would do to one of a table's parameter tables (decision 6): the library's changes
-    /// since the revision it came from, the table's own, and rows both changed.
-    fn library_changes(&self, py: Python<'_>, object: &str, library: &str) -> PyResult<Py<PyAny>> {
+    /// What saving a table as a template would keep, and what it wouldn't (0158), each a list of lines.
+    fn template_holds(&self, py: Python<'_>, table: &str) -> PyResult<Py<PyAny>> {
+        let holds = zd_commands::builtin::template_holds(self.inner.project(), object_id(table)?).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(holds).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
+    /// What Add from library would do (0111, 0158): each key and field the item reads and where it goes on the table, `map` first
+    /// and then by name, what it may go to, and the parts a template has.
+    #[pyo3(signature = (table, library, item, map=None))]
+    fn library_add_preview(&self, py: Python<'_>, table: &str, library: &str, item: &str, map: Option<std::collections::BTreeMap<String, Option<String>>>) -> PyResult<Py<PyAny>> {
         let lib = zd_commands::builtin::read_library(library).map_err(|e| ProjectError::new_err(e.to_string()))?;
-        let (changes, _) = zd_commands::builtin::library_changes(self.inner.project(), object_id(object)?, &lib).map_err(CommandError::new_err)?;
+        let preview = zd_commands::builtin::library_add_preview(self.inner.project(), object_id(table)?, &lib, item, None, &map.unwrap_or_default(), &[]).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(preview).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
+    /// What Update from library would do to one of a table's parameter tables (decision 6), or to a template put on a table (0158;
+    /// `item` where it has several): the library's changes since the revision it came from, the table's own, and what both changed.
+    #[pyo3(signature = (object, library, item=None))]
+    fn library_changes(&self, py: Python<'_>, object: &str, library: &str, item: Option<&str>) -> PyResult<Py<PyAny>> {
+        let lib = zd_commands::builtin::read_library(library).map_err(|e| ProjectError::new_err(e.to_string()))?;
+        let (changes, _) = zd_commands::builtin::library_changes(self.inner.project(), object_id(object)?, item, &lib).map_err(CommandError::new_err)?;
         to_py(py, &serde_json::to_value(changes).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 

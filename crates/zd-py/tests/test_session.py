@@ -351,6 +351,30 @@ def a_table_owns_its_recipe_and_the_library_keeps_it(tmp):
     assert s.table_compare(table, table) == {"recipe": [], "totals": []}
 
 
+def a_template_holds_formulas_and_goes_on_other_names(tmp):
+    """Table calculations plan, TC7 (0158): a table's formula and measure saved as a template, its fields matched to another
+    table's, the same numbers; then the library's next revision taken. 720,000 BCM over 288,000 t is 2.5."""
+    s = zd.Session()
+    first = s.run("table.import", name="Pits", csv="pit,waste (bcm),coal (t)\nNorth,480000,96000\nSouth,240000,192000\n")["outputs"][0]["id"]
+    s.run("table.calculate", table=first, column={"name": "sales", "unit": "$", "script": "row.coal * 100", "rule": {"by": "sum"}})
+    s.run("table.calculate", table=first, column={"name": "ratio", "script": "row.waste / row.coal", "rule": {"by": "from_inputs"}, "measure": True})
+    assert s.template_holds(first) == {"holds": ["1 formula, 1 measure"], "left": []}, s.template_holds(first)
+    library = os.path.join(tmp, "templates.zdlib")
+    assert s.library_save(library, first, "Pit sums") == 1
+    other = s.run("table.import", name="Others", csv="pit,Overburden (bcm),ROM coal (t)\nNorth,480000,96000\nSouth,240000,192000\n")["outputs"][0]["id"]
+    asked = s.library_add_preview(other, library, "Pit sums")
+    assert [(f["name"], f["to"]) for f in asked["fields"]] == [("waste", None), ("coal", None)], asked
+    s.run("library.add", table=other, library=library, item="Pit sums", map={"waste": "Overburden", "coal": "ROM coal"})
+    total = lambda: s.table_grid(other, {"group": ["pit"], "columns": ["sales", "ratio"]})["rows"][0]["cells"]
+    assert total() == [28_800_000, 2.5], total()
+    s.run("table.calculate", table=first, column={"name": "sales", "unit": "$", "script": "row.coal * 110", "rule": {"by": "sum"}})
+    assert s.library_save(library, first, "Pit sums") == 2
+    changes = s.library_changes(other, library)
+    assert (changes["library"], changes["local"], changes["both"]) == (["the formula sales changed"], [], []), changes
+    s.run("library.update", object=other, library=library)
+    assert abs(total()[0] - 31_680_000) < 1e-3 and total()[1] == 2.5, total()
+
+
 def a_table_keeps_its_charts():
     """Build a table plan, workstream 3a: a chart saved on a table and worked out in the engine, its ash weighted by
     tonnes (10 % on 100 t and 20 % on 300 t is 17.5 %, not 15 %), against the Grid's own group."""
@@ -951,6 +975,7 @@ def main():
         the_gate_open_list_run_read(tmp, original)
         a_table_keeps_its_levels_and_fields(tmp)
         a_table_owns_its_recipe_and_the_library_keeps_it(tmp)
+        a_template_holds_formulas_and_goes_on_other_names(tmp)
         a_table_writes_its_own_report(tmp)
     a_workflow_is_captured_and_run_again()
     several_strings_are_one_run()

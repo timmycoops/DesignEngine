@@ -3373,8 +3373,35 @@ export interface LibraryItem {
   saved?: string;
   body: { kind: 'parameter_table' | 'dataflow' | 'recipe' } & Record<string, unknown>;
 }
-/** What a library item is, in words: as the engine's `LibraryItem::kind`. */
-export const libraryKind = (i: LibraryItem) => (i.body.kind === 'parameter_table' ? 'parameter table' : i.body.kind);
+/** What a library item is, in words: as the engine's `LibraryItem::kind`. A template is written in the file as `recipe`, as it
+ * was before it held formulas and scenarios (decision 0158). */
+export const libraryKind = (i: LibraryItem) => (i.body.kind === 'parameter_table' ? 'parameter table' : i.body.kind === 'recipe' ? 'template' : i.body.kind);
+/** A part of a template that can be taken without the others (decision 0158). */
+export type TemplatePart = 'dataflow' | 'formulas' | 'analysis' | 'scenarios';
+/** What a field a template reads may be matched to on a table: a level or a column. */
+export interface FieldChoice {
+  name: string;
+  unit: string;
+  words: boolean;
+}
+/** A field a template reads, what reads it, and where it goes on the table: none is left as it's written. */
+export interface FieldMatch {
+  name: string;
+  unit?: string;
+  words?: boolean;
+  read_by: string[];
+  to: string | null;
+}
+/** A template noted on the table it was put on, in its `templates` attribute: for the library's next revision of it. */
+export interface TemplateAdded {
+  item: string;
+  revision: number;
+}
+/** What saving a table as a template would keep, and what it wouldn't, a line each. */
+export interface TemplateHolds {
+  holds: string[];
+  left: string[];
+}
 /** Add from library previewed (decision 5): each key and where it goes, what it could go to, the rows in and left out. */
 export interface AddPreview {
   item: string;
@@ -3385,8 +3412,14 @@ export interface AddPreview {
   choices: string[];
   rows_in: number;
   rows_left: string[];
+  /** A template's: what it holds, the parts it has to take, and its fields with what each may go to (decision 0158). */
+  holds?: string[];
+  parts?: TemplatePart[];
+  fields?: FieldMatch[];
+  field_choices?: FieldChoice[];
 }
-/** What Update from library would do (decision 6): rows the library changed, the table changed, and both. */
+/** What Update from library would do (decision 6): rows the library changed, the table changed, and both. For a template
+ * (decision 0158), its formulas, views, charts, checks and scenarios' tables, and what there is to say of taking it. */
 export interface LibraryChanges {
   item: string;
   from: number;
@@ -3394,6 +3427,7 @@ export interface LibraryChanges {
   library: string[];
   local: string[];
   both: string[];
+  said?: string[];
 }
 /** Two tables compared (decision 8): the recipe's differences, then the totals that differ. */
 export interface TableComparison {
@@ -3411,10 +3445,14 @@ export interface OwnObject {
 }
 /** A library file's items, the latest of each; an empty list for a file not made yet. */
 export const libraryItems = (library: string) => invoke<LibraryItem[]>('library_items', { library });
-export const libraryAddPreview = (table: string, library: string, item: string, map: Record<string, string | null>) => invoke<AddPreview>('library_add_preview', { table, library, item, map });
-/** Save to library (decision 7): one of the table's objects, or with none its whole recipe; the revision written. */
+/** Add from library previewed; `parts` those of a template to take, all of them where it's empty. */
+export const libraryAddPreview = (table: string, library: string, item: string, map: Record<string, string | null>, parts: TemplatePart[]) => invoke<AddPreview>('library_add_preview', { table, library, item, map, parts });
+/** What saving a table as a template would keep, and what it wouldn't; refused where it has nothing to keep. */
+export const templateHolds = (table: string) => invoke<TemplateHolds>('template_holds', { table });
+/** Save to library (decision 7): one of the table's objects, or with none the table as a template; the revision written. */
 export const librarySave = (library: string, table: string, object: string | null, name: string, note: string) => invoke<number>('library_save', { library, table, object, name, note });
-export const libraryChanges = (object: string, library: string) => invoke<LibraryChanges>('library_changes', { object, library });
+/** One of a table's parameter tables against the library, or a table's template, named by `item`. */
+export const libraryChanges = (object: string, library: string, item: string | null = null) => invoke<LibraryChanges>('library_changes', { object, item, library });
 export const tableCompare = (a: string, b: string) => invoke<TableComparison>('table_compare', { a, b });
 export const tableRecipe = (table: string) => invoke<OwnObject[]>('table_recipe', { table });
 /** One of a table's ranges (decision 0113): a named filter by its words or the nodes picked, what it holds now. */

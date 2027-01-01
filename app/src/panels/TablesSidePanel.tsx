@@ -3,7 +3,7 @@ import { BookOpen, PictureInPicture2, Plus, SquareArrowOutUpRight } from 'lucide
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ObjectMenu, PanelButton, refused, SAID_CLASS, type Said, SaidLine } from '@/design-system/kit';
 import { cn } from 'cn';
-import { type CaseHeadline, type ObjectSummary, setTableTabs, type TableListed, tablesList, tableTabs } from '@/bridge';
+import { type CaseHeadline, libraryKind, type ObjectSummary, setTableTabs, type TableListed, tablesList, tableTabs } from '@/bridge';
 import { useWorkspace } from '@/workspace/context';
 import { FrameTools, FrameTop } from '@/workspace/Frame';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
@@ -239,7 +239,7 @@ function HomeTab() {
   const { summary } = useWorkspace();
   const home = useSyncExternalStore(onItem, homeNow);
   const library = useLibraryItems();
-  const libraryList = useMemo(() => libraryRows(summary?.objects ?? [], library.items.map((i) => ({ name: i.name, kind: i.body.kind === 'parameter_table' ? 'parameter table' : i.body.kind, revision: i.revision }))), [summary, library.items]);
+  const libraryList = useMemo(() => libraryRows(summary?.objects ?? [], library.items.map((i) => ({ name: i.name, kind: libraryKind(i), revision: i.revision }))), [summary, library.items]);
   const byId = new Map((summary?.objects ?? []).map((o) => [o.id, o]));
   const shows = home.section;
   const id = shows === 'dataflows' ? (home.id && (home.id === NEW_SCRIPT || libraryList.some((r) => r.id === home.id)) ? home.id : (libraryList[0]?.id ?? null)) : home.id;
@@ -455,7 +455,7 @@ function TablesHome() {
       <HomeFrame
         start={<span className="px-1 font-semibold">Tables</span>}
         end={
-          <RibbonButton icon={<BookOpen />} onClick={() => openItem('dataflows')} title="Standard parameter tables, dataflows and recipes to add to a table; the project's own not yet a table's; and the scripts formulas load" slot="library-open">
+          <RibbonButton icon={<BookOpen />} onClick={() => openItem('dataflows')} title="Templates, standard parameter tables and dataflows to add to a table; the project's own not yet a table's; and the scripts formulas load" slot="library-open">
             Library
           </RibbonButton>
         }
