@@ -11,7 +11,7 @@ import { amountsAxis, escaped, inkAt, namesAxis, tipAt } from '@/design-system/c
 import { BarRows, Card, Figure, PanelButton, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
 import { showBlendSheet } from '@/workspace/blendSheet';
-import { openItem } from '@/workspace/tablesSide';
+import { useOpenTable } from '@/workspace/useOpenTable';
 import { numberCell, saidCell } from './caseSums';
 import { alike, Box, FEED_COLUMNS, partOf, PeriodChart, PRODUCT_COLUMNS, STOCKPILE_COLUMNS, Swatch, TD, TDN, TH, THN, useColours, wide } from './blendKit';
 import { balanceOf, type BalanceRow, groupsOf, HELD_WORDS, leadWords, overRoom, overWords, pileGiven, type PileKind, pilesLead, pilesOf, type PileSum, removeRow, setPile, setTrains, shutWords, strayPiles, trainsOf } from './runSums';
@@ -323,6 +323,7 @@ function PileChart({ blend, pile, colour, colours, swatch }: { blend: BlendView;
 
 /** `plant` is what's said, and offered, with no plant or no feed rate: nothing waits without one. */
 export function StockpilesSheet({ view, blend, held, edit, plant }: { view: ScheduleSetupView; blend: BlendView | null; held: BlendHeld; edit: PathEdit; plant: ReactNode }) {
+  const openTable = useOpenTable();
   const [root, colours] = useColours();
   const t = partOf(view, 'stockpiles');
   const rows = useMemo(() => (t ? wide(t, STOCKPILE_COLUMNS) : null), [t]);
@@ -462,7 +463,7 @@ export function StockpilesSheet({ view, blend, held, edit, plant }: { view: Sche
       {ran && <Makes blend={ran} colours={colours} />}
       {t && (
         <p>
-          <TextButton onClick={() => openItem('case', t.id)} title="Its rows in a tab of its own on the Tables side">
+          <TextButton onClick={() => openTable(t.id)} title="Its rows in a tab of its own on the Tables side">
             <SquareArrowOutUpRight className="size-3" /> Open {t.name} on Tables
           </TextButton>
         </p>

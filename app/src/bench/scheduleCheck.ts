@@ -1342,6 +1342,16 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const opened = await until(() => (itemNow().section === 'case' ? itemNow().id : null));
   expect('Output opens its table in a tab of its own on the Tables side', !!opened && sideNow() === 'tables', { side: sideNow() });
   await picture?.('schedule-7-output');
+  // The Processes page's Open in a tab, and a table's Open on Scenario: the Tables side to the front for each.
+  const openedFrom: Record<string, boolean> = {};
+  for (const [part, press] of [['processes', () => q('[data-slot="processes-open"]')], ['settings', () => [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-part"][data-part="processes"] button')].find((b) => b.textContent?.trim() === 'Open')]] as const) {
+    openSchedule(pickedSchedule());
+    focusPart(pickedSchedule(), part);
+    await until(() => sideNow() === 'schedule');
+    (await until(press, 5000))?.click();
+    openedFrom[part] = !!(await until(() => sideNow() === 'tables', 5000));
+  }
+  expect('Processes and Scenario open a table on the Tables side', openedFrom.processes && openedFrom.settings, openedFrom);
 
   // Saved and opened again: the schedule there, still ready.
   const saved = await saveProject(path);
