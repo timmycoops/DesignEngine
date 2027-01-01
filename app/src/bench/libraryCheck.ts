@@ -4,10 +4,11 @@
 // opened on its grid, then its Parameters and its Recipe; one of its parameter tables saved to a library file beside the
 // project; added to the other table, its keys mapped and its rows previewed; Update from library opened; Base copied and
 // compared with the copy; + New table built and run (0117, 2a-2c); then its tabs (2d): a tab a table, each as it was
-// left, two side by side following one pick, and kept with the project. With `--pictures <folder>`, the window at each
+// left, two side by side following one pick, and kept with the project; then a table with formulas and a scenario saved as
+// a template, put on a table with other names and brought up to its next revision (decision 0158). With `--pictures <folder>`, the window at each
 // stage. Prints counts and names only.
 import type { DockviewApi } from 'dockview-react';
-import { objectDetails, openProject, type ProjectSummary, reservesSolids, saveProject, tableRecipe, tableTabs, undo, undoMark, writePicture } from '../bridge';
+import { objectDetails, openProject, projectSummary, type ProjectSummary, reservesSolids, runCommand, saveProject, scheduleResults, tableGrid, tableRecipe, tableTabs, undo, undoMark, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { libraryFile, setLibraryFile } from '../workspace/libraryFile';
 import { tabOf, tablesDock } from '../panels/tableTabs';
@@ -278,6 +279,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   expect('Run runs Interrogate and reads its solids again, one undo', ran === 'Ran Haul by strip: Interrogate and reading its solids, one undo.' && (await undoMark()) === undos + 1, { said: ran?.slice(0, 160), undos: (await undoMark()) - undos });
   await picture?.('library-10-ran');
   await checkTabs(path, base.id, other.id, show, expect, picture);
+  await checkTemplate(show, expect, picture);
   return { ...results, failures };
 }
 
@@ -348,6 +350,118 @@ async function checkTabs(path: string, base: string, other: string, show: Show, 
   const same = !!back && [...back].sort().join() === [...before].sort().join();
   expect('reopened, the project lays its tabs out as they were: the same tables, side by side', same && groups >= 2, { tabs: back?.length ?? 0, was: before.length, groups });
   await picture?.('library-12-reopened');
+}
+
+/**
+ * A template (decision 0158): two pits with a formula, a measure and a scenario, saved from Share; put on a table whose fields have
+ * other names, each matched in the form; the same numbers, and the same scenario; then changed where it came from and here,
+ * and brought up to the next revision. Waste over coal is 720,000 / 288,000 = 2.5; coal at 100 $/t is $28.8 M.
+ */
+async function checkTemplate(show: Show, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
+  const made = async (name: string, csv: string) => (await runCommand('table.import', { name, csv })).record.outputs[0].id;
+  const levels = (table: string, names: string[]) => runCommand('table.levels', { table, levels: names.map((name) => ({ name })) });
+  const from = await made('Two pits', 'Pit,Strip,Block,waste (bcm),coal (t)\nNorth,S1,B1,480000,96000\nSouth,S1,B1,240000,192000\n');
+  await levels(from, ['Pit', 'Strip', 'Block']);
+  const scenario = (
+    await runCommand('schedule.new', {
+      name: 'Two pits plan',
+      table: from,
+      processes: await made('T processes', 'process,field,order,digs\nPrestrip,waste,1,yes\nCoal dig,coal,2,yes\n'),
+      rates: await made('T rates', 'unit,process,where,rate\nEX1,Prestrip,,1000\nLD1,Coal dig,,400\n'),
+      equipment: await made('T equipment', 'unit,calendar\nEX1,Site\nLD1,Site\n'),
+      calendars: await made('T calendars', 'calendar,from,hours\nSite,2027-06-16,24\n'),
+    })
+  ).record.outputs.find((o) => o.name === 'Two pits plan')?.id;
+  const calc = (table: string, name: string, script: string, measure: boolean) => runCommand('table.calculate', { table, column: { name, unit: measure ? 'BCM/t' : '$', script, rule: { by: measure ? 'from_inputs' : 'sum' }, measure } });
+  await calc(from, 'sales', 'row.coal * 100', false);
+  await calc(from, 'ratio', 'row.waste / row.coal', true);
+  const to = await made('Other pits', 'Area,Strip,Block,Overburden (bcm),ROM coal (t)\nNorth,S1,B1,480000,96000\nSouth,S1,B1,240000,192000\n');
+  await levels(to, ['Area', 'Strip', 'Block']);
+  await show(await projectSummary());
+  await wait(500);
+
+  // Said before it's saved: what it keeps.
+  (await until(() => row('case', 'Two pits'), 15_000))?.click();
+  await until(() => q('[data-slot="table-bar"]')?.dataset.table === from, 15_000);
+  const save = async () => {
+    await ribbon('share');
+    (await until(() => tablePart(from, '[data-slot="table-save"]'), 10_000))?.click();
+    const holds = await until(() => q('[data-slot="save-library-holds"]'), 10_000);
+    const words = holds?.textContent ?? '';
+    await typeIn('Its name in the library: a new name, or one there already for its next revision', 'Two pits plan');
+    q('[data-slot="save-library-make"]')?.click();
+    const line = await until(() => [...document.querySelectorAll('[data-slot="table-said"]')].map((e) => e.textContent ?? '').find((t) => /Two pits plan saved to .* revision \d+/.test(t)), 15_000);
+    return { words, revision: Number(/revision (\d+)/.exec(line ?? '')?.[1] ?? 0) };
+  };
+  await ribbon('share');
+  (await until(() => tablePart(from, '[data-slot="table-save"]'), 10_000))?.click();
+  await until(() => q('[data-slot="save-library-holds"]'), 10_000);
+  await picture?.('library-13-save-template');
+  (await until(() => tablePart(from, '[data-slot="table-save"]'), 10_000))?.click();
+  await wait(200);
+  const first = await save();
+  expect('Save to library says what a template of the table keeps, its formula, measure and scenario, and saves it', first.words.includes('1 formula, 1 measure') && first.words.includes('the scenario Two pits plan') && first.revision > 0, { words: first.words.slice(0, 200), revision: first.revision });
+
+  // Put on the other table: what isn't there by name asked, and matched.
+  (await until(() => row('case', 'Other pits'), 15_000))?.click();
+  await until(() => q('[data-slot="table-bar"]')?.dataset.table === to, 15_000);
+  await ribbon('share');
+  (await until(() => tablePart(to, '[data-slot="table-add"]'), 10_000))?.click();
+  pick(await until(() => q<HTMLSelectElement>('select[aria-label="The library item"]')), 'Two pits plan');
+  const fields = await until(() => q('[data-slot="add-library-fields"]'), 15_000);
+  const asked = [...document.querySelectorAll<HTMLElement>('[data-slot="add-library-fields"] [data-field]')].map((r) => `${r.dataset.field}=${r.dataset.to}`);
+  const parts = q('[data-slot="add-library-parts"]')?.textContent?.trim();
+  for (const [field, here] of [['waste', 'Overburden'], ['coal', 'ROM coal']]) {
+    pick(q<HTMLSelectElement>(`select[aria-label="The field for ${field}"]`), here);
+    await until(() => q(`[data-slot="add-library-fields"] [data-field="${field}"]`)?.dataset.to === here, 10_000);
+  }
+  const without = q('[data-slot="add-library-fields"]')?.dataset.without;
+  expect('Add from library asks where each field it reads goes, numbers to numbers, and takes the matches', !!fields && without === '0' && parts === 'Formulas and measuresScenarios', { asked, without, parts });
+  await picture?.('library-14-add-template');
+  const undos = await undoMark();
+  q('[data-slot="add-library-make"]')?.click();
+  const grid = async (columns: string[]) => {
+    const g = await tableGrid({ of: 'table', table: to }, { group: ['Area'], open: [], columns });
+    return g.rows[0]?.cells ?? [];
+  };
+  const on = await until(() => [...document.querySelectorAll('[data-slot="table-said"]')].map((e) => e.textContent ?? '').find((t) => t.includes('added 1 formula, 1 measure')), 30_000);
+  const numbers = on ? await grid(['sales', 'ratio']) : [];
+  expect('the other table has the same numbers from its own fields, one undo', JSON.stringify(numbers) === JSON.stringify([28_800_000, 2.5]) && (await undoMark()) === undos + 1, { numbers, said: on?.slice(0, 260) });
+
+  // Its scenario, run: done when the first one's is.
+  const copy = (await projectSummary()).objects.find((o) => o.kind === 'schedule' && o.name === 'Two pits plan 2');
+  const ends: (string | undefined)[] = [];
+  for (const s of [scenario, copy?.id]) {
+    if (!s) continue;
+    await runCommand('schedule.run', { schedule: s });
+    ends.push((await scheduleResults(s))?.end);
+  }
+  expect('its scenario came with it, named as the next, and finishes when the first does', ends.length === 2 && !!ends[0] && ends[0] === ends[1], ends);
+
+  // The first changed and saved again; this one changed too: the library's taken, its own kept.
+  await calc(from, 'sales', 'row.coal * 110', false);
+  await calc(from, 'dig_cost', 'row.waste * 7', false);
+  await calc(to, 'ratio', 'row["Overburden"] * 1.1 / row["ROM coal"]', true);
+  await show(await projectSummary());
+  (await until(() => row('case', 'Two pits'), 15_000))?.click();
+  await until(() => q('[data-slot="table-bar"]')?.dataset.table === from, 15_000);
+  const second = await save();
+  (await until(() => row('case', 'Other pits'), 15_000))?.click();
+  await until(() => q('[data-slot="table-bar"]')?.dataset.table === to, 15_000);
+  await ribbon('share');
+  (await until(() => tablePart(to, '[data-slot="table-add"]'), 10_000))?.click();
+  (await until(() => q('[data-slot="template-on"][data-name="Two pits plan"] [data-slot="template-update"]'), 15_000))?.click();
+  const changes = await until(() => q('[data-slot="library-changes"]'), 15_000);
+  const words = changes?.textContent ?? '';
+  await picture?.('library-15-update-template');
+  q('[data-slot="library-update-make"]')?.click();
+  await until(() => [...document.querySelectorAll('[data-slot="table-said"]')].some((e) => e.textContent?.includes(`to ${second.revision}, `)), 15_000);
+  const now = await grid(['sales', 'dig_cost', 'ratio']);
+  expect(
+    'Update from library takes what the template changed and keeps what this table changed',
+    words.includes('the formula sales changed') && words.includes('the formula dig_cost added') && words.includes('This table changed, kept: the formula ratio') && !words.includes('Also') && Math.abs(Number(now[0]) - 31_680_000) < 1e-3 && now[1] === 5_040_000 && Math.abs(Number(now[2]) - 2.75) < 1e-9,
+    { words: words.slice(0, 260), now },
+  );
 }
 
 /**

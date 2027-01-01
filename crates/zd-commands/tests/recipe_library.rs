@@ -223,7 +223,7 @@ fn add_from_library_maps_keys_and_lists_the_rows_it_cannot_map() {
     // rows listed as left out; nothing changed.
     let revision = s.project().object(a).unwrap().revision;
     let unmapped: BTreeMap<String, Option<String>> = [("ply".to_string(), None)].into();
-    let preview = library_add_preview(s.project(), a, &lib, "Site mining factors", None, &unmapped).unwrap();
+    let preview = library_add_preview(s.project(), a, &lib, "Site mining factors", None, &unmapped, &[]).unwrap();
     assert_eq!((preview.revision, preview.kind.as_str(), preview.rows_in), (1, "parameter table", 10));
     assert_eq!(preview.rows_left, vec!["ply=L2a".to_string(), "ply=L2b".to_string()]);
     assert_eq!(preview.keys.iter().map(|k| (k.key.as_str(), k.to.as_deref())).collect::<Vec<_>>(), vec![("strip", Some("strip")), ("seam", Some("seam")), ("ply", None)]);
@@ -275,7 +275,7 @@ fn update_from_library_takes_the_library_rows_and_keeps_the_table_s_own() {
     let name = s.project().object(copy).unwrap().name.clone();
     s.run("parameters.save", json!({ "table": copy, "name": name, "csv": "when seam,roof loss (m)\nU,0.10\nL,0.07\nOB,0\n" })).unwrap();
 
-    let (changes, _) = library_changes(s.project(), copy, &zd_io::read_library(&lib_path).unwrap()).unwrap();
+    let (changes, _) = library_changes(s.project(), copy, None, &zd_io::read_library(&lib_path).unwrap()).unwrap();
     assert_eq!((changes.from, changes.to), (1, 2));
     assert_eq!(changes.library, vec!["seam=U changed"]);
     assert_eq!(changes.local, vec!["seam=L"]);
@@ -327,15 +327,63 @@ fn a_recipe_saved_to_the_library_and_added_to_another_table_runs_the_same() {
     assert_eq!(library_save(s.project(), &lib_path, a, None, "Coal reserves", "the site's").unwrap(), 1);
     assert_eq!(library_save(s.project(), &lib_path, a, None, "Coal reserves", "again").unwrap(), 2, "the next revision");
     let lib = zd_io::read_library(&lib_path).unwrap();
-    let LibraryBody::Recipe { flow, levels, .. } = &lib.item("Coal reserves", None).unwrap().body else { panic!("a recipe") };
+    let LibraryBody::Recipe(t) = &lib.item("Coal reserves", None).unwrap().body else { panic!("a template") };
+    let (flow, levels) = (t.flow.as_ref().unwrap(), &t.levels);
     assert_eq!(flow.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["assumptions"], "named without the table");
     assert!(levels.contains(&"strip".to_string()));
     let before = numbers(&table(&s, b));
     let record = s.run("library.add", json!({ "table": b, "library": lib_path, "item": "Coal reserves" })).unwrap();
-    assert!(said(&record).contains("Coal reserves rev 2 added as its recipe"), "{}", said(&record));
+    assert!(said(&record).contains("Coal reserves rev 2 added its dataflow"), "{}", said(&record));
     let flow_b = table(&s, b).setup().unwrap().dataflow;
     assert_eq!(owner_of(&s.project().object(flow_b).unwrap().attributes), Some(b));
     run_again(&mut s, b);
     assert_eq!(numbers(&table(&s, b)), before, "the recipe from the library runs the same");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A reserves table's template (0158): its dataflow and a formula that reads the dataflow's own parameter table, put on another
+/// with both, or with the formula alone, when it reads that table's own assumptions.
+#[test]
+fn a_formula_reading_the_dataflow_s_parameters_reads_the_table_s_own_when_added() {
+    let mut s = Session::with_builtins();
+    let (a, b, flow) = two_tables(&mut s);
+    let assumptions = s.project().objects().find(|o| o.name == "assumptions").unwrap().id;
+    let script = format!("row[\"{}\"] / lookup(\"assumptions\", \"rd\", material=\"waste\")", WASTE_TONNES.replace('\\', "\\\\"));
+    s.run("table.calculate", json!({ "table": a, "column": { "name": "back_to_bcm", "script": script, "rule": { "by": "sum" }, "parameters": [assumptions] } })).unwrap();
+    let dir = temp("formulas");
+    let lib = dir.join("site.zdlib").to_string_lossy().to_string();
+    library_save(s.project(), &lib, a, None, "Site", "").unwrap();
+    let held = zd_io::read_library(&lib).unwrap();
+    let LibraryBody::Recipe(t) = &held.item("Site", None).unwrap().body else { panic!("a template") };
+    assert!(t.held.is_empty(), "the dataflow has it: {:?}", t.held.iter().map(|h| &h.name).collect::<Vec<_>>());
+    assert_eq!(t.needs.iter().map(|n| (n.name.as_str(), n.made)).collect::<Vec<_>>(), [(WASTE_TONNES, true)], "its dataflow writes it");
+    let column = |s: &Session| table(s, b).calculated.iter().find(|c| c.name == "back_to_bcm").unwrap().clone();
+    let bcm = |s: &Session| {
+        let t = table(s, b);
+        let ask = zd_commands::table_grid::GridAsk { group: vec![t.levels[0].name.clone()], columns: vec!["back_to_bcm".into()], ..Default::default() };
+        let g = zd_commands::table_grid::grid_with(&t, &ask, s.project()).unwrap();
+        g.rows.iter().map(|r| r.cells.clone()).collect::<Vec<_>>()
+    };
+
+    // The formula alone: the table's dataflow stays, and it reads the table that has.
+    let objects = s.project().objects().count();
+    let record = s.run("library.add", json!({ "table": b, "library": lib, "item": "Site", "parts": ["formulas"] })).unwrap();
+    assert!(said(&record).contains("Site rev 1 added 1 formula") && !said(&record).contains("out of date"), "{}", said(&record));
+    assert_eq!((table(&s, b).setup().unwrap().dataflow, s.project().objects().count()), (flow, objects));
+    assert_eq!((column(&s).parameters, column(&s).lookups), (vec![assumptions], vec![assumptions]));
+    let first = format!("{:?}", bcm(&s));
+    s.undo().unwrap();
+
+    // All of it: its own copy of the assumptions, made once, and the formula reading that.
+    s.run("library.add", json!({ "table": b, "library": lib, "item": "Site" })).unwrap();
+    let c = column(&s);
+    let own = c.lookups[0];
+    assert!(own != assumptions && c.parameters == [own]);
+    assert_eq!(owner_of(&s.project().object(own).unwrap().attributes), Some(b));
+    let Body::Dataflow(d) = &s.project().object(table(&s, b).setup().unwrap().dataflow).unwrap().body else { panic!("a dataflow") };
+    assert_eq!(d.parameters, [own], "the one its dataflow reads");
+    assert_eq!(s.project().objects().filter(|o| o.name.starts_with("assumptions")).count(), 2);
+    run_again(&mut s, b);
+    assert_eq!(format!("{:?}", bcm(&s)), first);
     let _ = std::fs::remove_dir_all(&dir);
 }

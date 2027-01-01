@@ -32,6 +32,7 @@ fn main() {
             commands::library_items,
             commands::library_add_preview,
             commands::library_save,
+            commands::template_holds,
             commands::library_changes,
             commands::table_compare,
             commands::table_recipe,

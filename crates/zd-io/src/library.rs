@@ -17,8 +17,9 @@ use crate::StoreError;
 const ENTRY: &str = "library.json";
 
 /// The version of what a library file holds. It moves when a library item's JSON changes shape, with a rewrite in
-/// [`bring_up`] for the files before it. Version 2: a dataflow's field holds its `rule` (decision 0129).
-pub const ZDLIB_VERSION: u32 = 2;
+/// [`bring_up`] for the files before it. Version 2: a dataflow's field holds its `rule` (decision 0129). Version 3: a recipe
+/// holds formulas, the tables they look up and scenarios (decision 0158); one before is read as it is, with none.
+pub const ZDLIB_VERSION: u32 = 3;
 
 /// Brings an older library's JSON up to this build's, in place: each step a file's version is behind, in order.
 fn bring_up(library: &mut Value) -> Result<(), String> {
@@ -149,7 +150,8 @@ mod tests {
             .items
             .iter()
             .map(|i| match &i.body {
-                LibraryBody::Dataflow { flow } | LibraryBody::Recipe { flow, .. } => flow,
+                LibraryBody::Dataflow { flow } => flow,
+                LibraryBody::Recipe(t) => t.flow.as_ref().unwrap(),
                 _ => panic!("not a flow"),
             })
             .collect();

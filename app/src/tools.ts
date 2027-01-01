@@ -322,7 +322,7 @@ export const TOOLS: readonly Tool[] = [
   { key: 'case', stage: 'tables', label: 'Table', tip: "a table: its grid, its recipe a step at a time (what each step reads and does to the whole table, its settings to change and see it run again, the block map and a block's strip log) and its own parameters", icon: 'case', panel: 'case' },
   // The Tables side (decision 0108, workstream 4): its panel, and the items of its list, each opened from Find a command.
   { key: 'tables', stage: 'tables', label: 'Tables side', tip: "every table of the project, + New table, and the library: the Tables side's front screen", icon: 'reserves-table', panel: 'tables' },
-  { key: 'dataflows', stage: 'tables', label: 'Library', tip: "the standard parameter tables, dataflows and recipes a table is made from, the project's own no table owns, and the scripts formulas load", icon: 'workflow', panel: 'dataflows' },
+  { key: 'dataflows', stage: 'tables', label: 'Library', tip: "templates, standard parameter tables and dataflows a table is made from, the project's own no table owns, and the scripts formulas load", icon: 'workflow', panel: 'dataflows' },
   { key: 'results', stage: 'tables', label: 'Results', tip: "a table's grid, its leaves grouped by strip, block or seam, or a node broken down from Imported to Scheduled", icon: 'reserves-table', panel: 'results' },
   // The Schedule side (decision 0123): its schedules down the left, the view with the timeline under it, setup and results under that.
   { key: 'schedule', stage: 'schedule', label: 'Schedule side', tip: 'each schedule of a table set up, run and played in the view, a period at a time, with its setup and results under it (0100, 0120, 0123)', icon: 'report', panel: 'schedule' },
