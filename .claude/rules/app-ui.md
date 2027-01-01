@@ -69,7 +69,9 @@ changes the map here first, in its own decision.
   A calendars or downtime table opens as its rows alone (0147, `PlainTable.tsx`; the engine's `plain_table` says which are), in the
   grids Schedule edits them in (`Calendars.tsx`, `SetupGrid.tsx`), with none of a reserves table's buttons; All table tools
   opens the full page. A table that needs only its rows edited goes the same way.
-  The side also shows a library item, and the Parameters editor for one the Library lists. Each section is an item in `PANELS`
+  The side also shows a library item, and the Parameters editor for one the Library lists.
+  Parameters (0157) lists the table's parameters in their folders beside the one open: `ParameterEditor.tsx`, a row a range
+  (`ParameterRange.tsx`) and its own columns across, the same page wherever a parameter opens; Split… is `ParameterSplit.tsx`. Each section is an item in `PANELS`
   (`dock: 'item'`), so Find a command and `showPanel` open it there; `params` and `results` stay items, opening in the
   table open. What's open, the table's view and the table the top row runs live in `tablesSide.ts`; an object a table
   owns opens there through `openObject`, never in the Library. The library file is the machine's (`libraryFile.ts`). The 3D view only on demand: Show in 3D on the case's picked block. The

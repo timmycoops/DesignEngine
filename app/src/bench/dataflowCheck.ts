@@ -5,12 +5,12 @@
 import { completionStatus, currentCompletions, startCompletion } from '@codemirror/autocomplete';
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
-import { calcTrace, concealed, objectDetails, objectsAttributes, openProject, projectSummary, type ProjectSummary, type ReservesNode, reservesBreakdown, reservesChanged, reservesColumn, reservesNodeOf, reservesRerunParams, reservesSolids, reservesStepGrid, reservesTree, recordsPreview, runCommand, solidsTable, tableGrid, undo, writePicture } from '../bridge';
+import { calcTrace, concealed, objectDetails, objectsAttributes, openProject, projectSummary, type ProjectSummary, type ReservesNode, reservesBreakdown, reservesChanged, reservesColumn, reservesNodeOf, reservesRerunParams, reservesSolids, reservesStepGrid, reservesTree, recordsPreview, runCommand, solidsTable, tableGrid, tableRecipe, undo, writePicture } from '../bridge';
 import type { Viewport } from '../viewport/Viewport';
 import { tablePart } from './tablePart';
 import { windowPicture } from './windowPicture';
 import { showPanel } from '../workspace/Workspace';
-import { setTableView } from '../workspace/tablesSide';
+import { openItem, setTableView } from '../workspace/tablesSide';
 import { setLook } from '../panels/tableLook';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -575,14 +575,9 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
     }, 0);
     await undo();
     await undo();
-    showPanel(api, 'params');
-    // The sheet opens a parameter table as a list (Tim, 8 December); + New script lives with the grid.
+    // + New script is the Library's (0157).
+    openItem('dataflows', null);
     await wait(300);
-    const scriptGrid = document.querySelector<HTMLElement>('[data-slot="table-sheet"][data-sheet="parameters"] [data-slot="sheet-as-grid"]');
-    if (scriptGrid && scriptGrid.getAttribute('aria-pressed') !== 'true') {
-      scriptGrid.click();
-      await wait(200);
-    }
     for (let k = 0; k < 50 && !document.querySelector('[data-slot="new-script"]'); k++) await wait(100);
     const newScripts = [...document.querySelectorAll<HTMLElement>('[data-slot="new-script"]')].map((b) => `${b.closest('[data-tool-panel]')?.getAttribute('data-tool-panel') ?? '-'}:${b.offsetParent ? 'shown' : 'hidden'}`);
     document.querySelector<HTMLButtonElement>('[data-slot="new-script"]')?.click();
@@ -744,7 +739,7 @@ export async function checkDataflow(path: string, log: (line: string) => void, s
       first: firstCell,
     });
   }
-  await checkParameters(summary, api, expect, show, picture);
+  await checkParameters(summary, api, expect, show);
   await checkFormulas(expect, picture, api);
   await checkRunAgain(summary, expect, show, picture, api);
   return { ...results, failures };
@@ -758,12 +753,6 @@ async function ownChip(name: string) {
   for (let k = 0; k < 50 && !chip(); k++) await wait(100);
   chip()?.click();
   await wait(200);
-  // A parameter table opens in the sheet as a list, as the prototype has it (Tim, 8 December); these steps want its grid.
-  const asGrid = document.querySelector<HTMLElement>('[data-slot="table-sheet"][data-sheet="parameters"] [data-slot="sheet-as-grid"]');
-  if (asGrid && asGrid.getAttribute('aria-pressed') !== 'true') {
-    asGrid.click();
-    await wait(200);
-  }
 }
 
 /**
@@ -840,7 +829,7 @@ async function checkColumn(panel: () => HTMLElement | null, expect: Expect, pict
  * their values come from, as the engine traces them; a word in a number column stops the save; an edit saves as the next
  * revision and an undo puts it back.
  */
-async function checkParameters(summary: ProjectSummary, api: DockviewApi, expect: Expect, show: Show, picture: Picture) {
+async function checkParameters(summary: ProjectSummary, api: DockviewApi, expect: Expect, show: Show) {
   // Base's own assumptions, the ones the picked solid's values come from since its recipe became its own (0112).
   const assumptions = summary.objects.find((o) => o.name === 'Reserves assumptions (Reserves Base)');
   if (!assumptions) return expect('the demo has its assumptions table', false);
@@ -852,37 +841,34 @@ async function checkParameters(summary: ProjectSummary, api: DockviewApi, expect
   const details = await objectDetails(assumptions.id);
   if (details.measures.kind !== 'parameter_table') return expect('the assumptions open as a parameter table', false);
   const t = details.measures.parameters;
-  // Turned: the filters then the parameters down the side, the table's rows across.
-  const sides = [...(panel()?.querySelectorAll<HTMLElement>('[data-slot="parameters-grid"] tbody tr[data-param]') ?? [])].map((h) => h.dataset.param);
-  expect("the grid shows the table's filters then its parameters down the side", JSON.stringify(sides) === JSON.stringify([...t.filters, ...t.columns.map((c) => c.name)]), {
-    sides: sides.length,
-    editors: document.querySelectorAll('[data-tool-panel="parameters"]').length,
-    sheets: [...document.querySelectorAll<HTMLElement>('[data-slot="table-sheet"]')].map((e) => e.dataset.sheet),
-    chips: [...document.querySelectorAll<HTMLElement>('[data-slot="own-object"]')].map((c) => `${c.dataset.name}${c.className.includes('font-semibold') ? ' *' : ''}`),
-    grids: document.querySelectorAll('[data-slot="parameters-grid"]').length,
-  });
-  expect("a column across a row of the table", panel()?.querySelectorAll('[data-slot="parameters-grid"] thead th[data-row]').length === t.rows.length, t.rows.length);
+  // A row a range of blocks, in words, with how many; the parameter's own columns across (0157).
+  const grid = () => panel()?.querySelector<HTMLElement>('[data-slot="parameters-grid"]') ?? null;
+  const columns = [...(grid()?.querySelectorAll<HTMLElement>('thead th[data-param]') ?? [])].map((h) => h.dataset.param);
+  expect("the grid shows the parameter's own columns across", JSON.stringify(columns) === JSON.stringify(t.columns.map((c) => c.name)), { columns: columns.length, of: t.columns.length });
+  const ranges = () => [...(grid()?.querySelectorAll<HTMLElement>('tbody [data-slot="parameter-range"]') ?? [])];
+  for (let k = 0; k < 50 && !grid()?.querySelector('[data-slot="parameter-blocks"]'); k++) await wait(100);
+  const counts = [...(grid()?.querySelectorAll('[data-slot="parameter-blocks"]') ?? [])].map((c) => c.textContent);
+  expect('a row for each range, in words, with its blocks counted', ranges().length === t.rows.length && counts.some((c) => /^\d[\d,]* blocks?$/.test(c ?? '')), { rows: ranges().length, counts });
 
-  // The picked solid's values, in gold, where the engine says they come from.
+  // The picked solid's values, in gold, where the engine says they come from, and said in words.
   for (let k = 0; k < 50 && !panel()?.querySelector('[data-slot="parameters-picked"]'); k++) await wait(100);
-  const gold = [...(panel()?.querySelectorAll<HTMLInputElement>('[data-slot="parameters-grid"] input[title$="where the picked solid takes its value"]') ?? [])].map((i) => i.getAttribute('aria-label'));
+  const gold = [...(grid()?.querySelectorAll<HTMLInputElement>('input[title$="where the picked solid takes its value"]') ?? [])].map((i) => i.getAttribute('aria-label'));
   const pickedLine = panel()?.querySelector('[data-slot="parameters-picked"]')?.textContent ?? '';
-  expect('a picked solid marks the cell each value comes from, as the engine traces it', gold.length > 0 && pickedLine.includes('fits column'), { gold: gold.length, line: pickedLine.replace(/^\S+/, '…') });
-  if (picture) {
-    // The tab filling the window, as Tim would look along the parameters.
-    const press = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click();
-    press('Fill the window');
-    await picture('parameters-turned');
-    press('Put the tables back under the view');
-    await wait(300);
-  }
+  expect('a picked solid lights the value it takes in each column, and the line under says which row gives it', gold.length > 0 && /^Strip 3, block B1/.test(pickedLine) && pickedLine.includes(' from '), { gold: gold.length, line: pickedLine.slice(0, 160) });
+  // A row for the blocks picked goes at the top, its range worked out from them; Discard takes it away.
+  const press = (slot: string) => panel()?.querySelector<HTMLButtonElement>(`[data-slot="${slot}"]`)?.click();
+  press('parameter-add-picked');
+  for (let k = 0; k < 50 && ranges().length === t.rows.length; k++) await wait(100);
+  expect('Add row for these makes a row for exactly the blocks picked, read first', ranges().length === t.rows.length + 1 && /strip: 3/.test(ranges()[0]?.dataset.range ?? ''), ranges()[0]?.dataset.range);
+  [...(panel()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent?.trim() === 'Discard')?.click();
+  await wait(300);
 
   // An edit: a word refused, then a number saved as the next revision, then undone.
   const ri = t.rows.findIndex((r) => t.columns.some((c) => !c.text && typeof r.values[c.name] === 'number'));
   const column = t.columns.find((c) => !c.text && typeof t.rows[ri]?.values[c.name] === 'number');
   if (ri < 0 || !column) return expect('the table has a number to edit', false);
   const before = t.rows[ri].values[column.name] as number;
-  const cell = () => panel()?.querySelector<HTMLInputElement>(`input[aria-label="Column ${ri + 1}, ${column.name}"]`) ?? null;
+  const cell = () => panel()?.querySelector<HTMLInputElement>(`input[aria-label="Row ${ri + 1}, ${column.name}"]`) ?? null;
   const type = (text: string) => {
     const input = cell();
     if (!input) return;
@@ -909,7 +895,33 @@ async function checkParameters(summary: ProjectSummary, api: DockviewApi, expect
   await show(await undo());
   const undone = await objectDetails(assumptions.id);
   expect('an undo puts the table back', undone.measures.kind === 'parameter_table' && undone.measures.parameters.rows[ri].values[column.name] === before && undone.history.length === details.history.length);
+
+  // Split… (0157): the one big table into parameters of their own columns, each with only the rows that say something in
+  // them, the table still up to date as every block keeps its values; one undo puts it back.
+  const before2 = (await tableRecipe(baseOf(summary))).filter((o) => o.kind === 'parameter table');
+  await wait(300);
+  press('parameter-split-open');
+  for (let k = 0; k < 50 && !panel()?.querySelector('[data-slot="split-part"]'); k++) await wait(100);
+  const parts = [...(panel()?.querySelectorAll<HTMLElement>('[data-slot="split-part"]') ?? [])].map((p) => p.dataset.name);
+  press('split-make');
+  let after2 = before2;
+  for (let k = 0; k < 100 && after2.length === before2.length; k++) {
+    await wait(100);
+    after2 = (await tableRecipe(baseOf(summary))).filter((o) => o.kind === 'parameter table');
+  }
+  await wait(800);
+  const outOfDate = await reservesChanged(baseOf(summary));
+  expect('Split makes a parameter for each group, each column once, and no table out of date', parts.length > 2 && after2.length === before2.length - 1 + parts.length && after2.reduce((n, o) => n + (o.columns ?? 0), 0) === before2.reduce((n, o) => n + (o.columns ?? 0), 0) && outOfDate.blocks === 0 && outOfDate.others.length === 0 && outOfDate.gone === 0, {
+    parts,
+    parameters: after2.map((o) => `${o.name}: ${o.rows} x ${o.columns}`),
+    changed: outOfDate,
+  });
+  await show(await undo());
+  const back2 = (await tableRecipe(baseOf(summary))).filter((o) => o.kind === 'parameter table');
+  expect('one undo puts the one table back', back2.length === before2.length && back2.every((o, k) => o.columns === before2[k].columns));
 }
+
+const baseOf = (summary: ProjectSummary) => summary.objects.find((o) => o.kind === 'table' && o.name === 'Reserves Base')?.id ?? '';
 
 /**
  * The formula panel (decision 0077, 7d) on the demo's dataflow: its five starter formulas listed; `densities` opened,
@@ -919,7 +931,7 @@ async function checkParameters(summary: ProjectSummary, api: DockviewApi, expect
 async function checkFormulas(expect: Expect, picture: Picture, api: DockviewApi) {
   const panel = () => document.querySelector<HTMLElement>('[data-tool-panel="parameters"]');
   // Base's own dataflow, the one its case runs (0112): opened in Base's Parameters.
-  panel()?.querySelector<HTMLButtonElement>('[data-slot="parameters-item"][data-name="Reserves (Reserves Base)"]')?.click();
+  await ownChip('Reserves (Reserves Base)');
   for (let k = 0; k < 50 && !panel()?.querySelector('[data-formula="yes"]'); k++) await wait(100);
   const formulas = [...(panel()?.querySelectorAll<HTMLElement>('[data-formula="yes"]') ?? [])].map((e) => e.dataset.step);
   expect('the dataflow lists its starter formulas', JSON.stringify(formulas) === JSON.stringify(['fill_size', 'limits', 'densities', 'discard', 'rom_qualities']), formulas);
@@ -1001,7 +1013,7 @@ async function checkRunAgain(summary: ProjectSummary, expect: Expect, show: Show
   if (details.measures.kind !== 'parameter_table') return;
   const t = details.measures.parameters;
   const ri = t.rows.findIndex((r) => typeof r.values.roof_dilution === 'number' && r.values.roof_dilution > 0);
-  const input = params()?.querySelector<HTMLInputElement>(`input[aria-label="Column ${ri + 1}, roof_dilution"]`) ?? null;
+  const input = params()?.querySelector<HTMLInputElement>(`input[aria-label="Row ${ri + 1}, roof_dilution"]`) ?? null;
   if (!input) return expect('the assumptions give a roof dilution to edit', false);
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, String((t.rows[ri].values.roof_dilution as number) * 2));
   input.dispatchEvent(new Event('input', { bubbles: true }));

@@ -2,7 +2,8 @@ import { save } from '@tauri-apps/plugin-dialog';
 import { BookDown, BookUp, Copy, LayoutTemplate, RefreshCw } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryItems, libraryKind, librarySave, type OwnObject, type TableComparison, tableCompare, tableRecipe } from '@/bridge';
-import { CellInput, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
+import { CellInput, Disclosure, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
+import { inFolders, sizeWords } from './parameterRows';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { fileName, setLibraryFile, useLibraryFile } from '@/workspace/libraryFile';
@@ -469,8 +470,9 @@ export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; 
 }
 
 /**
- * The table's Parameters (decision 0112): its own parameter tables and dataflows, each with the library item it came
- * from, picked to open in the editor below; one from the library brought up to date row by row (decision 6).
+ * The table's Parameters (decisions 0112, 0157): its own parameters, each with its rows and columns, in their folders, then
+ * its dataflows; the one picked opens beside the list. One that came from the library is brought up to date row by row
+ * (decision 6).
  */
 export function OwnObjects({ table, own, shown, onShow }: { table: string; own: OwnObject[]; shown: string | null; onShow: (id: string) => void }) {
   const { runRecord } = useWorkspace();
@@ -497,29 +499,73 @@ export function OwnObjects({ table, own, shown, onShow }: { table: string; own: 
   };
   // The library has nothing this table hasn't: its revision the one taken and none of its rows changed since.
   const nothing = !!changes && changes.from === changes.to && changes.library.length === 0 && changes.both.length === 0;
+  const [shut, setShut] = useState<Set<string>>(new Set());
+  const parameters = inFolders(own.filter((o) => o.kind === 'parameter table'));
+  const others = own.filter((o) => o.kind !== 'parameter table');
+  // The one open, in sight in the list however it was opened.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Nothing given back: a newer browser's scroll gives a promise, which an effect can't take.
+    box.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [shown, own.length]);
+  const line = (o: OwnObject, inside: boolean) => (
+    <div key={o.id} className={cn('group/own flex items-center gap-1 rounded pr-1 hover:bg-accent', inside && 'ml-3', o.id === shown && 'bg-selection')}>
+      <button
+        type="button"
+        className="min-w-0 flex-1 px-2 py-1 text-left"
+        onClick={() => onShow(o.id)}
+        title={`${o.name}, a ${o.kind === 'parameter table' ? 'parameter' : o.kind}${o.owned ? ', its own' : ', shared with other tables'}${o.library_item ? `; from the library's ${o.library_item}, revision ${o.library_revision}` : ''}`}
+        data-slot="own-object"
+        data-id={o.id}
+        data-name={o.name}
+        data-owned={o.owned ? 'yes' : 'no'}
+        data-folder={o.folder ?? undefined}
+        aria-pressed={o.id === shown}
+      >
+        <span className={cn('block truncate', o.id === shown && 'font-semibold text-primary')}>{o.name}</span>
+        <span className="block truncate text-muted-foreground">
+          {o.rows !== null && o.columns !== null ? sizeWords(o.rows, o.columns) : o.kind}
+          {o.library_item && ` · r${o.library_revision}`}
+          {!o.owned && <span className="text-warning"> · shared</span>}
+        </span>
+      </button>
+      {o.library_item && o.kind === 'parameter table' && (
+        <TextButton disabled={!library} onClick={() => setUpdating(updating === o.id ? null : o.id)} title={library ? `What the library's latest ${o.library_item} changes` : 'Set a library file first'} data-slot="own-object-update">
+          Update…
+        </TextButton>
+      )}
+      {o.id === shown && <ObjectMenu object={o} what={o.kind === 'parameter table' ? 'parameter' : o.kind} />}
+    </div>
+  );
   return (
-    <div className="shrink-0 border-b border-border px-2 py-1" data-slot="own-objects" data-table={table}>
-      <div className="flex flex-wrap items-center gap-1">
-        <span className="mr-1 text-muted-foreground">Its own</span>
-        {own.length === 0 && <span className="text-muted-foreground">nothing yet: a run's recipe becomes its own when the project opens</span>}
-        {own.map((o) => (
-          <span key={o.id} className={cn('flex items-center rounded border', o.id === shown ? 'border-primary bg-selection' : 'border-border')}>
-            <button type="button" className={cn('px-1.5 py-0.5 hover:bg-accent', o.id === shown && 'font-semibold text-primary')} onClick={() => onShow(o.id)} title={`${o.name}, a ${o.kind}${o.owned ? ', its own' : ', shared with another table'}${o.library_item ? `; from the library's ${o.library_item} r${o.library_revision ?? '?'}` : ''}`} data-slot="own-object" data-id={o.id} data-name={o.name} data-owned={o.owned ? 'yes' : 'no'}>
-              {o.name}
-              {o.library_item && <span className="ml-1 text-xs text-muted-foreground">r{o.library_revision}</span>}
-              {!o.owned && <span className="ml-1 text-xs text-warning">shared</span>}
-            </button>
-            {o.library_item && o.kind === 'parameter table' && (
-              <button type="button" className="border-l border-border px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50" disabled={!library} onClick={() => setUpdating(updating === o.id ? null : o.id)} title={library ? `What the library's latest ${o.library_item} changes` : 'Set a library file first'} data-slot="own-object-update">
-                Update…
-              </button>
-            )}
-          </span>
-        ))}
-      </div>
+    <div ref={box} className="grid max-h-56 w-full shrink-0 grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] content-start overflow-auto border-b border-border p-1 text-xs @2xl:block @2xl:max-h-none @2xl:w-56 @2xl:border-r @2xl:border-b-0" data-slot="own-objects" data-table={table}>
+      {parameters.map(({ folder, items }) =>
+        folder === '' ? (
+          items.map((o) => line(o, false))
+        ) : (
+          <div key={folder} className="col-span-full grid grid-cols-subgrid content-start @2xl:block" data-slot="own-folder" data-name={folder}>
+            <Disclosure
+              open={!shut.has(folder)}
+              className="col-span-full w-full px-1 py-1"
+              onToggle={() =>
+                setShut((s) => {
+                  const next = new Set(s);
+                  if (!next.delete(folder)) next.add(folder);
+                  return next;
+                })
+              }
+            >
+              {folder} <span className="tabular-nums">· {items.length}</span>
+            </Disclosure>
+            {!shut.has(folder) && items.map((o) => line(o, true))}
+          </div>
+        ),
+      )}
+      {others.length > 0 && parameters.length > 0 && <div className="col-span-full mx-2 mt-2 border-t border-border pt-1 text-muted-foreground">Dataflows and scripts</div>}
+      {others.map((o) => line(o, false))}
       <SaidLine said={said} oneLine slot="own-objects-said" />
       {changes && (
-        <div className="mt-1 rounded border border-border p-1.5" data-slot="library-changes">
+        <div className="col-span-full mt-1 rounded border border-border p-1.5" data-slot="library-changes">
           <div data-slot="library-changes-head" data-nothing={nothing ? 'yes' : 'no'}>
             {nothing ? `${changes.item}: up to date with the library's revision ${changes.to}, nothing to take` : `${changes.item}: revision ${changes.from} to ${changes.to}`}
           </div>

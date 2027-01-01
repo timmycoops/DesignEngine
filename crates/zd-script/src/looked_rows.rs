@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use zd_core::{AttrValue, Attributes, ColumnValues, ParamValue, ParameterTable, Table, filter_fits};
+use zd_core::{AttrValue, Attributes, ColumnValues, ParamValue, ParameterTable, Table};
 
 use crate::lookups::{keys_words, script_value};
 use crate::{RowSets, ScriptValue, dates};
@@ -200,13 +200,14 @@ pub(crate) fn parameter_on(name: &str, t: &ParameterTable, column: &str, keys: &
         if held(&row.values, column).is_none() {
             continue;
         }
-        let mut when = row.when.clone();
-        when.retain(|k, _| !k.eq_ignore_ascii_case(d));
-        if !filter_fits(&when, keys) {
+        let mut row = row.clone();
+        let on_day = row.when.iter().find(|(k, _)| k.eq_ignore_ascii_case(d)).map(|(_, w)| w.clone());
+        row.when.retain(|k, _| !k.eq_ignore_ascii_case(d));
+        if !row.fits(keys) {
             continue;
         }
-        let words = match row.when.iter().find(|(k, _)| k.eq_ignore_ascii_case(d)) {
-            Some((_, w)) => Some(w.clone()),
+        let words = match on_day {
+            Some(w) => Some(w),
             None => match held(&row.values, d) {
                 Some(ParamValue::Text(w)) => Some(w),
                 Some(ParamValue::Number(_)) => return Err(format!("{name}'s {d} holds numbers, not dates")),

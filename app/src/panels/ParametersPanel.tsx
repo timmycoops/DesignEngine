@@ -1,7 +1,7 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Braces, Copy, CopyPlus, Plus, Save, Split, Table2, Trash2, Undo2, X } from 'lucide-react';
-import { type ClipboardEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { type Dataflow, dataflowCheck, type WordField, objectDetails, type ObjectSummary, type ParameterTable, type ParametersPicked, parametersCheck, parametersPicked, parametersReadBy, type ReadBy } from '@/bridge';
-import { CellInput, Choice, IconButton, type Menu, ObjectMenu, ok, PanelButton, refused, RightClickMenu, type Said, SaidLine, Select, StatusBadge, TextButton, warning } from '@/design-system/kit';
+import { ArrowDown, ArrowUp, Braces, Plus, Save, Split, Table2, Trash2, Undo2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { type Dataflow, dataflowCheck, type WordField, objectDetails, type ObjectSummary } from '@/bridge';
+import { CellInput, Choice, IconButton, ok, PanelButton, refused, type Said, SaidLine, Select, StatusBadge } from '@/design-system/kit';
 import { ProjectScriptEditor } from './ProjectScriptEditor';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
@@ -12,31 +12,14 @@ import {
   addUpChoice,
   densityOf,
   type AddUpChoice,
-  addColumn,
-  cellEdited,
-  copyTextTurned,
-  deleteColumn,
-  deleteRows,
-  editColumn,
   FROM_LABELS,
   type FromChoice,
   FROMS,
-  fromGrid,
-  type Grid,
-  gridEdited,
-  insertRow,
   KINDS,
-  moveColumn,
   moved,
-  moveRow,
-  pasteTurned,
-  parseClipboard,
-  setCell,
-  toGrid,
   newWordName,
   withAddUp,
   withFrom,
-  withTable,
   WORD_FROMS,
   wordFrom,
 } from './parametersGrid';
@@ -46,17 +29,17 @@ import { FormulaEditor } from './FormulaEditor';
 import { TABLE_STEP_TEMPLATE, TableStepEditor } from './TableStepEditor';
 import { ALLOCATION_STEP_TEMPLATE, AllocationStepEditor } from './AllocationStepEditor';
 import { FORMULA_TEMPLATE } from './formulaText';
-import { idsOf, revisionsOf } from './objectsOnce';
+import { idsOf } from './objectsOnce';
+import { type OpenCell, ParameterEditor, saveKey } from './ParameterEditor';
 
 /** The built-in steps a formula step may follow (decision 0077): as the engine's FORMULA_STAGES. */
 const FORMULA_STAGES = ['initialise', 'join_benches', 'working_sections', 'rom'];
 
 /**
- * The Parameters tab (decision 0075, workstream 5d of 0070): the project's parameter tables and dataflows edited as grids.
- * A parameter table turned (Tim, 16 November): its filters then its parameters down the side, its rows across as numbered
- * columns read left to right; cells typed or pasted from Excel; edits held, in blue,
- * until Save writes the next revision (`parameters.save`, `dataflow.save`), one undo. A solid picked in the view marks the
- * rows it fits and, in gold, the cell each value comes from. Saving never reruns the reserves: a new answer is a new run.
+ * The Parameters page (decision 0075, workstream 5d of 0070; 0157): a parameter, a dataflow or a script open to edit, each
+ * picked from the list beside it. A parameter is its own grid (`ParameterEditor`), its rows ranges of blocks; a dataflow
+ * its levels, fields, tables and steps. Edits are held, in blue, until Save writes the next revision (`parameters.save`,
+ * `dataflow.save`), one undo. Saving never reruns the reserves but where Save and run says so.
  */
 
 const isEditable = (o: ObjectSummary) => o.kind === 'parameter_table' || o.kind === 'dataflow' || o.kind === 'script';
@@ -67,22 +50,12 @@ const NEW_SCRIPT = 'new-script';
 /** The last of the app's asks of Parameters an editor took (`toolAsk.n`). */
 let askTaken = 0;
 
-/**
- * An ask of Parameters taken by a table's Parameters sheet showing it as a list, where no editor is in sight to take
- * it: true when it was not taken before, and no editor takes it after.
- */
-export function takeParamsAsk(n: number): boolean {
-  if (n <= askTaken) return false;
-  askTaken = n;
-  return true;
-}
-
 /** Whether an ask of Parameters is still to be taken. */
 export function paramsAskOpen(n: number): boolean {
   return n > askTaken;
 }
 
-export function Parameters({ shown = null, list = true, again = 0 }: { shown?: string | null; list?: boolean; again?: number } = {}) {
+export function Parameters({ shown, again = 0, onRun, running }: { shown: string | null; again?: number; onRun?: () => void; running?: boolean }) {
   const { summary, selection, toolAsk } = useWorkspace();
   const objects = useMemo(() => (summary?.objects ?? []).filter(isEditable), [summary]);
   const [id, setId] = useState<string | null>(shown);
@@ -109,7 +82,7 @@ export function Parameters({ shown = null, list = true, again = 0 }: { shown?: s
     // Each ask is taken once, by the first editor in sight: one made later (a Dataflow sheet's, Done on its settings)
     // never takes an old ask again, which would open that object elsewhere and move the table out of the way. One kept
     // hidden with nothing shown (the Library's) leaves it for the one that is.
-    if (!list && !shown) return;
+    if (!shown) return;
     if (toolAsk.n <= askTaken) return;
     askTaken = toolAsk.n;
     if (toolAsk.mode.startsWith('formula:')) {
@@ -130,494 +103,29 @@ export function Parameters({ shown = null, list = true, again = 0 }: { shown?: s
   // owns it, else in the Library (decision 0112).
   useEffect(() => {
     const asked = objects.find((o) => o.id === id);
-    if (!list && shown && asked && asked.id !== shown) openObject(asked);
+    if (shown && asked && asked.id !== shown) openObject(asked);
   }, [id]);
 
   if (!object && id !== NEW_SCRIPT) {
     return (
       <div className="space-y-2 p-3 text-xs text-muted-foreground">
-        <TextButton tone="plain" onClick={() => setId(NEW_SCRIPT)}>
-          + New script
-        </TextButton>
-        <div>No parameter tables, dataflows or scripts in this project yet. Tables and dataflows are made from Python (parameters.save, dataflow.save, or the starter dataflow) and edited here.</div>
+        <div>No parameters, dataflows or scripts in this project yet: a table's template makes them, or its Add from library.</div>
       </div>
     );
   }
   const tables = objects.filter((o) => o.kind === 'parameter_table');
-  const flows = objects.filter((o) => o.kind === 'dataflow');
-  const scripts = objects.filter((o) => o.kind === 'script');
-  const item = (o: ObjectSummary) => (
-    <div key={o.id} className={cn('flex items-center pr-1 hover:bg-accent', o.id === object?.id && 'bg-selection text-primary')}>
-      <button
-        type="button"
-        data-slot="parameters-item"
-        data-name={o.name}
-        className="block min-w-0 flex-1 truncate py-0.5 pl-3 text-left"
-        onClick={() => setId(o.id)}
-        title={`${o.name}, revision ${o.revision}`}
-      >
-        {o.name}
-      </button>
-      {list && o.id === object?.id && <ObjectMenu object={o} what={o.kind === 'dataflow' ? 'dataflow' : o.kind === 'script' ? 'script' : 'parameter table'} onDeleted={() => setId(null)} />}
-    </div>
-  );
   return (
     <div className="flex h-full min-h-0 text-xs" data-tool-panel="parameters">
-      <div className={cn('w-52 shrink-0 overflow-auto border-r border-border py-1', !list && 'hidden')}>
-        <div className="px-2 py-0.5 font-semibold text-muted-foreground">Parameter tables</div>
-        {tables.length ? tables.map(item) : <div className="px-3 text-muted-foreground">none</div>}
-        <div className="mt-2 px-2 py-0.5 font-semibold text-muted-foreground">Dataflows</div>
-        {flows.length ? flows.map(item) : <div className="px-3 text-muted-foreground">none</div>}
-        <div className="mt-2 px-2 py-0.5 font-semibold text-muted-foreground" title="Starlark a dataflow's formula or a calculated column loads by its name: load(&quot;name&quot;, &quot;function&quot;)">Scripts</div>
-        {scripts.map(item)}
-        <button type="button" data-slot="new-script" className={cn('block w-full py-0.5 pl-3 text-left text-muted-foreground hover:bg-accent hover:text-foreground', id === NEW_SCRIPT && 'bg-selection text-primary')} onClick={() => setId(NEW_SCRIPT)}>
-          + New script
-        </button>
-      </div>
       <div className="flex min-w-0 flex-1 flex-col">
         {!object || object.kind === 'script' ? (
           <ProjectScriptEditor key={object ? `${object.id}@${object.revision}` : NEW_SCRIPT} object={object} onSaved={setId} />
         ) : object.kind === 'parameter_table' ? (
-          <TableEditor key={`${object.id}@${object.revision}`} object={object} onMade={setId} openCell={openCell} />
+          <ParameterEditor key={`${object.id}@${object.revision}`} object={object} onMade={setId} openCell={openCell} onRun={onRun} running={running} />
         ) : (
           <DataflowEditor key={`${object.id}@${object.revision}`} object={object} tables={tables} openStep={openStep} />
         )}
       </div>
     </div>
-  );
-}
-
-/** Ctrl+Enter saves, as any tool panel's button. */
-const saveKey = (save: () => void) => (e: KeyboardEvent) => {
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-    e.preventDefault();
-    save();
-  }
-};
-
-/** A cell asked for: the table's row (as saved, from 0) and the parameter; `n` counts asks, so the same again shows it again. */
-interface OpenCell {
-  row: number;
-  column: string;
-  n: number;
-}
-
-function TableEditor({ object, onMade, openCell }: { object: ObjectSummary; onMade: (id: string) => void; openCell: OpenCell | null }) {
-  const { summary, selection, runRecord, setDraft, drafts } = useWorkspace();
-  const [saved, setSaved] = useState<ParameterTable | null>(null);
-  const [grid, setGrid] = useState<Grid | null>(null);
-  const [savedColumns, setSavedColumns] = useState<string[]>([]);
-  const [rowsPicked, setRowsPicked] = useState<Set<string>>(new Set());
-  const [engineWhy, setEngineWhy] = useState<string | null>(null);
-  const [said, setSaid] = useState<Said | null>(null);
-  const [picked, setPicked] = useState<ParametersPicked | null>(null);
-  // The edits this grid last gave the workspace, as JSON: an edit that isn't these came from another tab.
-  const mine = useRef<string | null>(null);
-  // What reads each of its columns, for a parameter's right-click (decision 0121, decision 8).
-  const [readBy, setReadBy] = useState<ReadBy | null>(null);
-  useEffect(() => {
-    let live = true;
-    void parametersReadBy(object.id)
-      .then((r) => live && setReadBy(r))
-      .catch(() => live && setReadBy(null));
-    return () => {
-      live = false;
-    };
-  }, [object.id, object.revision]);
-  const draft = drafts[object.id];
-  const elsewhere = draft?.kind === 'table' && draft.table ? JSON.stringify(draft.table) : null;
-
-  // The table as saved, read again when it's saved anew (from the Reserves case tab too); its edits laid on it.
-  useEffect(() => {
-    let live = true;
-    void objectDetails(object.id).then((d) => {
-      if (!live || d.measures.kind !== 'parameter_table') return;
-      const g = toGrid(d.measures.parameters);
-      setSaved(d.measures.parameters);
-      setGrid(draft?.kind === 'table' && draft.table ? withTable(g, draft.table) : g);
-      setSavedColumns(g.columns.map((c) => c.key));
-      mine.current = elsewhere;
-    });
-    return () => {
-      live = false;
-    };
-  }, [object.id, object.revision]);
-
-  // The same edits typed in the Reserves case tab (Reserves case plan, decision 11): the grid shows them, and put back
-  // there, it's as saved again.
-  useEffect(() => {
-    if (!saved || !grid || elsewhere === mine.current) return;
-    mine.current = elsewhere;
-    const g = toGrid(saved);
-    setSavedColumns(g.columns.map((c) => c.key));
-    setGrid(draft?.kind === 'table' && draft.table ? withTable(g, draft.table) : g);
-  }, [elsewhere]);
-
-  // The last solid picked, and where it takes its values from.
-  const solids = useMemo(() => new Map((summary?.objects ?? []).filter((o) => o.kind === 'solid').map((o) => [o.id, o.name])), [summary]);
-  const solid = [...selection].reverse().find((s) => solids.has(s)) ?? null;
-  useEffect(() => {
-    let live = true;
-    void parametersPicked(object.id, solid).then((p) => live && setPicked(p));
-    return () => {
-      live = false;
-    };
-  }, [object.id, solid]);
-
-  const checked = useMemo(() => (grid ? fromGrid(grid) : null), [grid]);
-  // The engine's own check, once the grid's own checks pass.
-  useEffect(() => {
-    if (!checked || checked.problems.length) return setEngineWhy(null);
-    let live = true;
-    const t = setTimeout(() => {
-      parametersCheck(checked.table)
-        .then(() => live && setEngineWhy(null))
-        .catch((e) => live && setEngineWhy(String(e)));
-    }, 150);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [checked]);
-
-  // A cell asked for, once the grid is read: scrolled into sight, focused and ringed for a moment.
-  const [asked, setAsked] = useState<string | null>(null);
-  const gridRead = grid !== null;
-  useEffect(() => {
-    if (!openCell || !grid) return;
-    const ri = grid.rows.findIndex((r) => r.saved === openCell.row);
-    if (ri < 0) return;
-    const label = `Column ${ri + 1}, ${openCell.column}`;
-    setAsked(label);
-    const frame = requestAnimationFrame(() => {
-      const input = document.querySelector<HTMLInputElement>(`[data-tool-panel="parameters"] input[aria-label="${CSS.escape(label)}"]`);
-      input?.scrollIntoView({ block: 'center', inline: 'center' });
-      input?.focus();
-      input?.select();
-    });
-    const t = setTimeout(() => setAsked(null), 2500);
-    return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(t);
-    };
-  }, [openCell?.n, gridRead]);
-
-  // The edits as they stand, for the Dataflow tab to run on live (decision 0082); none once saved, discarded or closed.
-  useEffect(() => {
-    if (!grid || !saved || !checked || !gridEdited(grid, saved.rows.length, savedColumns)) {
-      mine.current = null;
-      return setDraft(object.id, null);
-    }
-    const why = checked.problems[0]?.why ?? engineWhy;
-    const table = why ? null : checked.table;
-    mine.current = table ? JSON.stringify(table) : null;
-    setDraft(object.id, { kind: 'table', name: object.name, table, why });
-  }, [checked, engineWhy, saved]);
-  useEffect(() => () => setDraft(object.id, null), [object.id]);
-
-  if (!grid || !saved || !checked) return <div className="p-3 text-muted-foreground">Opening {object.name}…</div>;
-
-  const edited = gridEdited(grid, saved.rows.length, savedColumns);
-  const why = (row: string | null, column: string) => checked.problems.find((p) => p.row === row && p.column === column)?.why ?? null;
-  const blocked = checked.problems.length > 0 || engineWhy !== null;
-  const here = picked?.tables.findIndex(([t]) => t === object.id) ?? -1;
-  const fits = new Set(picked?.picked && here >= 0 ? picked.picked.fits[here] : []);
-  const givenHere = (column: string, savedRow: number | null) => {
-    const g = picked?.picked?.gives[column];
-    return !!g && g.table === here && savedRow !== null && g.row === savedRow;
-  };
-  const fromElsewhere = (column: string) => {
-    const g = picked?.picked?.gives[column];
-    return g && g.table !== here ? `${picked?.tables[g.table]?.[1] ?? 'another table'}, column ${g.row + 1}` : null;
-  };
-
-  const update = (g: Grid) => {
-    setGrid(g);
-    setSaid(null);
-  };
-  const save = async () => {
-    if (!edited || blocked) return;
-    const reply = await runRecord('parameters.save', { table: object.id, name: object.name, content: checked.table });
-    if (reply.error) return setSaid(refused(reply.error));
-    setSaid(ok(picked?.dataflow ? `Saved. Reserves tables made before this used the last revision: run reserves again to see it.` : 'Saved.'));
-  };
-  const copyAsNew = async () => {
-    const reply = await runRecord('parameters.save', { name: `${object.name} copy`, content: checked.table });
-    const made = reply.record?.outputs[0]?.id;
-    if (made) onMade(made);
-  };
-  const discard = () => {
-    const g = toGrid(saved);
-    setGrid(g);
-    setSavedColumns(g.columns.map((c) => c.key));
-    setRowsPicked(new Set());
-    setSaid(null);
-  };
-  // Pasted as the grid shows it: a line of the block along a parameter, across the table's rows.
-  const onPaste = (row: string, column: string) => (e: ClipboardEvent<HTMLInputElement>) => {
-    const text = e.clipboardData.getData('text/plain');
-    if (!/[\t\n]/.test(text.replace(/\r?\n$/, ''))) return;
-    e.preventDefault();
-    const { grid: g, cut } = pasteTurned(grid, row, column, parseClipboard(text));
-    update(g);
-    if (cut) setSaid(warning(`${cut} pasted cell${cut === 1 ? '' : 's'} past the last parameter left out`));
-  };
-  // Enter goes down to the next parameter, Shift+Enter up, as in a sheet; Tab goes across.
-  const onCellKey = (p: number, r: number) => (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return;
-    e.preventDefault();
-    const next = document.querySelector<HTMLInputElement>(`[data-tool-panel="parameters"] [data-cell="${p + (e.shiftKey ? -1 : 1)}:${r}"]`);
-    next?.focus();
-    next?.select();
-  };
-  const toggleRow = (key: string, add: boolean) =>
-    setRowsPicked((s) => {
-      const next = new Set(add ? s : []);
-      if (s.has(key) && add) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  const copyRows = () =>
-    void navigator.clipboard.writeText(copyTextTurned(grid, rowsPicked.size ? rowsPicked : null)).then(() => {
-      const n = rowsPicked.size || grid.rows.length;
-      setSaid(ok(`${n} column${n === 1 ? '' : 's'} copied, a parameter a line with its heading, to paste into Excel`));
-    });
-  const firstValue = grid.columns.findIndex((c) => c.kind === 'value');
-  // A parameter's or filter's right-click (decision 0121, decision 8): what reads it, its moves, out.
-  const paramMenu = (target: HTMLElement): Menu | null => {
-    const key = target.closest('tr[data-param]')?.getAttribute('data-param');
-    const c = grid.columns.find((x) => x.name === key);
-    if (!c) return null;
-    const filter = c.kind === 'filter';
-    const readers = readBy?.columns.find((x) => x.column === c.name)?.read_by ?? null;
-    return {
-      kind: filter ? 'filter' : 'parameter',
-      title: `${c.name}${c.unit ? ` ${c.unit}` : ''} · ${filter ? 'filter' : 'parameter'}`,
-      lines: [
-        {
-          label: 'Which steps read it',
-          act: () => setSaid(readers && readers.length ? ok(`${c.name} is read by ${readers.join(', ')}`) : warning(`No step, field or script names ${c.name}`)),
-          off: (filter && 'A filter picks the column; nothing reads it') || (readers === null && 'Not saved yet, or still reading'),
-        },
-        'line',
-        { label: 'Move up', act: () => update(moveColumn(grid, c.key, -1)) },
-        { label: 'Move down', act: () => update(moveColumn(grid, c.key, 1)) },
-        { label: filter ? 'Take this filter out' : 'Take this parameter out', act: () => update(deleteColumn(grid, c.key)) },
-      ],
-    };
-  };
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={saveKey(() => void save())}>
-      <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2 py-1">
-        <span className="font-semibold">{object.name}</span>
-        {picked?.dataflow && <span className="text-muted-foreground">read by {picked.dataflow}{picked.tables.length > 1 ? `, table ${here + 1} of ${picked.tables.length}` : ''}</span>}
-        {edited && <StatusBadge tone="edited">edited</StatusBadge>}
-        <span className="ml-2 flex items-center gap-1">
-          <PanelButton row onClick={() => update(insertRow(grid))} title="A blank column at the right, read last; move it left to where it's read">
-            <Plus className="size-3.5" /> Column
-          </PanelButton>
-          <PanelButton row onClick={() => update(addColumn(grid, 'filter'))} title="A filter: the attribute a column is chosen by">
-            <Plus className="size-3.5" /> Filter
-          </PanelButton>
-          <PanelButton row onClick={() => update(addColumn(grid, 'value'))} title="A parameter: an assumption the columns give">
-            <Plus className="size-3.5" /> Parameter
-          </PanelButton>
-          <PanelButton row disabled={!rowsPicked.size} onClick={() => (update(deleteRows(grid, rowsPicked)), setRowsPicked(new Set()))} title="Take the picked columns out (pick a column by its number)">
-            <Trash2 className="size-3.5" /> Columns
-          </PanelButton>
-          <PanelButton row onClick={copyRows} title="Copy the picked columns, or all of them, a parameter a line with its heading, to paste into Excel">
-            <Copy className="size-3.5" /> Copy
-          </PanelButton>
-          <PanelButton row disabled={blocked} onClick={() => void copyAsNew()} title="Save this table as a new one, as it stands: a case's own table to read before this one">
-            <CopyPlus className="size-3.5" /> Copy as a new table
-          </PanelButton>
-        </span>
-        <span className="ml-auto flex items-center gap-1">
-          <PanelButton row variant="ghost" disabled={!edited} onClick={discard} title="Put the table back as saved">
-            <Undo2 className="size-3.5" /> Discard
-          </PanelButton>
-          <PanelButton variant="default" row disabled={!edited || blocked} onClick={() => void save()} title="Save the table as its next revision (Ctrl+Enter); one undo">
-            <Save className="size-3.5" /> Save
-          </PanelButton>
-        </span>
-      </div>
-      {(said || engineWhy || checked.problems.length > 0 || picked?.picked) && (
-        <div className="flex shrink-0 flex-col gap-0.5 border-b border-border px-2 py-1">
-          {checked.problems.length > 0 && <div className="text-destructive">{checked.problems.length === 1 ? checked.problems[0].why : `${checked.problems.length} cells can't be saved as they are: ${checked.problems[0].why}, …`}</div>}
-          {engineWhy && <div className="text-destructive">{engineWhy}</div>}
-          <SaidLine said={said} />
-          {picked?.picked && solid && (
-            <div className="text-muted-foreground" data-slot="parameters-picked">
-              <span className="text-primary">{solids.get(solid)}</span> fits {fits.size ? `column${fits.size === 1 ? '' : 's'} ${[...fits].map((r) => r + 1).join(', ')}` : 'no column'} of this table; its values in gold{edited ? ', as saved' : ''}.
-            </div>
-          )}
-        </div>
-      )}
-      <div className="min-h-0 flex-1 overflow-auto">
-        {/* Turned (Tim, 16 November): a filter or parameter a row, the table's rows across as numbered columns, read left to right. */}
-        <RightClickMenu menuFor={paramMenu}>
-        <table className="border-separate border-spacing-0" data-slot="parameters-grid">
-          <thead className="sticky top-0 z-10 bg-card">
-            <tr>
-              <th className="sticky left-0 z-20 border-b border-r border-border bg-card px-2 py-1 text-left font-normal text-muted-foreground">Parameter, unit, numbers or words</th>
-              {grid.rows.map((r, ri) => {
-                const fit = r.saved !== null && fits.has(r.saved);
-                return (
-                  <th key={r.key} data-row={ri + 1} className={cn('min-w-24 border-b border-border px-0.5 py-0.5 font-normal', rowsPicked.has(r.key) && 'bg-accent/60')}>
-                    <span className="flex items-center justify-center">
-                      <IconButton label="Move left (read earlier)" className="size-5" onClick={() => update(moveRow(grid, r.key, -1))}>
-                        <ArrowLeft />
-                      </IconButton>
-                      <button
-                        type="button"
-                        className={cn('min-w-6 tabular-nums text-muted-foreground hover:text-foreground', fit && 'font-semibold text-primary', rowsPicked.has(r.key) && 'text-foreground', r.saved === null && 'text-edited')}
-                        title={`Column ${ri + 1}, read ${ri === 0 ? 'first' : `after column ${ri}`}${fit ? '; the picked solid fits it' : ''}. Click to pick, Ctrl+click to add`}
-                        onClick={(e) => toggleRow(r.key, e.ctrlKey || e.metaKey)}
-                      >
-                        {ri + 1}
-                      </button>
-                      <IconButton label="Move right (read later)" className="size-5" onClick={() => update(moveRow(grid, r.key, 1))}>
-                        <ArrowRight />
-                      </IconButton>
-                    </span>
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {grid.columns.map((c, pi) => {
-              const filter = c.kind === 'filter';
-              const lastFilter = filter && pi === firstValue - 1;
-              const elsewhere = filter ? null : fromElsewhere(c.name);
-              const line = cn('border-b border-border', lastFilter && 'border-b-2 border-b-muted-foreground/40', filter && 'bg-muted/30');
-              return (
-                <tr key={c.key} data-param={c.name} data-kind={c.kind}>
-                  <td className={cn('sticky left-0 z-[1] border-r bg-card px-1 whitespace-nowrap', line)} title={c.note || undefined}>
-                    <span className="flex items-center gap-0.5">
-                      <span className="w-9 shrink-0 text-muted-foreground">{filter ? 'when' : ''}</span>
-                      <CellInput
-                        value={c.name}
-                        label={filter ? 'Name of the filter' : 'Name of the parameter'}
-                        edited={c.was === null || c.was.name !== c.name}
-                        why={why(null, c.key)}
-                        className="w-44 flex-none font-semibold"
-                        onChange={(name) => update(editColumn(grid, c.key, { name }))}
-                      />
-                      {filter ? (
-                        <span className="w-[5.75rem] shrink-0 px-1 text-muted-foreground">filter{c.was === null ? ', new' : ''}</span>
-                      ) : (
-                        <>
-                          <CellInput value={c.unit} label={`Unit of ${c.name}`} placeholder="unit" edited={c.was === null || c.was.unit !== c.unit} className="w-14 flex-none text-muted-foreground" onChange={(unit) => update(editColumn(grid, c.key, { unit }))} />
-                          {/* Gold is kept for what the picked solid takes, so numbers or words is a plain toggle here. */}
-                          <button
-                            type="button"
-                            className={cn('h-6 w-9 shrink-0 rounded-sm border border-transparent text-muted-foreground hover:border-input hover:text-foreground', c.was !== null && c.was.text !== c.text && 'text-edited')}
-                            aria-label={`${c.name} holds ${c.text ? 'words' : 'numbers'}`}
-                            title={`${c.name} holds ${c.text ? 'words' : 'numbers'}; click for ${c.text ? 'numbers' : 'words'}`}
-                            onClick={() => update(editColumn(grid, c.key, { text: !c.text }))}
-                          >
-                            {c.text ? 'abc' : '123'}
-                          </button>
-                        </>
-                      )}
-                      <IconButton label="Move up" className="size-5" onClick={() => update(moveColumn(grid, c.key, -1))}>
-                        <ArrowUp />
-                      </IconButton>
-                      <IconButton label="Move down" className="size-5" onClick={() => update(moveColumn(grid, c.key, 1))}>
-                        <ArrowDown />
-                      </IconButton>
-                      <IconButton label={filter ? 'Take this filter out' : 'Take this parameter out'} className="size-5" onClick={() => update(deleteColumn(grid, c.key))}>
-                        <X />
-                      </IconButton>
-                    </span>
-                    {elsewhere && (
-                      <div className="truncate pl-10 text-primary" title={`The picked solid takes ${c.name} from ${elsewhere}`}>
-                        from {elsewhere}
-                      </div>
-                    )}
-                  </td>
-                  {grid.rows.map((r, ri) => (
-                    <td key={r.key} className={cn('px-0.5', line, rowsPicked.has(r.key) && 'bg-accent/60')}>
-                      <CellInput
-                        value={r.cells[c.key] ?? ''}
-                        label={`Column ${ri + 1}, ${filter ? `when ${c.name}` : c.name}`}
-                        data-cell={`${pi}:${ri}`}
-                        data-asked={asked === `Column ${ri + 1}, ${c.name}` && !filter ? 'yes' : undefined}
-                        className={cn(asked === `Column ${ri + 1}, ${c.name}` && !filter && 'ring-2 ring-primary')}
-                        numeric={!filter && !c.text}
-                        placeholder={filter ? 'any' : ''}
-                        edited={cellEdited(r, c)}
-                        why={why(r.key, c.key)}
-                        picked={givenHere(c.name, r.saved)}
-                        onChange={(text) => update(setCell(grid, r.key, c.key, text))}
-                        onPaste={onPaste(r.key, c.key)}
-                        onKeyDown={onCellKey(pi, ri)}
-                      />
-                    </td>
-                  ))}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        </RightClickMenu>
-        <p className="px-3 py-2 text-muted-foreground">
-          Read left to right: each value comes from the first column that fits and holds it; a blank filter fits anything. A filter cell takes words, numbers, ranges, comparisons and nots as the bench rules do (U, 1-5, "U, M", &lt;0.3, !P). Paste cells from Excel into any cell: a line along a parameter, across the columns.
-        </p>
-        <ReadByList table={object.id} revision={object.revision} />
-      </div>
-    </div>
-  );
-}
-
-/**
- * What reads this parameter table (Table setup plan, decision 4): every dataflow, add-on, reserves table and calculated
- * column, through `p` (its place in their list) or by name; then each parameter, who names it, and the tables read
- * before this one that have it too. A parameter nothing names is marked: no built-in step, field or script reads it.
- */
-function ReadByList({ table, revision }: { table: string; revision: number }) {
-  const { summary } = useWorkspace();
-  const [readBy, setReadBy] = useState<ReadBy | null>(null);
-  const changed = revisionsOf(summary?.objects);
-  useEffect(() => {
-    let live = true;
-    void parametersReadBy(table)
-      .then((r) => live && setReadBy(r))
-      .catch(() => live && setReadBy(null));
-    return () => {
-      live = false;
-    };
-  }, [table, revision, changed]);
-  if (!readBy) return null;
-  const unread = readBy.columns.filter((c) => c.read_by.length === 0);
-  const shadowed = readBy.columns.filter((c) => c.shadowed_by.length > 0);
-  return (
-    <section className="space-y-1 px-3 pb-3" data-slot="read-by">
-      <div className="font-semibold">Read by</div>
-      {readBy.readers.length === 0 ? (
-        <p className="text-muted-foreground">Nothing reads this table yet: add it to a dataflow's parameter tables, a table's setup, or look it up by name.</p>
-      ) : (
-        <ul className="space-y-0.5">
-          {readBy.readers.map((r, i) => (
-            <li key={i} data-reader={r.name}>
-              <span className="text-muted-foreground">{r.kind}</span> {r.name} <span className="text-muted-foreground">· {r.how}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {readBy.readers.length > 0 && unread.length > 0 && (
-        <p className="text-warning" data-slot="read-by-unread">
-          No step, field or script names {unread.map((c) => c.column).join(', ')}.
-        </p>
-      )}
-      {shadowed.length > 0 && (
-        <p className="text-muted-foreground" data-slot="read-by-shadowed">
-          Read first from a table before this one, where its rows fit: {shadowed.map((c) => `${c.column} (${c.shadowed_by.join(', ')})`).join('; ')}.
-        </p>
-      )}
-    </section>
   );
 }
 

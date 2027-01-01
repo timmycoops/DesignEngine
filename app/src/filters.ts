@@ -133,6 +133,22 @@ export const whenText = (when: When) =>
     .map(([k, l]) => `${k}: ${l.trim()}`)
     .join('; ');
 
+/** A filter in words, for a person to read: `Seam L, strips 4-6`, `Everywhere` where it names nothing. A saved range reads
+ * by its name alone. */
+export function whenWords(when: When): string {
+  const said = Object.entries(when).flatMap(([key, list]) => {
+    const all = items(list);
+    if (all.length === 0 || all.includes('*')) return [];
+    const name = key.replace(/_/g, ' ');
+    if (key.toLowerCase() === 'range') return [all.join(', ')];
+    if (all.every((i) => i.startsWith('!'))) return [`${name} not ${all.map((i) => i.slice(1).trim()).join(', ')}`];
+    const one = all.length === 1 && !range(all[0]) && !wordRange(all[0]);
+    return [`${one || name.endsWith('s') ? name : `${name}s`} ${all.join(', ')}`];
+  });
+  const text = said.join(', ');
+  return text ? text[0].toUpperCase() + text.slice(1) : 'Everywhere';
+}
+
 /** A filter read back from its text, or why it can't be. */
 export function readWhen(text: string): { when: When } | { why: string } {
   const when: When = {};

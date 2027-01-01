@@ -1,13 +1,14 @@
-import type { BlockTotal, FieldRule, ParameterTable } from '../bridge';
+import type { BlockTotal, FieldRule, ParameterTable } from '../bridge.ts';
+import { readWhen, whenText, whenWords } from '../filters.ts';
 
 /**
- * A parameter table as the Parameters tab edits it (decision 0075, 5d): filter columns then value columns, each row's cells
- * as typed, the same text as the CSV and the bench rules (`U`, `1-5`, `U,M`, blank for any). Every row and column keeps a
- * key and what it held when the table was opened, so a cell edited since shows as edited wherever rows and columns have
- * moved. Kept apart from the panel, with no runtime imports, so the tests run it on its own.
+ * A parameter as the Parameters page edits it (decision 0157): a row a range of blocks, its filters as one text (`seam: L;
+ * strip: 4-6`, blank for everywhere), then the parameter's own columns across. Every row and column keeps a key and what it
+ * held when the parameter was opened, so a cell edited since shows as edited wherever rows and columns have moved. Kept
+ * apart from the panel so the tests run it on its own.
  */
 
-export type ColumnKind = 'filter' | 'value';
+export type ColumnKind = 'range' | 'value';
 
 export interface GridColumn {
   key: string;
@@ -28,10 +29,15 @@ export interface GridRow {
   cells: Record<string, string>;
   /** Its cells when opened, by column key; null for a row added since. */
   was: Record<string, string> | null;
+  /** Its filters as saved, kept as they were written until its range is typed over. */
+  when?: Record<string, string>;
 }
 
 export interface Grid {
+  /** The range, then the parameter's own columns. */
   columns: GridColumn[];
+  /** What its rows are chosen by, as saved; a row naming something more adds to them on save. */
+  filters: string[];
   rows: GridRow[];
 }
 
@@ -47,22 +53,37 @@ const key = (prefix: string) => `${prefix}${++next}`;
 
 const cellOf = (v: number | string | undefined) => (v === undefined ? '' : String(v));
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const get = (r: Record<string, string> | undefined, name: string) => (r ? (Object.entries(r).find(([k]) => sameName(k, name))?.[1] ?? '') : '');
 
-/** The table as a grid, filters first. */
+/** The range column's key, the same in every grid. */
+export const RANGE = 'range';
+const rangeColumn = (): GridColumn => ({ key: RANGE, kind: 'range', name: 'Range', unit: '', text: true, note: '', was: { name: 'Range', unit: '', text: true } });
+const valuesIn = (g: Grid) => g.columns.filter((c) => c.kind === 'value');
+
+/** The filters a range cell says, or why it doesn't read. */
+export function rangeOf(cell: string): { when: Record<string, string> } | { why: string } {
+  const read = readWhen(cell);
+  if ('why' in read) return read;
+  return { when: Object.fromEntries(Object.entries(read.when).filter(([, l]) => l !== '')) };
+}
+
+/** A row by what it's for, in words: `Seam L, strips 4-6`, `Everywhere`; a range that doesn't read as it's typed. */
+export function rangeWords(cell: string): string {
+  const read = rangeOf(cell);
+  return 'why' in read ? cell : whenWords(read.when);
+}
+
+/** The parameter as a grid: each row's range, then its own columns. */
 export function toGrid(t: ParameterTable): Grid {
   const columns: GridColumn[] = [
-    ...t.filters.map((f) => ({ key: key('c'), kind: 'filter' as const, name: f, unit: '', text: true, note: '', was: { name: f, unit: '', text: true } })),
+    rangeColumn(),
     ...t.columns.map((c) => ({ key: key('c'), kind: 'value' as const, name: c.name, unit: c.unit ?? '', text: !!c.text, note: c.note ?? '', was: { name: c.name, unit: c.unit ?? '', text: !!c.text } })),
   ];
   const rows = t.rows.map((r, i) => {
     const cells: Record<string, string> = {};
-    for (const c of columns) {
-      cells[c.key] = c.kind === 'filter' ? get(r.when, c.name) : cellOf(r.values[c.name] ?? Object.entries(r.values).find(([k]) => sameName(k, c.name))?.[1]);
-    }
-    return { key: key('r'), saved: i, cells, was: { ...cells } };
+    for (const c of columns) cells[c.key] = c.kind === 'range' ? whenText(r.when ?? {}) : cellOf(r.values[c.name] ?? Object.entries(r.values).find(([k]) => sameName(k, c.name))?.[1]);
+    return { key: key('r'), saved: i, cells, was: { ...cells }, when: r.when };
   });
-  return { columns, rows };
+  return { columns, filters: t.filters, rows };
 }
 
 const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
@@ -72,33 +93,41 @@ export const readsAsNumber = (cell: string) => cell.trim() === '' || NUMBER.test
 
 /**
  * The grid as a table to save, with what stops it being saved: a column with no name or named twice, a word in a number
- * column. A row left blank in every cell is left out.
+ * column. A row left blank in every cell is left out; `kept` has
+ * the key of each row that isn't, in the table's order.
  */
-export function fromGrid(g: Grid): { table: ParameterTable; problems: Problem[]; blankRows: number } {
+export function fromGrid(g: Grid): { table: ParameterTable; problems: Problem[]; blankRows: number; kept: string[] } {
   const problems: Problem[] = [];
-  g.columns.forEach((c, i) => {
+  valuesIn(g).forEach((c, i, all) => {
     if (c.name.trim() === '') problems.push({ row: null, column: c.key, why: 'This column has no name' });
-    else if (g.columns.some((d, j) => j < i && sameName(d.name, c.name))) problems.push({ row: null, column: c.key, why: `${c.name.trim()} is named twice` });
+    else if (all.some((d, j) => j < i && sameName(d.name, c.name))) problems.push({ row: null, column: c.key, why: `${c.name.trim()} is named twice` });
   });
-  const filters = g.columns.filter((c) => c.kind === 'filter');
-  const values = g.columns.filter((c) => c.kind === 'value');
+  const values = valuesIn(g);
+  const filters = [...g.filters];
   const table: ParameterTable = {
-    filters: filters.map((c) => c.name.trim()),
+    filters,
     columns: values.map((c) => ({ name: c.name.trim(), ...(c.unit.trim() ? { unit: c.unit.trim() } : {}), ...(c.text ? { text: true } : {}), ...(c.note ? { note: c.note } : {}) })),
     rows: [],
   };
   let blankRows = 0;
+  const kept: string[] = [];
   for (const r of g.rows) {
     if (g.columns.every((c) => (r.cells[c.key] ?? '').trim() === '')) {
       blankRows++;
       continue;
     }
-    const when: Record<string, string> = {};
-    const vals: Record<string, number | string> = {};
-    for (const c of filters) {
-      const cell = (r.cells[c.key] ?? '').trim();
-      if (cell) when[c.name.trim()] = cell;
+    const cell = r.cells[RANGE] ?? '';
+    let when = r.when ?? {};
+    if (cell !== r.was?.[RANGE]) {
+      const read = rangeOf(cell);
+      if ('why' in read) problems.push({ row: r.key, column: RANGE, why: read.why });
+      else {
+        // A filter spelt as the parameter has it, whatever its case; one it hasn't is added to them.
+        when = Object.fromEntries(Object.entries(read.when).map(([k, l]) => [filters.find((f) => sameName(f, k)) ?? k, l]));
+        for (const k of Object.keys(when)) if (!filters.includes(k)) filters.push(k);
+      }
     }
+    const vals: Record<string, number | string> = {};
     for (const c of values) {
       const cell = (r.cells[c.key] ?? '').trim();
       if (!cell) continue;
@@ -108,9 +137,10 @@ export function fromGrid(g: Grid): { table: ParameterTable; problems: Problem[];
       }
       vals[c.name.trim()] = c.text ? cell : Number(cell);
     }
+    kept.push(r.key);
     table.rows.push(Object.keys(when).length ? { when, values: vals } : { values: vals });
   }
-  return { table, problems, blankRows };
+  return { table, problems, blankRows, kept };
 }
 
 /** Whether a cell has changed since the table was opened (a new row's or new column's cells always have). */
@@ -149,27 +179,27 @@ export function moveRow(g: Grid, row: string, by: -1 | 1): Grid {
   return { ...g, rows };
 }
 
-/** A new column of a kind, after the last of its kind, named so it doesn't clash. */
-export function addColumn(g: Grid, kind: ColumnKind): Grid {
-  const base = kind === 'filter' ? 'attribute' : 'value';
-  let name = base;
-  for (let n = 2; g.columns.some((c) => sameName(c.name, name)); n++) name = `${base}_${n}`;
-  const column: GridColumn = { key: key('c'), kind, name, unit: '', text: kind === 'filter', note: '', was: null };
-  const lastOfKind = g.columns.map((c) => c.kind).lastIndexOf(kind);
-  const at = lastOfKind >= 0 ? lastOfKind + 1 : kind === 'filter' ? 0 : g.columns.length;
-  return { ...g, columns: [...g.columns.slice(0, at), column, ...g.columns.slice(at)] };
+/** Rows for ranges, in order, each blank in every column: at the top, so no wider row takes their blocks first, or above a row picked. */
+export function addRowsFor(g: Grid, ranges: string[], at = 0): { grid: Grid; added: string[] } {
+  const rows = ranges.map((range): GridRow => ({ key: key('r'), saved: null, cells: { [RANGE]: range }, was: null }));
+  return { grid: { ...g, rows: [...g.rows.slice(0, at), ...rows, ...g.rows.slice(at)] }, added: rows.map((r) => r.key) };
+}
+
+/** A new column after the rest, named so it doesn't clash. */
+export function addColumn(g: Grid): Grid {
+  let name = 'value';
+  for (let n = 2; g.columns.some((c) => sameName(c.name, name)); n++) name = `value_${n}`;
+  return { ...g, columns: [...g.columns, { key: key('c'), kind: 'value', name, unit: '', text: false, note: '', was: null }] };
 }
 
 /**
  * The grid as saved with a table as edited elsewhere laid on it (the Reserves case tab's settings, Reserves case plan,
- * decision 11): where its filters and rows' filters line up with the grid's, each value cell as the table has it and a
+ * decision 11): where its rows' ranges line up with the grid's, each value cell as the table has it and a
  * value column it adds put in after the rest, so what changed shows as edited; where they don't, the table as it is.
  */
 export function withTable(g: Grid, t: ParameterTable): Grid {
-  const filters = g.columns.filter((c) => c.kind === 'filter');
-  const sameFilters = filters.length === t.filters.length && filters.every((c, i) => sameName(c.name, t.filters[i]));
-  const sameRows = g.rows.length === t.rows.length && g.rows.every((r, i) => filters.every((c) => r.cells[c.key] === get(t.rows[i].when, c.name)));
-  if (!sameFilters || !sameRows) return toGrid(t);
+  const sameRows = g.rows.length === t.rows.length && g.rows.every((r, i) => r.cells[RANGE] === whenText(t.rows[i].when ?? {}));
+  if (!sameRows) return toGrid(t);
   let out = g;
   for (const c of t.columns) {
     if (out.columns.some((x) => x.kind === 'value' && sameName(x.name, c.name))) continue;
@@ -177,7 +207,7 @@ export function withTable(g: Grid, t: ParameterTable): Grid {
   }
   const rows = out.rows.map((r, i) => {
     const cells = { ...r.cells };
-    for (const c of out.columns.filter((x) => x.kind === 'value')) {
+    for (const c of valuesIn(out)) {
       cells[c.key] = cellOf(t.rows[i].values[c.name] ?? Object.entries(t.rows[i].values).find(([k]) => sameName(k, c.name))?.[1]);
     }
     return { ...r, cells };
@@ -189,7 +219,7 @@ export const deleteColumn = (g: Grid, column: string): Grid => ({ ...g, columns:
 
 export const editColumn = (g: Grid, column: string, change: Partial<Pick<GridColumn, 'name' | 'unit' | 'text'>>): Grid => ({ ...g, columns: g.columns.map((c) => (c.key === column ? { ...c, ...change } : c)) });
 
-/** A column moved left (-1) or right (+1), among its own kind: filters stay before values. */
+/** A column moved left (-1) or right (+1), the range staying first. */
 export function moveColumn(g: Grid, column: string, by: -1 | 1): Grid {
   const i = g.columns.findIndex((c) => c.key === column);
   const j = i + by;
@@ -268,35 +298,13 @@ export function paste(g: Grid, row: string, column: string, block: string[][]): 
   return { grid: { ...grid, rows }, cut };
 }
 
-/**
- * A block of cells pasted into the grid as the tab shows it, turned (Tim, 16 November: parameters down the side): a line
- * of the block runs across the table's rows for one parameter, the next line the next parameter down. Columns are added
- * to the right as needed; cells past the last parameter are left out and counted.
- */
-export function pasteTurned(g: Grid, row: string, column: string, block: string[][]): { grid: Grid; cut: number } {
-  const turned: string[][] = [];
-  block.forEach((line, i) =>
-    line.forEach((text, j) => {
-      turned[j] ??= [];
-      turned[j][i] = text; // a cell the block doesn't give stays a hole, and leaves the grid's cell as it was
-    }),
-  );
-  return paste(g, row, column, turned);
-}
-
 const quoteCell = (s: string) => (/[\t\n\r"]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s);
-const heading = (c: GridColumn) => (c.kind === 'filter' ? `when ${c.name}` : c.unit ? `${c.name} (${c.unit})` : c.name);
+const heading = (c: GridColumn) => (c.unit ? `${c.name} (${c.unit})` : c.name);
 
-/** Rows as Excel takes them: a header line of the columns as CSV heads them, then a line a row, tabs between. */
+/** Rows as Excel takes them: a header line of the columns, then a line a row, tabs between. */
 export function copyText(g: Grid, rows: Set<string> | null): string {
   const lines = g.rows.filter((r) => !rows || rows.has(r.key)).map((r) => g.columns.map((c) => quoteCell(r.cells[c.key] ?? '')).join('\t'));
   return [g.columns.map((c) => quoteCell(heading(c))).join('\t'), ...lines].join('\n');
-}
-
-/** As the tab shows it, turned: a line a filter or parameter, its heading first, then its cells across the rows. */
-export function copyTextTurned(g: Grid, rows: Set<string> | null): string {
-  const picked = g.rows.filter((r) => !rows || rows.has(r.key));
-  return g.columns.map((c) => [heading(c), ...picked.map((r) => r.cells[c.key] ?? '')].map(quoteCell).join('\t')).join('\n');
 }
 
 /** A dataflow field's rule as a choice, and back (decision 0129): the rules a column of units can work, each the rule

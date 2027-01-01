@@ -139,6 +139,8 @@ fn filter_keys(f: &RowFlow) -> std::collections::HashSet<String> {
             keys.extend(formula.when.keys().map(|k| k.to_lowercase()));
         }
     }
+    // Those filters find their ranges' rows on their own: a row carries its ranges only for its parameters (0157).
+    keys.remove(zd_core::ranges::RANGE_KEY);
     keys.extend(row_units::filter_keys(&f.tables));
     keys
 }
@@ -217,7 +219,11 @@ fn run_row_flow_keeping(
     let own: Vec<&str> = f.columns.iter().map(|(_, c)| c.as_str()).collect();
     t.columns.retain(|c| !own.contains(&c.name.as_str()));
     let n = t.rows();
-    let keys = filter_keys(f);
+    let mut keys = filter_keys(f);
+    if row_units::names_ranges(&lookups.named) {
+        keys.insert(zd_core::ranges::RANGE_KEY.into());
+    }
+    row_units::check_ranges(&t.ranges, f.tables.iter().map(|p| ("its parameters,", p.as_ref()))).map_err(|e| format!("{}: {e}", f.name))?;
     // Its range may name the table's ranges (0113): the rows they hold. One the table hasn't is refused, never run on
     // nothing.
     zd_core::ranges::check(&t.ranges, &f.range, None).map_err(|e| format!("{}'s range: {e}", f.name))?;
@@ -383,7 +389,7 @@ fn run_formula_step(
         for (name, x) in words.iter() {
             v.push((name.as_str(), x[row].clone().map_or(ScriptValue::None, ScriptValue::Text)));
         }
-        row_units::unit_of(v, row_units::parameters_for(&f.tables, &row_units::row_attributes(t, row, Some(keys))))
+        row_units::unit_of(v, &f.tables, &row_units::row_attributes(t, row, Some(keys)))
     };
     let input = ColumnInput { units: rows.iter().map(|&r| unit(r)).collect(), ..Default::default() };
     let (sets_all, stopped) = row_units::run_in_batches(&formula, &input);

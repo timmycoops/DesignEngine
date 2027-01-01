@@ -180,6 +180,27 @@ impl<'a> Ranges<'a> {
         named.into_iter().filter_map(|i| find(self.ranges, i)).any(|r| self.range_fits(r, attributes, depth + 1))
     }
 
+    /// The ranges a thing carrying these attributes is in, as it carries them under `range` for a parameter's rows
+    /// (decision 0157): each one's name and its id, a comma list, empty where it's in none.
+    pub fn carried(&self, attributes: &Attributes) -> String {
+        self.ranges.iter().filter(|r| self.range_fits(r, attributes, 1)).flat_map(|r| [r.name.clone(), r.id.to_string()]).collect::<Vec<_>>().join(", ")
+    }
+
+    /// The attributes with the ranges they're in under `range`, after any word they carry there already.
+    pub fn carrying(&self, attributes: &Attributes) -> Attributes {
+        let own = crate::attribute_ci(attributes, RANGE_KEY).map(crate::attribute_word).unwrap_or_default();
+        let held: Vec<String> = [own, self.carried(attributes)].into_iter().filter(|w| !w.is_empty()).collect();
+        let mut out: Attributes = attributes.iter().filter(|(k, _)| !k.eq_ignore_ascii_case(RANGE_KEY)).map(|(k, v)| (k.to_string(), v.clone())).collect();
+        out.insert(RANGE_KEY.into(), AttrValue::Text(held.join(", ")));
+        out
+    }
+
+    /// The names its ranges are judged by: its levels, and every name their words give.
+    pub fn read_by(&self) -> BTreeSet<String> {
+        let words = self.ranges.iter().flat_map(|r| r.words.keys()).filter(|k| !k.eq_ignore_ascii_case(RANGE_KEY));
+        self.levels.iter().chain(words).map(|k| k.to_lowercase()).collect()
+    }
+
     /// Whether attributes fit a range: its words, or a node picked that their leaf is under.
     pub fn range_fits(&self, range: &Range, attributes: &Attributes, depth: usize) -> bool {
         if range.is_picked() {

@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use zd_core::ranges::{RANGE_KEY, Ranges};
 use zd_core::{AttrValue, Attributes, ColumnValues, ParamValue, ParameterTable, Table, TableColumn};
 use zd_script::{ColumnInput, Formula, Problem, ScriptValue, UnitInput, UnitSets, Values};
 
@@ -27,8 +28,26 @@ pub fn filter_keys(tables: &[Arc<ParameterTable>]) -> HashSet<String> {
     keys
 }
 
+/// Whether any parameter table looked up by name has a row that names a range (0157), so a record passed to `lookup` must
+/// carry those it's in.
+pub fn names_ranges(named: &[(String, zd_script::LookedUp)]) -> bool {
+    named.iter().any(|(_, t)| matches!(t, zd_script::LookedUp::Parameters(p) if p.names_a_range()))
+}
+
+/// Refuses a parameter row naming a range the table it's read for hasn't (0157), by its table, where known, and its row:
+/// read on, the row would fit nothing and the value under it be taken without a word.
+pub fn check_ranges<'a>(ranges: &[zd_core::Range], tables: impl IntoIterator<Item = (&'a str, &'a ParameterTable)>) -> Result<(), String> {
+    for (name, t) in tables {
+        for (i, r) in t.rows.iter().enumerate() {
+            zd_core::ranges::check(ranges, &r.when, None).map_err(|e| format!("{name} row {}: {e}", i + 1))?;
+        }
+    }
+    Ok(())
+}
+
 /// A row's words and numbers as attributes: what a range or a step's filter fits, and what its parameter rows are matched
-/// on. Only the columns `keys` names (lower case), where given. An empty cell gives nothing.
+/// on. Only the columns `keys` names (lower case), where given; the ranges the row is in among them, where they name
+/// `range` (0157). An empty cell gives nothing.
 pub fn row_attributes(table: &Table, row: usize, keys: Option<&HashSet<String>>) -> Attributes {
     let mut a = Attributes::new();
     for c in table.columns.iter().filter(|c| keys.is_none_or(|k| k.contains(&c.name.to_lowercase()))) {
@@ -45,6 +64,20 @@ pub fn row_attributes(table: &Table, row: usize, keys: Option<&HashSet<String>>)
             }
         }
     }
+    with_ranges(table, a, keys, |read| row_attributes(table, row, Some(read)))
+}
+
+/// Attributes with the ranges the row or group is in, where `keys` name `range` (0157): judged by what the table's ranges
+/// read, which `of` gives.
+fn with_ranges(table: &Table, a: Attributes, keys: Option<&HashSet<String>>, of: impl Fn(&HashSet<String>) -> Attributes) -> Attributes {
+    if !keys.is_some_and(|k| k.contains(RANGE_KEY)) {
+        return a;
+    }
+    let ranges = Ranges::of(table);
+    let read: HashSet<String> = ranges.read_by().into_iter().filter(|k| k != RANGE_KEY).collect();
+    let held = ranges.carrying(&of(&read)).get(RANGE_KEY).cloned().expect("always carried");
+    let mut a = a;
+    a.insert(RANGE_KEY.into(), held);
     a
 }
 
@@ -69,7 +102,7 @@ pub fn group_attributes(table: &Table, rows: &[usize], keys: Option<&HashSet<Str
             }
         }
     }
-    a
+    with_ranges(table, a, keys, |read| group_attributes(table, rows, Some(read)))
 }
 
 /// A parameter's value as a formula reads it.
@@ -235,10 +268,12 @@ pub fn row_fields<'a>(table: &'a Table, row: usize, takes: &dyn Fn(&TableColumn)
         .collect()
 }
 
-/// The unit a row, a group of rows or an object is handed over as: its cells and its parameters. It has no block, no
-/// working section and no ROM coal: those are a block column's.
-pub fn unit_of(fields: Vec<(&str, ScriptValue)>, parameters: Values) -> UnitInput {
-    UnitInput { fields: zd_script::values(fields), block: zd_script::values([]), parameters, section: None, rom_coal: None }
+/// The unit a row, a group of rows or an object is handed over as: its cells, and the parameters `tables` give a thing
+/// carrying `attributes`. It has no working section and no ROM coal, which are a block column's, and of a block only the
+/// ranges it's in, where the attributes say them, so `lookup(…, row)` can match a row that names one (0157).
+pub fn unit_of(fields: Vec<(&str, ScriptValue)>, tables: &[Arc<ParameterTable>], attributes: &Attributes) -> UnitInput {
+    let held = attributes.get(RANGE_KEY).map(|v| (RANGE_KEY, ScriptValue::Text(zd_core::attribute_word(v))));
+    UnitInput { fields: zd_script::values(fields), block: zd_script::values(held), parameters: parameters_for(tables, attributes), section: None, rom_coal: None }
 }
 
 /// A formula run on every unit of `input`, a batch at a time on every core, and only a batch it stops in a unit at a time,
@@ -383,7 +418,7 @@ mod tests {
         let t = rows();
         let declared = zd_script::Declared { fields: vec![zd_script::FieldDecl::number("ash", "%"), zd_script::FieldDecl::number("twice", "%")], labels: vec!["strip".into()], parameters: Vec::new(), libraries: Default::default(), lookups: Default::default() };
         let formula = Formula::compile("def formula(row, p):\n    row.twice = row.ash * 2\n", declared).unwrap();
-        let input = ColumnInput { units: (0..4).map(|r| unit_of(row_fields(&t, r, &|_| true), zd_script::values([]))).collect(), ..Default::default() };
+        let input = ColumnInput { units: (0..4).map(|r| unit_of(row_fields(&t, r, &|_| true), &[], &Attributes::new())).collect(), ..Default::default() };
         let (sets, stopped) = run_in_batches(&formula, &input);
         let twice: Vec<(usize, Option<ScriptValue>)> = sets.iter().map(|s| (s.unit, s.get("twice").cloned())).collect();
         assert_eq!(twice, [(0, Some(ScriptValue::Number(20.0))), (2, Some(ScriptValue::Number(60.0))), (3, Some(ScriptValue::Number(80.0)))]);

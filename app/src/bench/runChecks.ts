@@ -215,7 +215,7 @@ export async function runChecks(
     } else if (config.ranges) {
       results.ranges = await checkRanges(config.ranges, log, show, dock, config.pictures ? viewport : null);
     } else if (config.library) {
-      results.library = await checkLibrary(config.library, log, show, dock, config.pictures ? viewport : null);
+      results.library = await checkLibrary(config.library, log, show, dock, pick, config.pictures ? viewport : null);
     } else if (config.fields) {
       results.fields = await checkFields(config.fields, log, show, dock, config.pictures ? viewport : null);
     } else if (config.case) {
