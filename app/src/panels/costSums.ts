@@ -53,13 +53,35 @@ export function shares(lines: readonly CostLineView[]): { moving: number; loaded
   const moving = total(lines.filter(moves).map((l) => l.total));
   return { moving: moving / all, loaded: (moving + total(lines.filter((l) => l.part === 'load').map((l) => l.total))) / all };
 }
-/** What the whole run came to: `$665,000`, `$3.69 a BCM of waste`, `$33.25 a tonne of coal`. */
-export function costsLead(run: Pick<CostsRunView, 'total' | 'waste' | 'coal'>): Said {
-  const parts = [
+/** Under this much apart, one haul cost is as good as another. */
+const ALIKE = 0.02;
+/** How hauling's $ a BCM goes over the run: where it starts and ends and when it gets there, or its dearest period where that's between. */
+function haulWords(run: CostsRunView): string {
+  const p = costPeriods(run);
+  const at = p ? costRows(p).flatMap((r) => (r.haul === null ? [] : [{ label: r.label, haul: r.haul }])) : [];
+  if (at.length < 2) return '';
+  const [first, last] = [at[0], at[at.length - 1]];
+  const dearest = at.reduce((a, r) => (r.haul > a.haul ? r : a));
+  if (dearest.haul > (1 + ALIKE) * Math.max(first.haul, last.haul)) return `hauling is dearest in ${dearest.label}, ${each(dearest.haul)} a BCM`;
+  if (Math.abs(last.haul - first.haul) <= ALIKE * first.haul) return '';
+  const there = at[at.findLastIndex((r) => Math.abs(r.haul - last.haul) > ALIKE * last.haul) + 1];
+  return `hauling ${last.haul < first.haul ? 'falls' : 'rises'} from ${each(first.haul)} to ${each(last.haul)} a BCM by ${there.label}`;
+}
+/**
+ * What the page opens with (decision 0149): what the run costs, a BCM and a tonne, the share hauling and dumping take, and how
+ * hauling goes over the run.
+ */
+export function costsLead(run: CostsRunView, lines: readonly CostLineView[]): Said {
+  const a = [
     [over(run.total, run.waste), 'a BCM of waste'],
     [over(run.total, run.coal), 'a tonne of coal'],
   ] as const;
-  return [{ words: money(run.total), strong: true }, ...parts.flatMap(([x, words]) => (x === null ? [] : [{ words: `, ${each(x)} ${words}` }]))];
+  const parts = a.flatMap(([x, words]) => (x === null ? [] : [`${each(x)} ${words}`]));
+  const out: Said = [{ words: 'The run costs ' }, { words: money(run.total), strong: true }, { words: `${parts.length ? `: ${parts.join(', or ')}` : ''}.` }];
+  const moving = shares(lines)?.moving ?? 0;
+  const haul = haulWords(run);
+  if (moving > 0) out.push({ words: ' Hauling and dumping is ' }, { words: moving > 0.995 ? 'all' : `${fmt(100 * moving)} %`, strong: true }, { words: ` of it${haul ? `, and ${haul}` : ''}.` });
+  return out;
 }
 
 // ---- By period --------------------------------------------------------------------------------------------------------

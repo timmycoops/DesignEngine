@@ -103,7 +103,7 @@ export function CostsPage({ view, held, costs, edit, run, ribbonSlot }: { view: 
             <b>Changed since the run:</b> {stale}. These are the costs of the run as it was.
           </Banner>
         )}
-        {set && sheet === 'result' && page && !page.refused && <Result page={page} colours={colours} />}
+        {set && sheet === 'result' && page && !page.refused && <Result page={page} colours={colours} stale={!!stale} />}
         {set && sheet === 'rates' && <Rates view={view} page={page} edit={edit} />}
       </div>
     </>
@@ -132,7 +132,7 @@ function NoCosts({ view, held }: { view: ScheduleSetupView; held: BlendHeld }) {
 
 // ---- Result -----------------------------------------------------------------------------------------------------------
 
-function Result({ page, colours }: { page: CostsPageView; colours: BlendColours }) {
+function Result({ page, colours, stale }: { page: CostsPageView; colours: BlendColours; stale: boolean }) {
   const run = page.run;
   if (!run) return <p className="text-muted-foreground">Run it to see what it costs.</p>;
   if (run.total <= 0)
@@ -142,12 +142,16 @@ function Result({ page, colours }: { page: CostsPageView; colours: BlendColours 
         <PanelButton onClick={() => showCostsSheet('rates')}>Type the rates</PanelButton>
       </p>
     );
+  const lead = costsLead(run, page.lines);
   return (
     <>
+      <p className={cn('max-w-[82ch] text-base', stale && 'opacity-60')} data-slot="costs-lead" data-lead={lead.map((s) => s.words).join('')}>
+        <Words said={lead} />
+      </p>
       {/* Side by side where the page has room for both. */}
       <div className="@container">
         <div className={cn('grid items-start gap-3', run.dumps.length > 0 && '@4xl:grid-cols-2')}>
-          <Money page={page} run={run} colours={colours} />
+          <Money page={page} colours={colours} />
           {run.dumps.length > 0 && <ByDump run={run} />}
         </div>
       </div>
@@ -158,13 +162,13 @@ function Result({ page, colours }: { page: CostsPageView; colours: BlendColours 
 
 const REST = 'var(--muted-foreground)';
 
-function Money({ page, run, colours }: { page: CostsPageView; run: CostsRunView; colours: BlendColours }) {
+function Money({ page, colours }: { page: CostsPageView; colours: BlendColours }) {
   const bars = costBars(page.lines);
   const s = shares(page.lines);
   const moving = productColour(colours, 0);
   const pc = (x: number) => `${fmt(100 * x)} %`;
   return (
-    <Card slot="costs-money" title="Where the money goes" small={<Words said={costsLead(run)} />}>
+    <Card slot="costs-money" title="Where the money goes">
       <table className="w-full text-xs">
         <tbody>
           {bars.map((b) => (
