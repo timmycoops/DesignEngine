@@ -85,6 +85,12 @@ export function kt(tonnes: number): string {
   const k = tonnes / 1000;
   return `${k.toLocaleString('en-AU', { maximumFractionDigits: k < 10 ? 1 : 0 })} kt`;
 }
+/** An amount as a page's opening sentence says it, and as the report's first page does: `11.5 MBCM`, `2.21 Mt`, `720 kt`, `950 t`. */
+export function bigWords(v: number, unit: string): string {
+  const size = Math.abs(v);
+  if (size >= 999_500) return `${fmt(v / 1e6, size >= 9_995_000 ? 1 : 2)} M${unit}`;
+  return size >= 1000 ? `${fmt(v / 1000, size >= 99_950 ? 0 : 1)} k${unit}` : `${fmt(v)} ${unit}`;
+}
 /** Money short: `$950`, `$12 k`, `$3.4 M`, a loss `−$950`. */
 export function dollars(v: number): string {
   const [x, sign] = [Math.abs(v), v < 0 ? '−' : ''];
@@ -113,3 +119,5 @@ export const kindLabel: Record<ObjectKind, string> = {
 export const canColour = (o: ObjectSummary) => o.drawn && o.kind !== 'solid';
 /** Seen through on its own: what canColour takes, and seam horizons. A layer's solids go by the layer. */
 export const canSeeThrough = (o: ObjectSummary) => canColour(o) || o.kind === 'seam_model';
+/** Words with each number kept on a line with its unit: `39 %` and `5,476 kt` never break between the two. */
+export const together = (words: string) => words.replace(/(\d) (?=%|(?:kt|Mt|t|[Mk]?BCM|[Mk]|h)\b)/g, '$1\u00a0');

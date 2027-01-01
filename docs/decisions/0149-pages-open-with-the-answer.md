@@ -1,0 +1,35 @@
+# 0149 — A results page opens with its answer
+
+Date: 2027-01-01 · Status: accepted (Tim, 2027-01-01, each page marked "Build it" on the drawings)
+
+From the UI lift plan, workstream 6. Each page was drawn as it was and as proposed, and Tim marked each.
+
+## Why
+
+A planner opens a results page to find out what the run came to. Some pages said so first (Dumps, Hauls, Trucks, the levers). Others opened
+with dates and counts in small grey words, with what the page lacked, or with a table to work it out from.
+
+## Decision
+
+1. **A results page opens with its answer in a sentence or two**, the figures that matter in bold. Then a few key figures, then the chart,
+   then the table.
+2. **What holds the plan back is in the sentence** where the run knows it: the slowest month, the limit that holds a product.
+3. **What a page lacks comes after what it has.** A warning stays above the sentence, as it says whether to trust it.
+4. **How a part is read goes behind a mark by its title** (the card's `tip`), not in words across its head.
+5. **Each sentence is a function with hand sums for tests**, in its page's own sums file. The page works out nothing.
+6. **An amount in the sentence is said short**: 11.5 MBCM, 2.21 Mt, 720 kBCM, as the report's first page says it. Tables keep every figure
+   in full.
+
+## Output
+
+The sentence says what the run dug, when it finishes, and its slowest full month. A month is full for waste, or for coal, when that work was
+going on from its first hour to its last, so a month cut short by the start or the end is never called slow. Months within 2 % of each other
+have no slowest. A full month with none of it dug is said as that.
+
+Waste by period, the Gantt and a row a period are on one page, **Summary**, in place of the Gantt and By period views. Lines and By leaf stay
+on their buttons. The page scrolls with the wheel, so the Gantt zooms with Ctrl and the wheel, or its slider.
+
+The strip ratio leaves out a process that doesn't dig, such as drilling measured in BCM, as the engine does for a case. The reports beside Play
+read the same sum, so they change with it.
+
+`--schedule` holds the sentence, and its bars to the waste dug.

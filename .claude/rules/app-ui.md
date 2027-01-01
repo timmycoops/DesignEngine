@@ -92,7 +92,7 @@ changes the map here first, in its own decision.
   frame with no script, the workbook as the engine's cells; no figure worked out in the app; with Pit pictures ticked, where they're
   taken from, kept with the report in words: `pictureView.ts`), the Input group on a shared input's page (`InputPage`: the deposit, a
   calendars, downtime or parameter table, the surface; the crumb Inputs, no tab lit, the scenarios reading it beside it),
-  the output's views on Output; no part holds buttons in its card's head.
+  the output's views on Output (Summary, Lines, By leaf; 0149); no part holds buttons in its card's head.
   Each part is a page of its own filling the side (`ScheduleSetup` in `schedule-page`), no dock. The view shows only where
   the pit matters (0132, decision 4): on Equipment above the path, on Play filling the page with the timeline under it
   and the reports beside it, and beside a part's page while a row or unit is shown on the pit (a rates row's Show, a dependency rule's Show), and always
@@ -220,6 +220,9 @@ changes the map here first, in its own decision.
   the axes, `room` and `tipAt` from `design-system/chart` (from `chartParts` where a sum makes the chart, or a test reads it). A page's
   boxes are one deep: no box round the page, no card in a card, a column beside the page told by a line. `tests/look.test.mjs` fails a
   page that makes its own.
+- **A results page opens with its answer** (0149): a `text-base` sentence made by a function in the page's own sums file, with its
+  hand sums in `tests/`; then key figures, the chart, the table. What it lacks comes after, warnings before. Amounts in it are
+  `bigWords` or `kt`. How a part is read goes in its card's `tip`, never along its head.
 - **Words come in four sizes** (0145): `text-xs` 12 px, `text-sm` 13, `text-base` 15 for a page's title and lead, `text-lg` 18 for a
   figure that stands alone; a chart's words 12. No other size works, and `tests/look.test.mjs` fails one typed in.
 - **A date, a unit and an amount are written by `panels/format.ts`**, never by hand (0145): `dayWords` 31 May 2027, `timeWords`

@@ -18,7 +18,7 @@ import { useWorkspace } from '@/workspace/context';
 import { focusPart, publishTrucks } from '@/workspace/scheduleSide';
 import { onTrucksSheet, showTrucksSheet, type TrucksSheet, trucksSheet } from '@/workspace/trucksSheet';
 import { alike, Box, partOf, Seconds, Swatch, TD, TDN, TH, THN, wide } from './blendKit';
-import { dayWords, fmt, numbered } from './format';
+import { dayWords, fmt, numbered, together } from './format';
 import { Kept, type Worked } from './kept';
 import type { BlendHeld } from './ScheduleBlend';
 import type { PathEdit } from './SchedulePath';
@@ -182,7 +182,7 @@ function useLook(): [(el: HTMLElement | null) => void, Colours] {
 }
 export const Words = ({ said }: { said: Said }) => (
   <>
-    {said.map((s, k) => (s.strong ? <b key={k}>{s.words}</b> : <span key={k}>{s.words}</span>))}
+    {said.map((s, k) => (s.strong ? <b key={k}>{together(s.words)}</b> : <span key={k}>{together(s.words)}</span>))}
   </>
 );
 export const Line = ({ dashed, colour }: { dashed?: boolean; colour?: string }) => <i className={cn('mr-1.5 inline-block w-4 border-t-2 align-middle', dashed && 'border-dashed', !colour && (dashed ? 'border-muted-foreground' : 'border-foreground'))} style={colour ? { borderColor: colour } : undefined} />;
