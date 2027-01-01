@@ -37,7 +37,7 @@ fn table(s: &Session, id: ObjectId) -> Table {
 
 fn mine() -> (Session, ObjectId, ObjectId) {
     let mut s = formula_pit::session();
-    let t = import(&mut s, "Blocks", "Pit,Strip,Block,waste (bcm),coal (t),rehandle (bcm)\nNorth,S1,B1,480000,96000,48000\nSouth,S1,B1,240000,192000,24000\n");
+    let t = import(&mut s, "Blocks", "Pit,Strip,Block,waste (bcm),coal (t),rehandle (bcm),crew (h)\nNorth,S1,B1,480000,96000,48000,8\nSouth,S1,B1,240000,192000,24000,9\n");
     s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Pit" }, { "name": "Strip" }, { "name": "Block" }] })).unwrap();
     s.run("table.fields", json!({ "table": t, "fields": [{ "name": "rehandle", "rule": { "by": "sum" } }] })).unwrap();
     let processes = import(&mut s, "Processes", "process,field,order,digs\nPrestrip,waste,1,yes\nCoal dig,coal,2,yes\n");
@@ -111,8 +111,12 @@ fn a_measure_is_worked_on_the_totals_never_averaged() {
 fn a_measure_is_on_any_table() {
     let mut s = formula_pit::session();
     let t = import(&mut s, "Trucks", "truck,moved (t),worked (h)\nT1,900,10\nT2,600,8\nT3,500,7\n");
-    s.run("table.fields", json!({ "table": t, "fields": [{ "name": "worked", "rule": { "by": "sum" } }] })).unwrap();
     measure(&mut s, t, "an_hour", "t/h", "row.moved / row.worked");
+    // Hours with no rule have no total, and the measure says so; given one, it's worked.
+    let of = table_measures(s.project(), &table(&s, t)).remove(0);
+    assert_eq!((of.whole, of.said.as_deref()), (None, Some("worked has no rule yet: say how it adds up, or it won't total")));
+    s.run("table.fields", json!({ "table": t, "fields": [{ "name": "worked", "rule": { "by": "sum" } }] })).unwrap();
+    assert_eq!(table_measures(s.project(), &table(&s, t))[0].said, None);
     near(table_measures(s.project(), &table(&s, t))[0].whole.unwrap(), 80.0, "t an hour");
 }
 
@@ -146,6 +150,15 @@ fn the_schedule_pages_read_the_table_s_measures() {
     let margin = of(&m.measures, "margin");
     same(&margin.each, &[Some(-20.0 * JUNE), Some(100.0 * july - 20.0 * JULY), Some(3_840_000.0)], "margin");
     near(margin.whole.unwrap(), 28_800_000.0 - 14_400_000.0, "margin, the run's");
+    // One that reads a field with no rule, through another formula too, says which.
+    measure(&mut s, t, "a_crew_hour", "t/h", "row.coal / row.crew");
+    measure(&mut s, t, "a_shift", "t", "row.a_crew_hour * 12");
+    let m = schedule_measures(s.project(), id, "by month").unwrap();
+    assert_eq!(of(&m.measures, "a_shift").whole, None);
+    for name in ["a_shift", "a_crew_hour"] {
+        assert!(m.said.contains(&format!("{name}: crew has no rule yet: say how it adds up, or it won't total")), "{:?}", m.said);
+        s.run("table.remove_column", json!({ "table": t, "column": name })).unwrap();
+    }
     // By quarter: July and August are one.
     let q = schedule_measures(s.project(), id, "by quarter").unwrap();
     same(&of(&q.measures, "waste_coal").each, &[None, Some(JULY / 288_000.0)], "by quarter");

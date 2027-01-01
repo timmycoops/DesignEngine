@@ -41,7 +41,8 @@ tick. Output asks for the measures after the run is on the page, so a large mine
 
 - **Tests**, worked by hand (`crates/zd-commands/tests/measures.rs`, to a part in a million million; a kept case to 1e-6): two pits with 720,000 BCM over 288,000 t give 2.5, where an average of
   the two blocks says 3.125, and 2.75 with rehandle written in. By month and by week, on a case's first twelve months, in the report and its workbook, and a
-  chart stacked by pit. Tonnes an hour on a table of trucks. Words, and a measure that adds up, refused. A new measure leaves a run current, where a changed rate doesn't.
+  chart stacked by pit. Tonnes an hour on a table of trucks. Words, and a measure that adds up, refused, and one that reads a field
+  with no rule says which. A new measure leaves a run current, where a changed rate doesn't.
 - **In the app** (`--formulas`): on the demo's 1,436 rows, waste over coal written on the Measures sheet gives 7.56 for the whole table, and every strip its own; a bar a
   month for 32 months, each the run's own waste over coal to a part in a million; the same on Output and Play, with the run still up to date; and a case
   judged by it. The Schedule, Cases, Reports and chart checks pass, but the chart check's two clipboard steps, as before (0121).

@@ -115,7 +115,13 @@ pub(crate) fn on_a_run<T>(project: &Project, scenario: ObjectId, edges: &PeriodE
     let by_period = periods.each(&parts);
     let mut said = worked.notes();
     said.extend(periods.notes(&parts, &|_| true, &[]));
-    Ok(Some(read(&Dug { parts: &parts, worked: &worked, measures: table.measures().collect(), by_period, said })))
+    let mut dug = Dug { parts: &parts, worked: &worked, measures: table.measures().collect(), by_period, said };
+    let untotalled: Vec<Option<String>> = table.measures().map(|m| no_total(table, m)).collect();
+    if untotalled.iter().any(Option::is_some) {
+        let whole = dug.in_first(dug.by_period.len());
+        dug.said.extend(untotalled.into_iter().zip(whole).zip(&dug.measures).filter(|((_, whole), _)| whole.is_none()).filter_map(|((why, _), m)| Some(format!("{}: {}", m.name, why?))));
+    }
+    Ok(Some(read(&dug)))
 }
 
 /// One of a table's measures as the table's own page lists it, with what the whole table comes to.
@@ -127,10 +133,33 @@ pub struct TableMeasure {
     pub said: Option<String>,
 }
 
+/// The first field a measure reads that has no total, by its own formula or through others worked from their inputs: it has no
+/// rule, so there's nothing for the measure to work on. Asked only where a measure comes to nothing.
+fn no_total(table: &Table, measure: &CalculatedColumn) -> Option<String> {
+    let (mut look, mut seen) = (vec![measure], vec![measure.name.as_str()]);
+    while let Some(c) = look.pop() {
+        let reads = |n: &str| zd_core::formula_reads(&c.script, n);
+        if let Some(f) = table.columns.iter().find(|f| f.rule.is_none() && matches!(f.values, ColumnValues::Number(_)) && reads(&f.name)) {
+            return Some(format!("{} has no rule yet: say how it adds up, or it won't total", f.name));
+        }
+        for d in table.calculated.iter().filter(|d| d.rule == zd_core::FieldRule::FromInputs && reads(&d.name)) {
+            if !seen.contains(&d.name.as_str()) {
+                seen.push(&d.name);
+                look.push(d);
+            }
+        }
+    }
+    None
+}
+
 /// A table's measures, each on the totals of all its rows.
 pub fn table_measures(project: &Project, table: &Table) -> Vec<TableMeasure> {
     let every: Vec<usize> = (0..table.rows()).collect();
     let worked = Worked::totals(table, &|n| table.measures().any(|m| m.name == n), &every, project);
-    let of = |c: &CalculatedColumn| TableMeasure { column: c.clone(), whole: worked.group_number(&c.name, &every), said: worked.why_not(&c.name).map(String::from) };
+    let of = |c: &CalculatedColumn| {
+        let whole = worked.group_number(&c.name, &every);
+        let said = worked.why_not(&c.name).map(String::from).or_else(|| if whole.is_none() { no_total(table, c) } else { None });
+        TableMeasure { column: c.clone(), whole, said }
+    };
     table.measures().map(of).collect()
 }
