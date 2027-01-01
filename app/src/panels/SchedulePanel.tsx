@@ -33,6 +33,8 @@ import { CasesPage, useCases } from './ScheduleCases';
 import { ReportSheet } from './ReportSheet';
 import { ReportingPeriods } from './ReportingPeriods';
 import { CaseNumberDialog, type NumberAsk, NumberMenu } from './CaseNumber';
+import { FormulaContext, Gives, useCellFormula, useOpenFormula } from './CellFormula';
+import { formulaIn, RATE_WAY_WORDS, RATE_WAYS, type RateWay, rateWay, typedFrom } from './numberWays';
 import { numberCell, partWords } from './caseSums';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
@@ -48,7 +50,7 @@ import { NamedRanges, type PathEdit, type PathShown, unitLines, UnitPath, usePat
 import { AcrossUnits, PitBar } from './SchedulePit';
 import { coverBars, pitLabels } from './pitPaint';
 import { nextLine } from './pathLines';
-import { capital, fmt, listed, numbered, unitName } from './format';
+import { capital, dayWords, fmt, listed, numbered, unitName } from './format';
 import { NOT_YET, useNameFills } from './ColourThis';
 import { inView } from './colourSums';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
@@ -436,6 +438,8 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
     };
   }, [onEquipment, viewId, viewportNow]);
 
+  const formula = useCellFormula(view, edit);
+
   if (error && !view) return <div className="p-3 text-destructive">{error}</div>;
   if (!view) return <div className="p-3 text-muted-foreground">Reading the schedule…</div>;
 
@@ -686,7 +690,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
               {picked && <NamedRanges view={view} unit={picked} edit={edit} />}
             </div>
           )}
-          <NumberMenu page={cases.page} onAsk={setAsking} className={cn('min-h-0 min-w-0 flex-1', show === 'reports' ? 'flex overflow-hidden border-t border-border' : 'overflow-auto p-3')} data-slot="schedule-card" data-show={show}>
+          <NumberMenu {...formula.watch} onFormula={formula.open} page={cases.page} onAsk={setAsking} className={cn('min-h-0 min-w-0 flex-1', show === 'reports' ? 'flex overflow-hidden border-t border-border' : 'overflow-auto p-3')} data-slot="schedule-card" data-show={show}>
             {show === 'settings' && <SettingsCard view={view} say={setSaid} />}
             {across && (
               <span className="mb-2 flex items-center" data-slot="across-shown" data-on={across}>
@@ -709,10 +713,12 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
             {show === 'equipment' &&
               !acrossShown &&
               (picked ? (
+                <FormulaContext.Provider value={formula.open}>
                 <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} tab={unitTab} onTab={setUnitTab} lines={lines.length}>
                   <PitBar view={view} unit={picked} edit={edit} pathRow={linePicked} hoverRow={hoverRow} paused={reach !== null} playing={quiet} ribbonSlot={pitSlot} onPathRow={setPathRow} wholeLine={pathShown === 'text'} pad={pad} labelsInto={overlayAt} headSlot={setPathHead} />
                   <UnitPath view={view} unit={picked} edit={edit} picked={linePicked} onPick={setPathRow} onHover={setHoverRow} naming={naming} onNaming={setNaming} shown={pathShown} onShown={setPathShown} pad={pad} headAt={pathHead} cover={<CoverBars view={view} units={units} />} />
                 </UnitCard>
+                </FormulaContext.Provider>
               ) : (
                 <Empty words="No units yet: New unit makes one." />
               ))}
@@ -737,12 +743,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
         </div>
         </ReachContext.Provider>
       ) : tab === 'blend' ? (
-        <NumberMenu page={cases.page} onAsk={setAsking} className="flex min-h-0 flex-1 flex-col">
+        <NumberMenu {...formula.watch} onFormula={formula.open} page={cases.page} onAsk={setAsking} className="flex min-h-0 flex-1 flex-col">
           <BlendPage view={view} held={blend} ran={ran} edit={edit} look={blendLook} onLook={setBlendLook} />
         </NumberMenu>
       ) : (
         <Results results={results} look={look} table={view.table?.id ?? null} />
       )}
+      {formula.card}
       {asking && (tab === 'setup' || tab === 'blend') && <CaseNumberDialog view={view} page={cases.page} ask={asking} held={blend} onClose={() => setAsking(null)} />}
     </div>
   );
@@ -1064,7 +1071,7 @@ function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: 
             <>
               <h3 className="flex items-center gap-3 font-semibold">
                 What it does, and how fast
-                <Tip words="Tick what it does. A rate is a number an operating hour, or a field of the table or a parameter's column read a block at a time; 0 or empty and it can't do the block. Where is a place (strip: 1-3; seam: L): the first row that fits a block gives its rate there. Where it goes, and in what order, is its path." />
+                <Tip words="Tick what it does. A rate is a number an operating hour, or a field of the table, a parameter's column or a formula after = read a block at a time; 0 or empty and it can't do the block. From is the day it's the rate from, and a task keeps the rate it started at. Where is a place (strip: 1-3; seam: L): the first row that fits a block gives its rate there. Where it goes, and in what order, is its path." />
               </h3>
               {doing.map((p) => (
                 <ProcessRates key={p.name} process={p.name} of={p.unit} unit={unit} rates={rates} edit={edit} view={view} />
@@ -1080,7 +1087,7 @@ function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: 
 }
 
 /** The rates rows as their sums read them. */
-const rateRowsOf = (t: SetupTableView): RateRow[] => t.rows.map((r) => ({ unit: cellIn(t, r, 'unit'), process: cellIn(t, r, 'process'), where: cellIn(t, r, 'where'), rate: cellIn(t, r, 'rate') }));
+const rateRowsOf = (t: SetupTableView): RateRow[] => t.rows.map((r) => ({ unit: cellIn(t, r, 'unit'), process: cellIn(t, r, 'process'), where: cellIn(t, r, 'where'), from: cellIn(t, r, 'from'), rate: cellIn(t, r, 'rate') }));
 /** The processes, each with the unit of the field it takes down. */
 function processUnits(view: ScheduleSetupView): { name: string; unit: string }[] {
   const t = view.tables.find((x) => x.part === 'processes');
@@ -1096,11 +1103,33 @@ function ProcessRates({ process, of, unit, rates, edit, view }: { process: strin
   const its = rowsFor(rows, unit, process);
   const on = its.own.length + its.cls.length > 0;
   const unread = neverRead(rows, its);
+  // A date just added, its day still to type.
+  const undated = unread?.rows.every((i) => its.own.includes(i) && !rows[i].from?.trim() && rows[i].where.trim() === rows[unread.by].where.trim());
   const tick = (yes: boolean) => void edit.write(rates, (now) => (yes ? [...now, rowOf(rates, { unit: unit.name, process })] : now.filter((_, i) => !its.own.includes(i))));
   // Its own ahead of its class's: the first row that fits is the one read.
   const put = (fresh: string[][]) => void edit.write(rates, (now) => now.toSpliced(placeAt(rows, its), 0, ...fresh));
   const suggest = { rate: [...(view.table?.numbers.map((f) => f.name) ?? []), ...paramColumns(view.params, true)] };
-  const nth = (i: number) => (rows[i].where.trim() ? `where ${rows[i].where.trim()}` : 'everywhere');
+  const nth = (i: number) => `${rows[i].where.trim() ? `where ${rows[i].where.trim()}` : 'everywhere'}${rows[i].from?.trim() ? ` from ${dayWords(rows[i].from.trim())}` : ''}`;
+  // How its own rate is set (0155): what the rows have, or what's been picked and not yet typed.
+  const has = rateWay(rows, its.own);
+  const [asked, setAsked] = useState<RateWay | null>(null);
+  const way = asked ?? has;
+  const openFormula = useOpenFormula();
+  const some = (f: (r: RateRow) => boolean) => its.own.some((i) => f(rows[i]));
+  const places = way === 'place' || some((r) => !!r.where.trim());
+  const dates = way === 'date' || some((r) => !!r.from?.trim());
+  const pick = (w: RateWay) => {
+    setAsked(w === 'typed' ? null : w);
+    if (w === 'formula' && its.own.length) openFormula({ part: 'rates', row: its.own.find((i) => formulaIn(rows[i].rate) !== null) ?? its.own[0], column: 'rate' });
+    const one = w === 'typed' && has !== 'typed' ? typedFrom(rows, its.own) : null;
+    if (one) void edit.write(rates, (now) => now.flatMap((r, i) => (i === one.keep ? [r.map((x, j) => (j === colIndex(rates, 'rate') ? one.rate : j === colIndex(rates, 'where') || j === colIndex(rates, 'from') ? '' : x))] : its.own.includes(i) ? [] : [r])));
+  };
+  /** The same rate again, for the day it changes to be typed: under the last row of its place. */
+  const addDate = () => {
+    const last = its.own[its.own.length - 1];
+    const from = colIndex(rates, 'from');
+    void edit.write(rates, (now) => now.toSpliced(last + 1, 0, now[last].map((x, j) => (j === (from < 0 ? rates.columns.length : from) ? '' : x))), from < 0 ? ['from'] : []);
+  };
   return (
     <div className={cn('mt-1 rounded-md border border-border', !on && 'bg-muted/30')} data-slot="schedule-process" data-process={process} data-on={on ? 'yes' : 'no'}>
       <div className="flex items-center gap-2 px-2 py-1">
@@ -1108,10 +1137,18 @@ function ProcessRates({ process, of, unit, rates, edit, view }: { process: strin
           <span className="font-semibold">{process}</span>
         </Check>
         {of && <span className="text-muted-foreground">{unitName(of)} an operating hour</span>}
+        {its.own.length > 0 && rates.own_rows && (
+          <span className="ml-auto" data-slot="rate-way" data-way={way}>
+            <Choice value={way} options={RATE_WAYS} labels={RATE_WAY_WORDS} onChange={pick} label="How its rate is set: one number everywhere, a number a place, a number from each date, or a formula worked out on each block. Typed again takes the other rows out, one undo" />
+          </span>
+        )}
       </div>
       {its.own.length > 0 && (
         <div className="px-2 pb-1">
-          <SetupGrid t={rates} rows={its.own} hide={['unit', 'process']} edit={edit} onAdd={() => put([rowOf(rates, { unit: unit.name, process })])} addLabel="+ Place" suggest={suggest} />
+          <SetupGrid t={rates} rows={its.own} hide={['unit', 'process', ...(places ? [] : ['where']), ...(dates ? [] : ['from'])]} edit={edit} onAdd={way === 'date' ? addDate : () => put([rowOf(rates, { unit: unit.name, process })])} addLabel={way === 'date' ? '+ Date' : way === 'typed' ? null : '+ Place'} suggest={suggest} />
+          {its.own.filter((i) => rows[i].rate.trim() && !Number.isFinite(Number(rows[i].rate))).map((i) => (
+            <Gives key={i} view={view} at={{ part: 'rates', row: i, column: 'rate' }} cell={rows[i].rate} />
+          ))}
         </div>
       )}
       {its.cls.length > 0 && (
@@ -1131,7 +1168,7 @@ function ProcessRates({ process, of, unit, rates, edit, view }: { process: strin
       )}
       {unread && (
         <p className="px-2 pb-1 text-warning" data-slot="schedule-process-unread" data-rows={unread.rows.map((i) => i + 1).join()}>
-          {unread.rows.map((i) => `${capital(nth(i))}${its.cls.includes(i) ? `, ${unit.cls}'s,` : ''}`).join(' and ')} {unread.rows.length === 1 ? 'is' : 'are'} never read: the row above {unread.rows.length === 1 ? 'it' : 'them'} gives the rate everywhere.
+          {undated ? 'Type the day the second rate is from: until then the row above it is the one read.' : `${unread.rows.map((i) => `${capital(nth(i))}${its.cls.includes(i) ? `, ${unit.cls}'s,` : ''}`).join(' and ')} ${unread.rows.length === 1 ? 'is' : 'are'} never read: the row above ${unread.rows.length === 1 ? 'it' : 'them'} gives the rate ${rows[unread.by].where.trim() ? 'there' : 'everywhere'}.`}
         </p>
       )}
     </div>
@@ -1353,7 +1390,7 @@ function RatesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: 
   const fleet = units.map((u) => ({ name: u.name, cls: u.cls }));
   const procs = view.tables.find((x) => x.part === 'processes');
   const processNames = procs ? procs.rows.map((r) => cellIn(procs, r, 'process')).filter(Boolean) : [];
-  const rateRows = t.rows.map((r) => ({ unit: cellIn(t, r, 'unit'), process: cellIn(t, r, 'process'), where: cellIn(t, r, 'where'), rate: cellIn(t, r, 'rate') }));
+  const rateRows = t.rows.map((r) => ({ unit: cellIn(t, r, 'unit'), process: cellIn(t, r, 'process'), where: cellIn(t, r, 'where'), from: cellIn(t, r, 'from'), rate: cellIn(t, r, 'rate') }));
   const toFix = ratesToFix(rateRows, fleet, processNames);
   const who = [...new Set([...units.map((u) => u.name), ...units.map((u) => u.cls).filter(Boolean)])];
   const params = paramColumns(view.params, true);
@@ -1436,8 +1473,9 @@ function RatesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: 
             {row && picked !== null ? (
               <SideCard title={`Row ${picked + 1}: ${row.unit || '—'}, ${row.process || '—'}`} slot="rate-picked">
                 <p>
-                  Rate: <span className="font-medium tabular-nums">{row.rate || '—'}</span> an operating hour; {row.where.trim() ? `where ${row.where.trim()}` : 'everywhere'}.
+                  Rate: <span className="font-medium tabular-nums">{row.rate || '—'}</span> an operating hour; {row.where.trim() ? `where ${row.where.trim()}` : 'everywhere'}{row.from?.trim() ? `, from ${dayWords(row.from.trim())}` : ''}.
                 </p>
+                {row.rate.trim() && !Number.isFinite(Number(row.rate)) && <Gives view={view} at={{ part: 'rates', row: picked, column: 'rate' }} cell={row.rate} />}
                 <ShowReach reach={{ ratesRow: picked + 1 }} label={`The blocks rates row ${picked + 1}'s where covers, on the pit`} />
               </SideCard>
             ) : (
@@ -1472,7 +1510,7 @@ function RatesGrid({
   onAdd,
   editable,
 }: {
-  rows: { unit: string; process: string; where: string; rate: string }[];
+  rows: RateRow[];
   fleet: { name: string; cls: string }[];
   processes: string[];
   picked: number | null;
@@ -1520,7 +1558,7 @@ function RatesGrid({
                       <span className="inline-flex items-center justify-end gap-1">
                         {editable ? <SetupCell value={rows[first].rate} numeric label={`${w.name}'s rate on ${p}`} onCommit={(r) => onRate(first, r)} /> : <span className="tabular-nums">{rows[first].rate}</span>}
                         {cell.length > 1 && (
-                          <span className="text-muted-foreground" title={cell.map((r) => `Row ${r + 1}: ${rows[r].rate} ${rows[r].where.trim() ? `where ${rows[r].where.trim()}` : 'everywhere'}`).join('\n')}>
+                          <span className="text-muted-foreground" title={cell.map((r) => `Row ${r + 1}: ${rows[r].rate} ${rows[r].where.trim() ? `where ${rows[r].where.trim()}` : 'everywhere'}${rows[r].from?.trim() ? ` from ${rows[r].from?.trim()}` : ''}`).join('\n')}>
                             +{cell.length - 1}
                           </span>
                         )}

@@ -57,7 +57,7 @@ pub(crate) fn report_fields(project: &Project, id: ObjectId) -> Result<Vec<Repor
 /// A scenario's processes as its table of them has them now; none where that can't be read.
 pub(crate) fn scenario_processes(project: &Project, setup: &zd_core::Schedule) -> Vec<zd_sched::Process> {
     let Some((_, t)) = setup.processes.and_then(|p| table_of(project, p)) else { return Vec::new() };
-    let worked = crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w);
+    let worked = crate::setup_numbers::worked(t, "processes", project).ok().flatten();
     zd_sched::inputs::processes_from_table(worked.as_ref().unwrap_or(t)).unwrap_or_default()
 }
 

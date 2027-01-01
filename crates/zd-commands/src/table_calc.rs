@@ -527,6 +527,36 @@ pub fn with_worked_out(table: &Table, wanted: &dyn Fn(&str) -> bool, lookup: Par
     Ok((Some(out), said))
 }
 
+/// The name a formula typed in a cell of a schedule's setup is worked out under (decision 0155).
+pub(crate) const IN_A_CELL: &str = "this number";
+
+/// A formula typed in a cell worked out on some of a table's rows, the table's other calculated columns read as it reads
+/// them: its values, as numbers or else words, and what it stopped on first. `label` names a row.
+pub(crate) fn in_a_cell(table: &Table, formula: &CalculatedColumn, rows: &[usize], label: Option<&dyn Fn(usize) -> String>, lookup: ParameterLookup<'_>) -> Result<(ColumnValues, Option<String>), String> {
+    let mut all = table.calculated.clone();
+    all.push(formula.clone());
+    let named = row_label(table);
+    let mut first: Option<(ColumnValues, Option<String>)> = None;
+    for words in [false, true] {
+        all.last_mut().expect("just put there").words = words;
+        let worked = Worked::out_of(table, &all, &|n| n == formula.name, rows, label.unwrap_or(&named), lookup, None);
+        if let Some(why) = worked.why_not(&formula.name) {
+            return Err(why.to_string());
+        }
+        let values = worked.column(&formula.name).map(|c| c.values.clone()).ok_or("it can't be worked out")?;
+        let any = match &values {
+            ColumnValues::Number(v) => v.iter().any(Option::is_some),
+            ColumnValues::Text(v) => v.iter().any(Option::is_some),
+        };
+        let stopped = worked.said.iter().find(|s| s.column == formula.name).and_then(|s| s.first.clone());
+        if any {
+            return Ok((values, stopped));
+        }
+        first.get_or_insert((values, stopped));
+    }
+    Ok(first.expect("tried"))
+}
+
 /// The table's calculated columns with this one among them, in place of the one of its name.
 fn with_column(table: &Table, column: &CalculatedColumn) -> Vec<CalculatedColumn> {
     let mut all: Vec<CalculatedColumn> = table.calculated.iter().filter(|c| c.name != column.name).cloned().collect();

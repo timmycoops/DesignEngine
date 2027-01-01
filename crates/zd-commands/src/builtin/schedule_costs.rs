@@ -111,15 +111,15 @@ pub(super) struct CostCut {
     pub hauled: Vec<f64>,
 }
 
-/// A part's table with its calculated columns worked out; none where the scenario has none.
-fn worked(project: &Project, s: &Schedule, part: &str) -> Option<Table> {
-    let Body::Table(t) = &project.object(part_of(s, part)?)?.body else { return None };
-    Some(crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w).unwrap_or_else(|| (**t).clone()))
+/// A part's table with its calculated columns and its cells' formulas worked out; none where the scenario has none.
+fn worked(project: &Project, s: &Schedule, part: &str) -> Result<Option<Table>, String> {
+    let Some(Body::Table(t)) = part_of(s, part).and_then(|id| project.object(id)).map(|o| &o.body) else { return Ok(None) };
+    Ok(Some(crate::setup_numbers::worked(t, part, project)?.unwrap_or_else(|| (**t).clone())))
 }
 
 /// A scenario's costs as its table has them; none where it has none.
 pub(super) fn costs_of(project: &Project, s: &Schedule) -> Result<Vec<CostLine>, String> {
-    worked(project, s, "costs").map_or_else(|| Ok(Vec::new()), |t| costs_from_table(&t))
+    worked(project, s, "costs")?.map_or_else(|| Ok(Vec::new()), |t| costs_from_table(&t))
 }
 
 impl Costing {
@@ -130,7 +130,7 @@ impl Costing {
         if lines.is_empty() {
             return Ok(None);
         }
-        let classes = worked(project, s, "equipment").map(|t| cells(&t, &["unit", "class"])).unwrap_or_default();
+        let classes = worked(project, s, "equipment").ok().flatten().map(|t| cells(&t, &["unit", "class"])).unwrap_or_default();
         let class = |unit: &str| classes.iter().find(|c| c[0].eq_ignore_ascii_case(unit)).map(|c| c[1].clone()).unwrap_or_default();
         let units: Vec<(String, String)> = run.units.iter().map(|u| (u.clone(), class(u))).collect();
         let processes: Vec<(String, String)> = run.processes.iter().map(|p| (p.name.clone(), p.unit.clone())).collect();
@@ -295,7 +295,7 @@ pub(super) fn add_costs(project: &Project, id: ObjectId, figures: &mut CaseFigur
 /// What a new Costs table starts with: a line for each thing the setup has that costs money, its rate left for the planner. No rate
 /// is made up, as the split would be too.
 pub(crate) fn first_costs(project: &Project, s: &Schedule) -> Vec<Vec<String>> {
-    let part = |p: &str, columns: &[&str]| worked(project, s, p).map(|t| cells(&t, columns)).unwrap_or_default();
+    let part = |p: &str, columns: &[&str]| worked(project, s, p).ok().flatten().map(|t| cells(&t, columns)).unwrap_or_default();
     let processes = part("processes", &["process", "field", LOAD_COLUMN]);
     let fields = s.table.and_then(|t| project.object(t)).and_then(|o| if let Body::Table(t) = &o.body { Some(t) } else { None });
     let unit = |field: &str| fields.and_then(|t| t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(field)).map(|c| c.unit.clone()).or_else(|| t.calculated.iter().find(|c| c.name.eq_ignore_ascii_case(field)).map(|c| c.unit.clone()))).unwrap_or_default();

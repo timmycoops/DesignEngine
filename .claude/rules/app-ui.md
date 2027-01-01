@@ -224,7 +224,8 @@ changes the map here first, in its own decision.
   hand sums in `tests/`; then key figures, the chart, the table. What it lacks comes after, warnings before. Amounts in it are
   `bigWords` or `kt`. How a part is read goes in its card's `tip`, never along its head. A setup page does the same: whether it can
   run, what its rows come to, and what's never read. A process or a quantity is called what the model calls it, never coal or waste
-  where the model hasn't said so. A unit's processes and rates are set on the unit; there is no Rates page. A wide
+  where the model hasn't said so. A unit's processes and rates are set on the unit; there is no Rates page. A number on a page of the setup carries
+  `numberCell`, and that's all it needs for a formula (0155, `CellFormula.tsx`): typing `=` in it opens the one card, and a right-click has it. A wide
   setup table shows only the columns with something in them, and the picked row's card the rest (`emptyColumns`, `RowSettings`).
 - **Words come in four sizes** (0145): `text-xs` 12 px, `text-sm` 13, `text-base` 15 for a page's title and lead, `text-lg` 18 for a
   figure that stands alone; a chart's words 12. No other size works, and `tests/look.test.mjs` fails one typed in.

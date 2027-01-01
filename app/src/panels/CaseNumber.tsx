@@ -383,7 +383,7 @@ function Swaps({ view, swaps, picked, to, onPick }: { view: ScheduleSetupView; s
  * The right-click on a number of a scenario's page: it made a lever, or put in a case. Only over the cells that hold one
  * (`numberCell`); anywhere else the right-click is what it was.
  */
-export function NumberMenu({ page, onAsk, children, ...rest }: { page: ScheduleCasesView | null; onAsk: (what: NumberAsk) => void; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
+export function NumberMenu({ page, onAsk, onFormula, children, ...rest }: { page: ScheduleCasesView | null; onAsk: (what: NumberAsk) => void; /** Opens the number's formula (0155). */ onFormula?: (at: NumberAt) => void; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
   const menu = useRef<Menu | null>(null);
   const opener = useRef<HTMLSpanElement | null>(null);
   const open = (e: React.MouseEvent) => {
@@ -397,6 +397,7 @@ export function NumberMenu({ page, onAsk, children, ...rest }: { page: ScheduleC
       kind: 'number',
       title: `${partWords(at.part)}: ${at.column}${value ? ` ${value}` : ''}`,
       lines: [
+        ...(onFormula ? [{ label: value.startsWith('=') ? 'Its formula…' : 'By a formula…', act: () => onFormula(at), tip: 'Worked out from the table, another table or a run; typing = in the cell does the same' }, 'line' as const] : []),
         { label: 'Make it a lever…', act: () => onAsk({ for: 'lever', at }), tip: 'Tried low, then high, with everything else as it is' },
         { label: 'Add to a case', lines: [...(page?.cases ?? []).map((c) => ({ label: `${c.name}…`, act: () => onAsk({ for: 'case', name: c.name, at }) })), ...(page?.cases.length ? (['line'] as const) : []), { label: 'New case…', act: () => onAsk({ for: 'case', name: null, at }) }] },
       ],

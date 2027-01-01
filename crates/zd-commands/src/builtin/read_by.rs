@@ -137,6 +137,7 @@ pub fn read_by(project: &Project, table: ObjectId) -> Result<ReadBy, CommandErro
     };
     let mut readers: Vec<Reader> = Vec::new();
     let mut columns: Vec<ColumnRead> = t.columns.iter().map(|c| ColumnRead { column: c.name.clone(), read_by: Vec::new(), shadowed_by: Vec::new() }).collect();
+    let setup_tables: std::collections::HashSet<ObjectId> = project.objects().filter_map(|o| if let Body::Schedule(s) = &o.body { Some(s.parts()) } else { None }).flatten().filter(|(part, _)| *part != "table").map(|(_, id)| id).collect();
     let name_of = |id: ObjectId| project.object(id).map_or_else(|| "a table since deleted".to_string(), |o| o.name.clone());
     let columns_of = |id: ObjectId| -> Vec<String> {
         match project.object(id).map(|o| &o.body) {
@@ -185,6 +186,23 @@ pub fn read_by(project: &Project, table: ObjectId) -> Result<ReadBy, CommandErro
                     let add_ons: Vec<Arc<Dataflow>> = add_on_ids.iter().filter_map(|&id| dataflow_of(project, id)).collect();
                     let reader = Reader { kind: "table".into(), name: o.name.clone(), id: o.id, how: String::new() };
                     through_p(reader, list, &read_through_p(&d, &add_ons), &mut readers, &mut columns);
+                }
+                // A formula typed in a cell of a schedule's setup that looks it up (0155).
+                for c in rt.columns.iter().filter(|_| setup_tables.contains(&o.id)) {
+                    let zd_core::ColumnValues::Text(cells) = &c.values else { continue };
+                    for (r, cell) in cells.iter().enumerate().filter_map(|(r, w)| Some((r, w.as_deref().filter(|w| w.trim_start().starts_with('='))?))) {
+                        let looked = zd_core::columns_looked_up_in(cell, &object.name);
+                        if looked.is_empty() {
+                            continue;
+                        }
+                        let name = format!("{} › {}, row {}", o.name, c.name, r + 1);
+                        for col in columns.iter_mut().filter(|col| looked.contains(&col.column) || looked.iter().any(|l| l == "*")) {
+                            if !col.read_by.contains(&name) {
+                                col.read_by.push(name.clone());
+                            }
+                        }
+                        readers.push(Reader { kind: "formula in a cell".into(), name, id: o.id, how: "by name".into() });
+                    }
                 }
                 for c in &rt.calculated {
                     let name = format!("{} › {}", o.name, c.name);

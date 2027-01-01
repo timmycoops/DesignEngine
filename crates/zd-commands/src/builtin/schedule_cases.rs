@@ -836,7 +836,7 @@ impl CaseFigures {
 /// those that dig, by their unit. `no` says only that it loads no trucks: a dragline's waste is still waste.
 pub(super) fn coal_and_waste<'a>(project: &Project, s: &Schedule, done: impl IntoIterator<Item = (&'a str, &'a str)>) -> (Vec<String>, Vec<String>) {
     let Some(t) = part_table(project, s.processes) else { return Default::default() };
-    let worked = crate::table_calc::with_worked_out(t, &|_| true, project).ok().and_then(|(w, _)| w);
+    let worked = crate::setup_numbers::worked(t, "processes", project).ok().flatten();
     let t = worked.as_ref().unwrap_or(t);
     let digs: Vec<zd_sched::Process> = zd_sched::inputs::processes_from_table(t).unwrap_or_default();
     let column = |n: &str| t.columns.iter().find(|c| c.name.eq_ignore_ascii_case(n)).map(|c| words(t, &c.name)).unwrap_or_else(|| vec![String::new(); t.rows()]);

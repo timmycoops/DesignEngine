@@ -117,7 +117,7 @@ pub fn schedule_ramp_options(held: &SetupCache, project: &Project, id: ObjectId,
     let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
     let parts = setup_parts(project, &o.name, s)?;
     let Some(t) = parts.part("dependencies") else { return Ok(RampOptionsView::default()) };
-    let worked = crate::table_calc::with_worked_out(t, &|_| true, project).map_err(|e| format!("{}: {e}", part_words("dependencies")))?.0;
+    let worked = crate::setup_numbers::worked(t, part_words("dependencies"), project)?;
     let t = worked.as_ref().unwrap_or(t);
     let is = |w: &str, word: &str| w.eq_ignore_ascii_case(word);
     let ramps: Vec<RampRowView> = cells(t, &["rule", "ramp", "down", "on"])

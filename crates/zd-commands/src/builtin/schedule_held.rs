@@ -303,6 +303,10 @@ impl ReadById for Noting<'_> {
     fn last_name(&self, id: ObjectId) -> Option<String> {
         self.from.last_name(id)
     }
+
+    fn project(&self) -> Option<&Project> {
+        self.from.project()
+    }
 }
 
 /// A setup checked: the check, and what a formula stopped on in the scheduled table.
@@ -326,7 +330,9 @@ impl ReadySetup {
 
     /// To run: refused, as `schedule.run` refuses it, for anything its check does.
     pub fn to_run(checked: Arc<Checked>) -> Result<ReadySetup, String> {
-        let refusal = checked.check.refusal();
+        // What a formula stopped on is often why.
+        let stops = if checked.said.is_empty() { String::new() } else { format!(" ({})", checked.said.join("; ")) };
+        let refusal = format!("{}{stops}", checked.check.refusal());
         let ready = checked.check.ready();
         ReadySetup::of(checked).filter(|_| ready).ok_or(refusal)
     }
@@ -374,8 +380,9 @@ pub(crate) struct Base {
     ground: Option<Arc<Ground>>,
     strips: Option<Arc<StripGround>>,
     dump_strips: Option<Arc<StripGround>>,
-    /// The scheduled table's calculated columns the setup names.
+    /// The scheduled table's calculated columns the setup names, and the formulas its rates and cycle times have a block.
     named: BTreeSet<String>,
+    for_blocks: Vec<crate::setup_numbers::ForBlocks>,
     /// What the setup tables' formulas read, and the scheduled table's.
     setup_read: LookedUp,
     table_read: LookedUp,
@@ -656,6 +663,7 @@ impl SetupCache {
         let kept = bases.into_iter().find(|b| {
             b.parts.same_but_paths(parts)
                 && b.named == named
+                && b.for_blocks == worked.for_blocks
                 && same_params(&b.params, &survey.params)
                 && b.places == places
                 && same_ground(&b.ground, &ground)
@@ -668,7 +676,7 @@ impl SetupCache {
             Some(b) => b,
             None => {
                 let noting = Noting::new(lookup);
-                let (table, said) = work_out_table(&parts.table, &named, &noting)?;
+                let (table, said) = work_out_table(&parts.table, &named, &worked.for_blocks, &noting)?;
                 worked.table = table;
                 let base = CheckBase::new(worked.tables(given));
                 lock(&self.held).made += 1;
@@ -680,6 +688,7 @@ impl SetupCache {
                     strips: strips.clone(),
                     dump_strips: dump_strips.clone(),
                     named,
+                    for_blocks: worked.for_blocks.clone(),
                     setup_read,
                     table_read: noting.read.into_inner(),
                     worked: worked.table.take(),
@@ -859,7 +868,7 @@ impl SetupCache {
         let given = parts.given(places.as_deref(), params);
         let mut worked = work_out_setup(given, lookup)?;
         let strips = object.filter(|_| on_solids).and_then(|o| self.strip_ground(project, o, parts, worked.dependencies.as_ref()));
-        worked.table = work_out_table(&parts.table, &columns_named(given, &worked), lookup).map_err(|e| e.replace("{table}", object.map_or("its table", |o| &o.name)))?.0;
+        worked.table = work_out_table(&parts.table, &columns_named(given, &worked), &worked.for_blocks, lookup).map_err(|e| e.replace("{table}", object.map_or("its table", |o| &o.name)))?.0;
         then(worked.tables(Given { strips: strips.as_ref(), ..given }))
     }
 
@@ -916,11 +925,11 @@ impl SetupCache {
         let given = Given { ground: ground.as_ref(), strips: strips.as_ref(), dump_strips: dump_strips.as_ref(), ..given };
         let named = columns_named(given, &worked);
 
-        let same_table = Arc::ptr_eq(&parts.table, &base.parts.table) && named == base.named && same_read(&base.table_read, &read_again(&base.table_read, lookup));
+        let same_table = Arc::ptr_eq(&parts.table, &base.parts.table) && named == base.named && worked.for_blocks == base.for_blocks && same_read(&base.table_read, &read_again(&base.table_read, lookup));
         let (given, said) = if same_table {
             (Given { table: base.worked.as_ref().unwrap_or(&parts.table), ..given }, base.said.clone())
         } else {
-            let (table, said) = work_out_table(&parts.table, &named, lookup)?;
+            let (table, said) = work_out_table(&parts.table, &named, &worked.for_blocks, lookup)?;
             worked.table = table;
             (given, said)
         };

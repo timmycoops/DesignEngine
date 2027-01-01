@@ -910,6 +910,8 @@ impl Command for SetRows {
         });
         let next = match part {
             Some(part) => part_rows_written(part, t, &p.columns, &p.rows),
+            // One every scenario shares takes a formula too (0155).
+            None if read_as_setup(inputs.project(), p.table) => rows_written(&taking_formulas(t, &p.columns, &p.rows), &p.columns, &p.rows),
             None => rows_written(t, &p.columns, &p.rows),
         }
         .map_err(|e| CommandError::Invalid(format!("{}: {e}", o.name)))?;
@@ -921,6 +923,21 @@ impl Command for SetRows {
     }
 }
 
+/// Whether any schedule reads a table as part of its setup, and not as what it schedules or puts its waste in.
+fn read_as_setup(project: &Project, table: ObjectId) -> bool {
+    project.objects().any(|o| matches!(&o.body, Body::Schedule(s) if SETUP_PARTS.iter().any(|(part, _)| part_of(s, part) == Some(table))))
+}
+
+/// The table with its columns of numbers that are given a formula, or a parameter's column, read as words, so they take it.
+fn taking_formulas(t: &Table, columns: &[String], rows: &[Vec<String>]) -> Table {
+    let mut t = t.clone();
+    let given = |name: &str| columns.iter().position(|n| n.eq_ignore_ascii_case(name)).is_some_and(|i| rows.iter().filter_map(|r| r.get(i)).any(|w| crate::setup_numbers::formula_in(w).is_some() || zd_sched::params::ParamRef::read(w).is_some()));
+    for c in t.columns.iter_mut().filter(|c| matches!(c.values, ColumnValues::Number(_)) && given(&c.name)) {
+        c.values = ColumnValues::Text(vec![None; c.values.len()]);
+    }
+    t
+}
+
 /// A setup part's table with its rows replaced ([`rows_written`]), its columns of words kept words whatever is typed in
 /// them first: a label `7`, or a stay left empty, must not make a column that refuses the next line's words.
 pub(crate) fn part_rows_written(part: &str, t: &Table, columns: &[String], rows: &[Vec<String>]) -> Result<Table, String> {
@@ -928,6 +945,8 @@ pub(crate) fn part_rows_written(part: &str, t: &Table, columns: &[String], rows:
     let more: &[&str] = match part {
         "paths" => &zd_sched::paths::LINE_COLUMNS,
         "dependencies" => &zd_sched::deps::LINE_COLUMNS,
+        // The day a rate is from, on a table that has one that changes (0155).
+        "rates" => &["from"],
         _ => &[],
     };
     let holds_words = |name: &str| own.iter().chain(more).any(|c| c.eq_ignore_ascii_case(name));
@@ -941,7 +960,7 @@ pub(crate) fn part_rows_written(part: &str, t: &Table, columns: &[String], rows:
             t.columns.push(TableColumn::text(name, vec![None; n]).entered());
         }
     }
-    rows_written(&t, columns, rows)
+    rows_written(&taking_formulas(&t, columns, rows), columns, rows)
 }
 
 /// The table with its rows replaced by `rows`, every written column named in `columns`.
@@ -1240,6 +1259,15 @@ fn rows_as_written(project: &Project, part: &str, id: ObjectId, name: String, t:
 /// Whether a table's rows may be written: read from a CSV or typed, with no steps to write them again.
 fn own_rows(t: &Table) -> bool {
     t.steps.is_empty() && t.inputs.iter().all(|i| matches!(i, TableIn::Csv(_) | TableIn::ByHand))
+}
+
+/// What a cell of a schedule's setup would give (0155): `cell` in `column` of `part`'s row `row` (from 0), the row's place as
+/// `place` for a rate or a cycle time, which are for a block. Nothing is written.
+pub fn schedule_number(project: &Project, id: ObjectId, part: &str, row: usize, column: &str, place: &str, cell: &str) -> Result<crate::setup_numbers::NumberView, String> {
+    let o = project.object(id).ok_or_else(|| format!("no object {id}"))?;
+    let Body::Schedule(s) = &o.body else { return Err(format!("{} isn't a schedule", o.name)) };
+    let table = |part: &str| part_of(s, part).and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some(t) } else { None }).ok_or_else(|| format!("{} has no {part} table", o.name));
+    Ok(crate::setup_numbers::tried(project, table("table")?, table(part)?, &crate::setup_numbers::Tried { part, column, row, place, cell }))
 }
 
 /// A plain table (decision 0147): `calendars` or `downtime`, when a schedule reads it as one, or when none does and its

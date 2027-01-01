@@ -31,6 +31,7 @@ use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, BinaryHeap};
 
 use crate::climbs::{PitsNow, Up};
+use crate::assign::Fit;
 use crate::calendar::{Timeline, UnitClock};
 use crate::deps::Lag;
 use crate::dumps::{Dumps, Fill, Filling, Tip};
@@ -661,12 +662,25 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
     let mut tipping = dumps.map(|d| Tipping::new(d, units, plan, haulage));
     // Whether a unit was turned away for want of a dump when it last looked.
     let turned: Vec<Cell<bool>> = vec![Cell::new(false); units];
-    // When a unit whose fleet has no trucks on site looks again, and when it was last told to.
+    // When a unit whose fleet has no trucks on site, or that has no rate yet, looks again, and when it was last told to.
     let look: Vec<Cell<f64>> = vec![Cell::new(f64::INFINITY); units];
     let mut looking = vec![f64::INFINITY; units];
     let none_till = |u: usize, t: usize, now: f64| haulage.filter(|_| limit).and_then(|h| h.none_till(u, tasks[t].process, now));
     // Whether a unit may start a task on trucks now: there are some, they could carry it before the last of them goes, and it isn't one of
     // those it was found to leave unfinished; and where it goes to a dump, there's one open.
+    // The rates that change on a date, in clock hours. A task is dug at the rate of the day it's started.
+    let dated: Vec<Vec<(f64, f64, usize)>> = reach.dated().iter().map(|r| r.iter().map(|r| (r.from.map_or(f64::NEG_INFINITY, |d| line.hours_at(d)), r.rate, r.row)).collect()).collect();
+    let fit_at = |fit: Fit, now: f64| match fit.dated.map(|d| dated[d as usize].iter().rev().find(|r| r.0 <= now + 1e-9)) {
+        None => Some(fit),
+        Some(r) => r.filter(|r| r.1 > 0.0).map(|&(_, rate, row)| Fit { rate, row, ..fit }),
+    };
+    // When a unit first may dig what it may not yet.
+    let rated_from = |fit: Fit, now: f64| -> Option<f64> {
+        if fit_at(fit, now).is_some() {
+            return None;
+        }
+        dated[fit.dated? as usize].iter().find(|r| r.0 > now + 1e-9 && r.1 > 0.0).map(|r| r.0)
+    };
     let trucked = |u: usize, t: usize, now: f64, rate: f64, tipping: Option<&Tipping<'_>>| -> bool {
         let tipping = tipping.filter(|x| x.dumps.tipped(t));
         if tipping.is_some_and(|x| x.nowhere(plan, haulage, u, t, now)) {
@@ -683,6 +697,16 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
             return false;
         }
         within() && h.fleets[haul.fleet].clock.time_after(now, tasks[t].quantity / rate * haul.trucks).is_some()
+    };
+    // When a unit starting a task now would finish it, where it may: it has a rate there that day, its hours last and it's trucked.
+    let can_finish = |u: usize, t: usize, fit: Fit, now: f64, tipping: Option<&Tipping<'_>>| -> Option<f64> {
+        let Some(fit) = fit_at(fit, now) else {
+            if let Some(when) = rated_from(fit, now) {
+                look[u].set(look[u].get().min(when));
+            }
+            return None;
+        };
+        clocks[u].time_after(now, tasks[t].quantity / fit.rate).filter(|_| trucked(u, t, now, fit.rate, tipping))
     };
     let give_up = |u: usize, stay: Stay, claimed: &mut Vec<usize>| {
         let step = &reach.steps[u][stay.step];
@@ -734,7 +758,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                 // The one a line's pick takes of some released tasks, by their places in it, that the unit can finish.
                 let choose = |s: usize, among: &mut dyn Iterator<Item = usize>| -> Option<Pick> {
                     let step = &reach.steps[u][s];
-                    let finish_of = |k: usize| clocks[u].time_after(now, tasks[step.tasks[k]].quantity / step.fits[k].rate).filter(|_| trucked(u, step.tasks[k], now, step.fits[k].rate, tipping.as_ref()));
+                    let finish_of = |k: usize| can_finish(u, step.tasks[k], step.fits[k], now, tipping.as_ref());
                     let place = |t: usize| reach.centres.get(tasks[t].row).copied().flatten();
                     let from = last[u].and_then(place);
                     let weigh = |k: usize| -> f64 {
@@ -785,7 +809,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                         }
                         if pick.is_none() {
                             // Something is released there that it can't finish or another has claimed: no wait would help.
-                            let stuck = step.advance && here.clone().any(|&k| none_till(u, step.tasks[k], now).is_none() && !tipping.as_ref().is_some_and(|x| x.nowhere(plan, haulage, u, step.tasks[k], now)));
+                            let stuck = step.advance && here.clone().any(|&k| none_till(u, step.tasks[k], now).is_none() && rated_from(step.fits[k], now).is_none() && !tipping.as_ref().is_some_and(|x| x.nowhere(plan, haulage, u, step.tasks[k], now)));
                             let since = *stays[u].as_mut().expect("staying").since.get_or_insert(now);
                             let most = step.stay.unwrap_or(f64::INFINITY);
                             if !stuck && now - since < most {
@@ -814,7 +838,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                     if staying {
                         break;
                     }
-                    let finish_of = |k: usize| clocks[u].time_after(now, tasks[step.tasks[k]].quantity / step.fits[k].rate).filter(|_| trucked(u, step.tasks[k], now, step.fits[k].rate, tipping.as_ref()));
+                    let finish_of = |k: usize| can_finish(u, step.tasks[k], step.fits[k], now, tipping.as_ref());
                     if step.advance {
                         let open = || released[u][s].iter().copied().filter(|&k| may(step.tasks[k], &claimed));
                         pick = if step.pieces.is_empty() || step.pick == PathPick::First {
@@ -846,8 +870,8 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                                 pick = Some(Pick { step: s, at: k, finish });
                                 break 'lines;
                             }
-                            // One only waiting for trucks to come, or a dump to open, isn't.
-                            if none_till(u, t, now).is_some() || tipping.as_ref().is_some_and(|x| x.nowhere(plan, haulage, u, t, now)) {
+                            // One only waiting for trucks to come, its rate to start or a dump to open, isn't.
+                            if none_till(u, t, now).is_some() || rated_from(step.fits[k], now).is_some() || tipping.as_ref().is_some_and(|x| x.nowhere(plan, haulage, u, t, now)) {
                                 break 'lines;
                             }
                         }
@@ -871,7 +895,7 @@ fn place_all(plan: &Plan, reach: &Reach, clocks: &[UnitClock], line: &Timeline, 
                     continue;
                 };
                 let step = &reach.steps[u][s];
-                let (t, fit) = (step.tasks[k], step.fits[k]);
+                let (t, fit) = (step.tasks[k], fit_at(step.fits[k], now).expect("a rate that day, or it wasn't picked"));
                 taken[t] = true;
                 last[u] = Some(t);
                 for &(v, s2, k2) in &reach.holders[t] {
@@ -1206,7 +1230,7 @@ pub(crate) mod tests {
     }
 
     fn rate(n: usize, who: &str, process: usize, wh: &str, x: f64) -> RateRow {
-        RateRow { row: n, who: who.into(), process, where_words: wh.into(), when: zd_core::filter_from_words(wh).unwrap(), rate: RateOf::Hourly(x) }
+        RateRow { row: n, who: who.into(), process, where_words: wh.into(), when: zd_core::filter_from_words(wh).unwrap(), from: None, rate: RateOf::Hourly(x) }
     }
 
     pub(crate) fn path(row: usize, who: &str, line: f64, process: usize, place: &str, advance: bool) -> PathRow {

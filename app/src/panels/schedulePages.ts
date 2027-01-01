@@ -9,6 +9,8 @@ export interface RateRow {
   unit: string;
   process: string;
   where: string;
+  /** The day it's the rate from (0155); empty from the start. */
+  from?: string;
   rate: string;
 }
 

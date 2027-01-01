@@ -3,7 +3,7 @@
  * it's here, and what the processes take down. Pure, so the app's tests read them without the page.
  */
 import type { PathsView } from '../bridge';
-import { bigWords, capital, counted, fmt, listed, numbered, unitName } from './format.ts';
+import { bigWords, capital, counted, dayWords, fmt, listed, numbered, unitName } from './format.ts';
 import type { RateRow } from './schedulePages.ts';
 import type { Said } from './truckSums.ts';
 
@@ -60,14 +60,44 @@ export function rowsFor(rows: readonly RateRow[], unit: { name: string; cls: str
   return { own: of(unit.name), cls: unit.cls && !same(unit.cls, unit.name) ? of(unit.cls) : [] };
 }
 
+/** A unit's rows by who and place, in the order the table first has each, as the engine reads them (0155): a place's rows are
+ * one rate that changes on their dates. */
+function placesOf(rows: readonly RateRow[], order: readonly number[]): number[][] {
+  const out: number[][] = [];
+  const alike = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  for (const i of order) {
+    const has = out.find((p) => alike(rows[p[0]].unit, rows[i].unit) && alike(rows[p[0]].where, rows[i].where));
+    if (has) has.push(i);
+    else out.push([i]);
+  }
+  return out;
+}
+const fromOf = (r: RateRow) => r.from?.trim() ?? '';
+const byFrom = (rows: readonly RateRow[], of: readonly number[]) => [...of].sort((a, b) => fromOf(rows[a]).localeCompare(fromOf(rows[b])) || a - b);
+
 /**
- * The rows that never give this unit its rate: the first row of the table that fits a block gives it, so nothing after a row
- * with no `where` is read, its own or its class's.
+ * The rows that never give this unit its rate: the first place of the table that fits a block gives it, so nothing after one
+ * with no `where` that holds from the start is read, its own or its class's; and of two rows for a place from one day, the
+ * second isn't.
  */
 export function neverRead(rows: readonly RateRow[], its: { own: number[]; cls: number[] }): { rows: number[]; by: number } | null {
-  const order = [...its.own, ...its.cls].sort((a, b) => a - b);
-  const k = order.findIndex((i) => !rows[i].where.trim());
-  return k < 0 || k === order.length - 1 ? null : { rows: order.slice(k + 1), by: order[k] };
+  const unread: number[] = [];
+  let by = -1;
+  let covered = false;
+  for (const place of placesOf(rows, [...its.own, ...its.cls].sort((a, b) => a - b))) {
+    place.forEach((i, k) => {
+      const first = covered ? by : place.slice(0, k).find((j) => fromOf(rows[j]) === fromOf(rows[i]));
+      if (first === undefined) return;
+      unread.push(i);
+      if (by < 0) by = first;
+    });
+    const all = rows[place[0]].where.trim() ? undefined : place.find((i) => !fromOf(rows[i]));
+    if (!covered && all !== undefined) {
+      covered = true;
+      if (!unread.length) by = all;
+    }
+  }
+  return unread.length ? { rows: unread.sort((a, b) => a - b), by } : null;
 }
 
 /**
@@ -75,13 +105,14 @@ export function neverRead(rows: readonly RateRow[], its: { own: number[]; cls: n
  * class's, so it's read where it fits; last where there's none.
  */
 export function placeAt(rows: readonly RateRow[], its: { own: number[]; cls: number[] }): number {
-  const every = [...its.own, ...its.cls].filter((i) => !rows[i].where.trim());
+  const every = [...its.own, ...its.cls].filter((i) => !rows[i].where.trim() && !fromOf(rows[i]));
   return every.length ? Math.min(...every) : rows.length;
 }
 
 /** A rate as it's said: `1,900 BCM`, or the field or parameter it's read from. */
 const rateSaid = (rate: string, unit: string) => {
   const n = numberOf(rate);
+  if (rate.trim().startsWith('=')) return 'a rate by formula';
   return n === null ? rate.trim() || 'no rate yet' : `${fmt(n, Number.isInteger(n) ? 0 : 1)}${unit ? ` ${unit}` : ''}`;
 };
 
@@ -93,8 +124,10 @@ export function doesLead(unit: { name: string; cls: string }, rows: readonly Rat
     if (!order.length) return [];
     const off = new Set(neverRead(rows, its)?.rows ?? []);
     const read = order.filter((i) => !off.has(i));
-    const every = read.find((i) => !rows[i].where.trim());
-    return [{ name: p.name, unit: unitName(p.unit), every, places: read.filter((i) => rows[i].where.trim()) }];
+    // A place once, at its first rate; what it changes to on a date is said after.
+    const places = placesOf(rows, read).map((q) => byFrom(rows, q));
+    const all = places.find((q) => !rows[q[0]].where.trim());
+    return [{ name: p.name, unit: unitName(p.unit), every: all?.[0], then: all?.slice(1) ?? [], places: places.filter((q) => rows[q[0]].where.trim()).map((q) => q[0]) }];
   });
   if (!does.length) return [plain(`${unit.name} `), strong('does nothing yet'), plain(': tick what it does and give it a rate.')];
   const out: Said = [plain(`${unit.name} does `)];
@@ -105,6 +138,9 @@ export function doesLead(unit: { name: string; cls: string }, rows: readonly Rat
     out.push(strong(rateSaid(rows[first].rate, d.unit)));
     const rest = d.places.filter((p) => p !== first);
     if (i === 0) out.push(plain(' an operating hour'));
+    if (d.every !== undefined && fromOf(rows[d.every])) out.push(plain(` from ${dayWords(fromOf(rows[d.every]))}`));
+    if (d.then.length === 1) out.push(plain(`, ${rateSaid(rows[d.then[0]].rate, '')} from ${dayWords(fromOf(rows[d.then[0]]))}`));
+    else if (d.then.length > 1) out.push(plain(`, changing on ${counted(d.then.length)} dates`));
     if (d.every === undefined) out.push(plain(` where ${rows[first].where.trim()}${rest.length ? ` and its own rate at ${counted(rest.length)} more ${rest.length === 1 ? 'place' : 'places'}` : ''}, nowhere else`));
     else if (rest.length === 1) out.push(plain(`, ${rateSaid(rows[rest[0]].rate, '')} where ${rows[rest[0]].where.trim()}`));
     else if (rest.length > 1) out.push(plain(`, with a rate of its own at ${counted(rest.length)} places`));

@@ -26,6 +26,10 @@ impl ParamRef {
     /// else (a number, a comparison like `>6000` with nothing before it).
     pub fn read(cell: &str) -> Option<ParamRef> {
         let cell = cell.trim();
+        // A formula's `>` compares (0155).
+        if cell.starts_with('=') {
+            return None;
+        }
         let (table, column) = cell.split_once('›').or_else(|| cell.split_once('>'))?;
         let (table, column) = (table.trim(), column.trim());
         (!table.is_empty() && !column.is_empty()).then(|| ParamRef { table: table.to_string(), column: column.to_string() })

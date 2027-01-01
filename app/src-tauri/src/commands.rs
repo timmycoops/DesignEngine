@@ -1029,6 +1029,13 @@ pub async fn schedule_reach(schedule: ObjectId, rates_row: Option<usize>, path_r
     .await?
 }
 
+/// What a cell of a schedule's setup would give, before or after it's written (0155). Nothing is changed.
+#[tauri::command]
+pub async fn schedule_number(schedule: ObjectId, part: String, row: usize, column: String, place: String, cell: String, state: State<'_, AppState>) -> Result<zd_commands::NumberView, String> {
+    let app = state.app.clone();
+    blocking(move || zd_commands::builtin::schedule_number(app.lock().session.project(), schedule, &part, row, &column, &place, &cell)).await?
+}
+
 /// What a schedule's paths cover: each line, each unit, each process (0130 S5).
 #[tauri::command]
 pub async fn schedule_paths(schedule: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::PathsView, String> {

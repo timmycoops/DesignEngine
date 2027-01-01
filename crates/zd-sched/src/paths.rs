@@ -50,7 +50,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use zd_core::leaves::rows_fitting;
 use zd_core::{AttrValue, ColumnValues, FieldRule, SameTotal, Table};
 
-use crate::assign::{Assign, Fit};
+use crate::assign::{Assign, Fit, RateFrom};
 use crate::inputs::{Fleet, Process, optional, words, words_or_empty, yes};
 use crate::sorts::Sort;
 use crate::tasks::Plan;
@@ -734,6 +734,8 @@ pub struct Reach {
     pub centres: Vec<Option<[f64; 2]>>,
     /// Each unit's deadheads, top down; empty where no path has one.
     walks: Vec<Vec<DeadheadOn>>,
+    /// The rates that change on a date, each from every day it does, as [`Fit::dated`] gives its place.
+    dated: Vec<Vec<RateFrom>>,
 }
 
 /// What something came to as 16 hex digits, the same only while it's the same: FNV-1a, a number at a time. It's written
@@ -868,6 +870,8 @@ impl Reach {
         let units = fleet.units.len();
         let mut steps: Vec<Vec<Step>> = Vec::with_capacity(units);
         let mut holders: Vec<Vec<(usize, usize, usize)>> = vec![Vec::new(); plan.tasks.len()];
+        let mut dated: Vec<Vec<RateFrom>> = Vec::new();
+        let mut dated_as: HashMap<Vec<(usize, u64)>, u32> = HashMap::new();
         for u in 0..units {
             if only.is_some_and(|o| o != u) {
                 steps.push(Vec::new());
@@ -888,7 +892,16 @@ impl Reach {
                 })
                 .collect();
             for (t, task) in plan.tasks.iter().enumerate() {
-                let Some(fit) = assign.fit(fleet, u, task) else { continue };
+                let Some(mut fit) = assign.fit(fleet, u, task) else { continue };
+                let by_day = assign.by_day(fleet, u, task);
+                if !by_day.is_empty() {
+                    // One list for every block the same rates fit.
+                    let key: Vec<(usize, u64)> = by_day.iter().map(|r| (r.row, r.rate.to_bits())).collect();
+                    fit.dated = Some(*dated_as.entry(key).or_insert_with(|| {
+                        dated.push(by_day);
+                        dated.len() as u32 - 1
+                    }));
+                }
                 if open[task.process] {
                     let s = lines.iter().position(|&l| l == 1.0).expect("line 1 made for the open processes");
                     own[s].tasks.push(t);
@@ -965,7 +978,7 @@ impl Reach {
             }
             steps.push(own);
         }
-        Ok(Reach { steps, holders, open, keeps, added, left, gone, rows, centres: Vec::new(), walks: Vec::new() })
+        Ok(Reach { steps, holders, open, keeps, added, left, gone, rows, centres: Vec::new(), walks: Vec::new(), dated })
     }
 
     /// With each unit's deadheads put between its lines. One sharing a line with something to dig is refused.
@@ -982,6 +995,11 @@ impl Reach {
             self.walks.push(mine.into_iter().map(|d| DeadheadOn { row: d.row, hours: d.hours, before: steps.iter().filter(|s| s.line < d.line).count() }).collect());
         }
         Ok(self)
+    }
+
+    /// The rates that change on a date, each from every day it does ([`Fit::dated`]).
+    pub fn dated(&self) -> &[Vec<RateFrom>] {
+        &self.dated
     }
 
     /// A unit's deadheads, top down.

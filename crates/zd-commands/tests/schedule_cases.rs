@@ -84,6 +84,21 @@ fn mine(s: &mut Session) -> ObjectId {
     id
 }
 
+/// A rate and a cycle time by formula, moved by a case: a 24 minute cycle needs 4 trucks, so it's 40 h, as it is with the 30 typed.
+#[test]
+fn a_case_moves_a_number_that_is_a_formula() {
+    let mut s = session();
+    let id = mine(&mut s);
+    let (rates, cycles) = (named(&s, "Rates"), own(&mut s, id, "cycles"));
+    rows(&mut s, rates, &["unit", "process", "rate"], &[&["LD1", "Coal dig", "=40 * 25"]]);
+    rows(&mut s, cycles, &["unit", "process", "where", "from", "to", "minutes"], &[&["", "Coal dig", "", "", "", &format!("=row[r\"{COAL}\"] / 40000 * 30")]]);
+    let finish = |s: &Session, changes: &[CaseChange]| schedule_try_changes(s.setups(), s.project(), id, &[changes.to_vec()]).unwrap().remove(0);
+    let (as_it_is, quicker, slower) = (finish(&s, &[]), finish(&s, &[of("cycles", "", "minutes", "by %", "-20")]), finish(&s, &[of("rates", "", "rate", "by %", "-50")]));
+    near(as_it_is.figures.as_ref().unwrap().finish_hour, 49.6, 1e-6);
+    near(quicker.figures.as_ref().unwrap().finish_hour, 40.0, 1e-6);
+    near(slower.figures.as_ref().unwrap().finish_hour, 80.0, 1e-6);
+}
+
 /// By hand, each against the 49.6 h it takes as it is:
 ///
 /// - A dig rate 10 % up digs no sooner, the trucks being what holds it: 800 t/h on 4 trucks, then 1,000 on 5. It would dig
