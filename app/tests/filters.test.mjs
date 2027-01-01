@@ -125,3 +125,10 @@ test('a range of words holds the words numbered between its ends, as the engine 
   assert.equal(tick(when, 'block', 'B05', false, blocks).block, 'B04, B7, B09');
   assert.equal(tick(when, 'block', 'B10', true, blocks).block, 'B04, B05, B7, B09, B10');
 });
+
+test('a date is compared with a date, as the engine does', () => {
+  assert.ok(listFits('<=2027-06-30', '2027-06-30') && !listFits('<2027-06-30', '2027-06-30') && listFits('>= 2027-01-31', '2027-10-01'));
+  assert.ok(listFits('<=2027-06-30', '2027-06-30 14:00') && !listFits('>2027-06-30', '2027-06-30 14:00'), 'a day is all of it');
+  assert.ok(listFits('<2027-06-30 15:00', '2027-06-30 14:00') && !listFits('<2027-06-30 13:00', '2027-06-30T14:00') && listFits('<2027-06-30 13:00', '2027-06-30'));
+  assert.ok(!listFits('<=2027-06-30', 'U') && !listFits('<=2027-06-30', 12) && !listFits('<5', '2027-06-30') && !listFits('<=2027-13-01', '2027-06-30') && !listFits('<=2027-06-30', undefined));
+});

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use zd_core::{Body, CalculatedColumn, Object, ObjectId, Project, Table, lookups_in};
+use zd_core::{Body, CalculatedColumn, Object, ObjectId, Project, RowsRead, Table, lookups_in, rows_in};
 use zd_script::{LookedUp, RowsTable};
 
 use crate::calc_order::ring_words;
@@ -92,9 +92,11 @@ impl ReadById for Within<'_> {
     }
 }
 
-/// Whether a formula names a column of a table it looks up: in quotes, or as a key, `cost=`.
-fn names_looked_up(script: &str, column: &str) -> bool {
+/// Whether a formula names a column of a table it looks up: in quotes, as a key, `cost=`, or of its rows, in an order or a
+/// filter.
+fn names_looked_up(script: &str, rows: &[RowsRead], column: &str) -> bool {
     row_units::names_in_quotes(script, column)
+        || rows.iter().any(|r| (r.either || !r.own()) && r.names(column))
         || script.match_indices(column).any(|(at, w)| {
             let after = script[at + w.len()..].trim_start();
             !script[..at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.')) && after.starts_with('=') && !after.starts_with("==")
@@ -114,7 +116,10 @@ pub(crate) fn looked_up(column: &CalculatedColumn, lookup: ParameterLookup<'_>) 
         let name = kept.cloned().unwrap_or_else(|| object.name.clone());
         let looked = match &object.body {
             Body::ParameterTable(t) => LookedUp::Parameters(t.clone()),
-            Body::Table(t) => LookedUp::Rows(Arc::new(RowsTable::new(rows_of(column, id, &object.name, t, lookup)?))),
+            Body::Table(t) => {
+                let (table, worked) = rows_of(column, id, &object.name, t, lookup)?;
+                LookedUp::Rows(Arc::new(RowsTable::new(table, worked)))
+            }
             _ => return Err(format!("{} isn't a table", object.name)),
         };
         out.push((name, looked));
@@ -122,11 +127,12 @@ pub(crate) fn looked_up(column: &CalculatedColumn, lookup: ParameterLookup<'_>) 
     Ok(out)
 }
 
-/// A looked up table with the calculated columns the formula names worked out on it.
-fn rows_of(column: &CalculatedColumn, id: ObjectId, name: &str, t: &Arc<Table>, lookup: ParameterLookup<'_>) -> Result<Arc<Table>, String> {
-    let wanted: Vec<&str> = t.calculated.iter().map(|c| c.name.as_str()).filter(|n| names_looked_up(&column.script, n)).collect();
+/// A looked up table with the calculated columns the formula names worked out on it, and which those are.
+fn rows_of(column: &CalculatedColumn, id: ObjectId, name: &str, t: &Arc<Table>, lookup: ParameterLookup<'_>) -> Result<(Arc<Table>, Vec<String>), String> {
+    let rows = rows_in(&column.script);
+    let wanted: Vec<&str> = t.calculated.iter().map(|c| c.name.as_str()).filter(|n| t.column(n).is_none() && names_looked_up(&column.script, &rows, n)).collect();
     if wanted.is_empty() {
-        return Ok(t.clone());
+        return Ok((t.clone(), Vec::new()));
     }
     let mut chain = Vec::new();
     if let Some((table, round)) = lookup.within() {
@@ -139,5 +145,5 @@ fn rows_of(column: &CalculatedColumn, id: ObjectId, name: &str, t: &Arc<Table>, 
     }
     let within = Within { inner: lookup, table: id, chain };
     let (worked, _) = crate::table_calc::with_worked_out(t, &|n| wanted.contains(&n), &within).map_err(|e| format!("it looks up {name}: {e}"))?;
-    Ok(worked.map_or_else(|| t.clone(), Arc::new))
+    Ok((worked.map_or_else(|| t.clone(), Arc::new), wanted.iter().map(|n| n.to_string()).collect()))
 }

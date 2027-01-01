@@ -1,8 +1,8 @@
 //! Filters on what objects carry, one way everywhere (decisions 0071 and 0072, and the Filtering plan's decisions 1, 2
 //! and 8): the bench rules pick solids with them, parameter tables pick rows with them, and a workflow step's input picks
 //! objects with them. A filter names attributes, each with a comma list of the values it may hold: words, numbers, ranges
-//! such as `1-5`, ranges of words as positions are written (`B04-B09`, decision 0122), or comparisons such as `<0.3` and
-//! `>=120` (`*` or blank is any). An item starting `!` is a value it may
+//! such as `1-5`, ranges of words as positions are written (`B04-B09`, decision 0122), or comparisons such as `<0.3`,
+//! `>=120` and, of dates, `<=2027-06-30` (decision 0151) (`*` or blank is any). An item starting `!` is a value it may
 //! not hold (`!WASTE`). Names and words match with their case aside. On an object, a name it carries no attribute of may
 //! be one of its measures: `volume`, `area`, `length`, `rl_min` and `rl_max`; or `name`, the object's name, or `id`, its
 //! 128-bit id as 32 hex digits, matched whole as text, a comma list of them picking several (decision 0091).
@@ -57,8 +57,37 @@ fn comparison(item: &str) -> Option<(&'static str, f64)> {
     rest.trim().parse::<f64>().ok().filter(|x| x.is_finite()).map(|x| (op, x))
 }
 
+/// A date's words as they compare: its day, and its time where it gives one, `2027-05-20` or `2027-05-20 14:00`. None for
+/// any other word.
+fn date_words(w: &str) -> Option<(&str, Option<&str>)> {
+    let w = w.trim();
+    let (day, time) = match w.split_once([' ', 'T']) {
+        Some((d, t)) => (d, Some(t.trim())),
+        None => (w, None),
+    };
+    let shaped = |w: &str, shape: &str| w.len() == shape.len() && w.bytes().zip(shape.bytes()).all(|(c, s)| if s == b'0' { c.is_ascii_digit() } else { c == s });
+    let real = |w: &str, most: u32| w.parse::<u32>().is_ok_and(|n| (1..=most).contains(&n));
+    (shaped(day, "0000-00-00") && real(&day[5..7], 12) && real(&day[8..], 31) && time.is_none_or(|t| shaped(t, "00:00") || shaped(t, "00:00:00"))).then_some((day, time))
+}
+
+/// A comparison with a date, `<=2027-06-30`, and whether a date fits it. A day with no time is all of it: 14:00 on
+/// 30 June is `<=2027-06-30`. None where either isn't a date.
+fn date_fits(item: &str, value: &str) -> Option<bool> {
+    let (op, rest) = ["<=", ">=", "<", ">"].into_iter().find_map(|op| item.strip_prefix(op).map(|rest| (op, rest)))?;
+    let ((day, time), (own, at)) = (date_words(rest)?, date_words(value)?);
+    // Written the same way, dates and times compare as words do. A day against a time on it is that day's start.
+    let order = own.cmp(day).then_with(|| time.map_or(std::cmp::Ordering::Equal, |t| at.unwrap_or("00:00").cmp(t)));
+    Some(match op {
+        "<" => order.is_lt(),
+        "<=" => order.is_le(),
+        ">" => order.is_gt(),
+        _ => order.is_ge(),
+    })
+}
+
 /// Whether one item of a filter's list fits a value: `*`, a comparison, a range or a number for a value that's a number
-/// (or text that reads as one), or the same word, case aside. A comparison never fits a word.
+/// (or text that reads as one), a comparison with a date for a date, or the same word, case aside. A comparison never
+/// fits any other word.
 fn item_fits(item: &str, value: &AttrValue) -> bool {
     if item == "*" {
         return true;
@@ -86,6 +115,9 @@ fn item_fits(item: &str, value: &AttrValue) -> bool {
         }
     }
     let word = attribute_word(value);
+    if let Some(fits) = date_fits(item, &word) {
+        return fits;
+    }
     compared.is_none() && (word.eq_ignore_ascii_case(item) || word_in_range(item, &word))
 }
 
@@ -257,6 +289,19 @@ mod tests {
         let word = attrs(&[("note", AttrValue::Text("<abc".into()))]);
         assert!(list_fits("<abc", attribute_ci(&word, "note")), "`<abc` is no comparison: read as a word");
         assert!(!fits("<1", "missing"), "a value that isn't there fits no comparison");
+    }
+
+    #[test]
+    fn a_date_is_compared_with_a_date() {
+        let fits = |list: &str, w: &str| list_fits(list, Some(&AttrValue::Text(w.into())));
+        assert!(fits("<=2027-06-30", "2027-06-30") && fits("<2027-07-01", "2027-06-30") && !fits("<2027-06-30", "2027-06-30"));
+        assert!(fits(">= 2027-01-31", "2027-10-01") && !fits(">2027-10-01", "2027-10-01"));
+        // A day is all of it; a time on it is compared as one.
+        assert!(fits("<=2027-06-30", "2027-06-30 14:00") && !fits(">2027-06-30", "2027-06-30 14:00"));
+        assert!(fits("<2027-06-30 15:00", "2027-06-30 14:00") && !fits("<2027-06-30 13:00", "2027-06-30T14:00") && fits("<2027-06-30 13:00", "2027-06-30"));
+        assert!(fits(">=2027-01-01, !>=2027-07-01", "2027-03-01") && !fits(">=2027-01-01, !>=2027-07-01", "2027-08-01"));
+        assert!(!fits("<=2027-06-30", "U") && !fits("<=2027-06-30", "12") && !fits("<5", "2027-06-30") && !fits("<=2027-13-01", "2027-06-30"));
+        assert!(!list_fits("<=2027-06-30", None), "no date yet is on or before no day");
     }
 
     #[test]

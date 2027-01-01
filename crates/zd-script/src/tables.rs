@@ -162,7 +162,7 @@ pub(crate) fn filter_words<'v>(pairs: impl IntoIterator<Item = (String, Value<'v
 }
 
 /// A column's rule from words (decision 0129, workstream 2): the words the Edit schema sheet writes (`adds`,
-/// `weighted by volume × rd`, `approximate by tonnes`, `same`, `same largest`, `same smallest`, `same words`,
+/// `weighted by volume × rd`, `approximate by tonnes`, `same`, `same largest`, `same smallest`, `same words`, `same last`,
 /// `ratio of waste per coal`, `block stacked`, `block footprint`, `block own`, `block by area`), and the six a script
 /// took before them, which still read: `sum`, `max`, `min`, `volume` (weighted by the volume beside it), `mass of rd`
 /// (by that volume × the density) and `ratio of waste per coal`.
@@ -187,7 +187,7 @@ pub fn add_up_from_words(words: &str) -> Result<FieldRule, String> {
     }
     FieldRule::from_token(w).ok_or_else(|| {
         format!(
-            "{w} isn't a rule: adds, \"weighted by <field>\" or \"weighted by <field> × <field>\", \"approximate by <field>\", same, same largest, same smallest, same words, \"ratio of <column> per <column>\", block stacked, block footprint, block own or block by area"
+            "{w} isn't a rule: adds, \"weighted by <field>\" or \"weighted by <field> × <field>\", \"approximate by <field>\", same, same largest, same smallest, same words, same last, \"ratio of <column> per <column>\", block stacked, block footprint, block own or block by area"
         )
     })
 }

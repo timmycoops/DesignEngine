@@ -24,11 +24,15 @@ fn spelled(field: &str, target: &str) -> Option<String> {
     if target.contains('\\') || folder(field).is_none() { Some(target.to_string()) } else { None }
 }
 
-/// Whether a formula reads a field: `row["name"]`, `row['name']` or `row.name`. A field in a folder is written with its
-/// backslashes doubled, `row["ROM\\\\Coal\\\\ash"]`, as Starlark's quotes need.
+/// Whether a formula reads a field: `row["name"]`, `row['name']` or `row.name`, or of other rows,
+/// `rows(by="name down")`. A field in a folder is written with its backslashes doubled, `row["ROM\\\\Coal\\\\ash"]`, as
+/// Starlark's quotes need.
 pub fn formula_reads(script: &str, name: &str) -> bool {
     let quoted = |n: &str| script.contains(&format!("\"{n}\"")) || script.contains(&format!("'{n}'"));
     if quoted(name) || quoted(&name.replace('\\', "\\\\")) {
+        return true;
+    }
+    if crate::rows_in(script).iter().any(|r| r.own() && r.names(name)) {
         return true;
     }
     let dotted = format!(".{name}");
@@ -477,6 +481,7 @@ mod tests {
         assert!(t.column("Insitu\\Waste\\volume").is_none());
         assert!(formula_reads("def formula(row, p):\n    return row.ash * 2", "ash"));
         assert!(!formula_reads("return row.ashes", "ash"));
+        assert!(formula_reads(r#"rows(by="ash down", upto=True).count()"#, "ash") && !formula_reads(r#"rows(of="Blocks", by="ash down").count()"#, "ash"));
         assert!(formula_reads(r#"return row["Insitu\\Coal\\ash"]"#, r"Insitu\Coal\ash"), "a folder's backslashes, doubled as a formula writes them");
         assert!(!formula_reads(r#"return row["Insitu\\Coal\\ash_ad"]"#, r"Insitu\Coal\ash"));
     }

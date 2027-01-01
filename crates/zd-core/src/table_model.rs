@@ -20,6 +20,8 @@ pub enum SameTotal {
     Smallest,
     /// The words listed (`Dragline; Poststrip`).
     Words,
+    /// The group's last row's, in the table's own order: where a running total had got to (decision 0151).
+    Last,
     /// No total.
     #[default]
     Nothing,
@@ -138,6 +140,7 @@ impl FieldRule {
             FieldRule::Same(SameTotal::Largest) => "same largest".into(),
             FieldRule::Same(SameTotal::Smallest) => "same smallest".into(),
             FieldRule::Same(SameTotal::Words) => "same words".into(),
+            FieldRule::Same(SameTotal::Last) => "same last".into(),
             FieldRule::Ratio { of, per } => format!("ratio of {of} per {per}"),
             FieldRule::FromInputs => "worked out again".into(),
             FieldRule::ByBlock(BlockTotal::Stacked) => "block stacked".into(),
@@ -176,6 +179,7 @@ impl FieldRule {
             "same largest" => FieldRule::Same(SameTotal::Largest),
             "same smallest" => FieldRule::Same(SameTotal::Smallest),
             "same words" => FieldRule::Same(SameTotal::Words),
+            "same last" => FieldRule::Same(SameTotal::Last),
             "worked out again" => FieldRule::FromInputs,
             "block stacked" => FieldRule::ByBlock(BlockTotal::Stacked),
             "block footprint" => FieldRule::ByBlock(BlockTotal::Footprint),
@@ -216,6 +220,7 @@ impl FieldRule {
             FieldRule::Same(SameTotal::Largest) => "same for all of it, the largest shown".into(),
             FieldRule::Same(SameTotal::Smallest) => "same for all of it, the smallest shown".into(),
             FieldRule::Same(SameTotal::Words) => "same for all of it, the words listed".into(),
+            FieldRule::Same(SameTotal::Last) => "the last row's".into(),
             FieldRule::Same(SameTotal::Nothing) => "same for all of it".into(),
             FieldRule::Ratio { of, per } => format!("worked out again, {of} over {per}"),
             FieldRule::FromInputs => "worked out again from its inputs".into(),
@@ -844,6 +849,76 @@ impl Table {
         }
     }
 
+    /// The words of one level in the order its groups are listed: by its positions where the table keeps them, a seam as
+    /// first met where it doesn't, a row with none last.
+    fn in_order_of<'a>(&self, level: &str, met: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+        let mut seen = std::collections::HashSet::new();
+        let mut words: Vec<&str> = met.filter(|w| seen.insert(*w)).collect();
+        if let Some(p) = self.positions(level) {
+            let at: HashMap<&str, usize> = p.iter().enumerate().map(|(i, w)| (w.as_str(), i)).collect();
+            let place = |w: &str| at.get(w).copied().unwrap_or(usize::MAX);
+            words.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| natural(a, b)));
+        } else if !is_seam_level(level) {
+            words.sort_by(|a, b| self.level_order(level, a, b));
+        }
+        words.sort_by_key(|w| w.is_empty());
+        words
+    }
+
+    fn words_at(&self, level: &str) -> Option<&Vec<Option<String>>> {
+        match self.column(level).map(|c| &c.values) {
+            Some(ColumnValues::Text(v)) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// The table's rows in its own order, as its grid lists them: by its levels, top down, each in its positions' order,
+    /// then as the rows are held; a table with no levels as its rows are held. What `rows(…)` steps along (decision 0151).
+    pub fn own_order(&self) -> Vec<u32> {
+        let n = self.rows();
+        let mut order: Vec<u32> = (0..n as u32).collect();
+        // Each row's group so far, numbered in the order the groups are listed.
+        let mut group = vec![0u32; n];
+        for level in self.level_names() {
+            let Some(words) = self.words_at(&level) else { continue };
+            let word = |r: usize| words[r].as_deref().unwrap_or("");
+            let mut keys: Vec<u32> = Vec::with_capacity(n);
+            if self.positions(&level).is_none() && is_seam_level(&level) {
+                // As first met under each group, for a seam the table keeps no order of.
+                let mut met: HashMap<(u32, &str), u32> = HashMap::new();
+                for (r, &g) in group.iter().enumerate() {
+                    let at = *met.entry((g, word(r))).or_insert(r as u32);
+                    keys.push(if word(r).is_empty() { u32::MAX } else { at });
+                }
+            } else {
+                let listed = self.in_order_of(&level, (0..n).map(word));
+                let at: HashMap<&str, u32> = listed.iter().enumerate().map(|(i, w)| (*w, i as u32)).collect();
+                keys.extend((0..n).map(|r| at[word(r)]));
+            }
+            order.sort_by_key(|&r| (group[r as usize], keys[r as usize]));
+            let mut next = vec![0u32; n];
+            for pair in order.windows(2) {
+                let (a, b) = (pair[0] as usize, pair[1] as usize);
+                next[b] = next[a] + u32::from((group[a], keys[a]) != (group[b], keys[b]));
+            }
+            group = next;
+        }
+        order
+    }
+
+    /// The last of some rows in the table's own order ([`Table::own_order`]), found without ordering the rest.
+    pub fn last_row(&self, rows: &[usize]) -> Option<usize> {
+        let mut left = rows.to_vec();
+        for level in self.level_names() {
+            let Some(words) = self.words_at(&level) else { continue };
+            let word = |r: usize| words[r].as_deref().unwrap_or("");
+            left.sort_unstable();
+            let last = self.in_order_of(&level, left.iter().map(|&r| word(r))).last().copied()?.to_string();
+            left.retain(|&r| word(r) == last);
+        }
+        left.into_iter().max()
+    }
+
     /// Keeps the positions of the table's levels up to date with its rows (decision 1); a table with no levels stays
     /// with none. A word a row holds that an Open level's positions haven't is added at the end, in that level's order, a
     /// seam where the blocks have it ([`seams_down_the_blocks`]), and returned (level, word), so a run or an import can
@@ -1248,7 +1323,8 @@ pub fn total(table: &Table, field: &str, rule: &FieldRule, values: &[Option<f64>
         }
         FieldRule::Same(SameTotal::Largest) => rows.iter().filter_map(|&i| values[i]).reduce(f64::max),
         FieldRule::Same(SameTotal::Smallest) => rows.iter().filter_map(|&i| values[i]).reduce(f64::min),
-        FieldRule::Same(_) | FieldRule::FromInputs => None,
+        FieldRule::Same(SameTotal::Last) => table.last_row(rows).and_then(|r| values[r]),
+        FieldRule::Same(SameTotal::Words | SameTotal::Nothing) | FieldRule::FromInputs => None,
         FieldRule::Ratio { of, per } => {
             let (Some(of), Some(per)) = (numbers(of), numbers(per)) else { return None };
             let (top, bottom) = rows.iter().fold((0.0, 0.0), |(a, b), &i| (a + of[i].unwrap_or(0.0), b + per[i].unwrap_or(0.0)));
@@ -1560,6 +1636,7 @@ mod tests {
             (FieldRule::largest(), "same largest", r#"{"by":"same","total":"largest"}"#),
             (FieldRule::smallest(), "same smallest", r#"{"by":"same","total":"smallest"}"#),
             (FieldRule::Same(SameTotal::Words), "same words", r#"{"by":"same","total":"words"}"#),
+            (FieldRule::Same(SameTotal::Last), "same last", r#"{"by":"same","total":"last"}"#),
             (FieldRule::Ratio { of: "waste".into(), per: "coal".into() }, "ratio of waste per coal", r#"{"by":"ratio","of":"waste","per":"coal"}"#),
             (FieldRule::FromInputs, "worked out again", r#"{"by":"from_inputs"}"#),
             (FieldRule::stacked(), "block stacked", r#"{"by":"block","total":"stacked"}"#),
@@ -1591,6 +1668,34 @@ mod tests {
         assert_eq!(FieldRule::footprint().words(), "a block's footprint");
         assert_eq!(FieldRule::block_own().words(), "a block's own");
         assert_eq!(FieldRule::block_by_area().words(), "a block's own, averaged by area");
+    }
+
+    /// Held out of order: B10 before B2, strip 10 before strip 2, a row with no strip first, a strip's seams top down as
+    /// its rows list them. In its own order strip 2 comes before 10 and B2 before B10; positions, where kept, go first.
+    #[test]
+    fn a_table_s_own_order_is_its_levels_order() {
+        let w = |v: &[&str]| v.iter().map(|s| (!s.is_empty()).then(|| s.to_string())).collect::<Vec<_>>();
+        let t = Table {
+            columns: vec![
+                TableColumn::text("strip", w(&["", "10", "2", "2", "2", "10", "2"])),
+                TableColumn::text("block", w(&["B1", "B1", "B10", "B2", "B2", "B1", "B10"])),
+                TableColumn::text("seam", w(&["U", "M", "L", "U", "L", "L", "U"])),
+                TableColumn::number("t", "t", (0..7).map(|i| Some(f64::from(i))).collect()),
+            ],
+            levels: vec![TableLevel::new("strip"), TableLevel::new("block"), TableLevel::new("seam")],
+            ..Default::default()
+        };
+        // Strip 2: B2 U, B2 L, B10 L, B10 U (as met); strip 10: B1 M, B1 L; then the row with no strip.
+        assert_eq!(t.own_order(), [3, 4, 2, 6, 1, 5, 0]);
+        assert_eq!((t.last_row(&[2, 3, 4, 6]), t.last_row(&[3, 4]), t.last_row(&[1, 5, 3]), t.last_row(&[])), (Some(6), Some(4), Some(5), None));
+        let ColumnValues::Number(v) = &t.columns[3].values else { panic!("numbers") };
+        assert_eq!(total(&t, "t", &FieldRule::Same(SameTotal::Last), v, &[6, 2, 3]), Some(6.0), "whatever order they're given in");
+        let mut kept = t.clone();
+        kept.levels[1].positions = vec!["B10".into(), "B2".into(), "B1".into()];
+        kept.levels[2].positions = vec!["U".into(), "M".into(), "L".into()];
+        assert_eq!(kept.own_order(), [6, 2, 3, 4, 1, 5, 0]);
+        // With no levels, as its rows are held.
+        assert_eq!(Table { levels: Vec::new(), ..t }.own_order(), [0, 1, 2, 3, 4, 5, 6]);
     }
 
     #[test]

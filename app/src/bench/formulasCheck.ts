@@ -2,7 +2,8 @@
 // project (the demo pit saved by testdata/synthetic/workflow_demo.py) is opened at the Base table's Grid, and from
 // + Calculated: a revenue a line, a cost whose rate is looked up in a plain table, a margin reading both, a word from a test; each put on, saved formulas
 // opened again as the line typed; the total's figures against the grid's own stored columns added up here; a strip and a
-// row shown how they were worked out; two that would read each other refused by name; and all of it undone. With
+// row shown how they were worked out; a running margin best row first, from the example that starts one, its last row the
+// whole margin whatever the grid filters to (TC2, decision 0151); two that would read each other refused by name; and all of it undone. With
 // `--pictures <folder>`, the window at each stage.
 import { EditorView } from '@codemirror/view';
 import type { DockviewApi } from 'dockview-react';
@@ -121,6 +122,42 @@ export async function checkFormulas(path: string, log: (line: string) => void, s
   }
   form()?.querySelector<HTMLElement>('button[aria-label="Close the calculated column"]')?.click();
 
+  // Other rows: each example starts a formula that checks clean; then a running margin, best row first.
+  await until(() => !form());
+  (await until(() => [...(q('[data-slot="add-column"]')?.querySelectorAll('button') ?? [])].find((b) => /Calculated/.test(b.textContent ?? ''))))?.click();
+  await until(form);
+  const examples = () => [...(form()?.querySelectorAll<HTMLElement>('[data-slot="calculated-examples"] button') ?? [])];
+  const tried: string[] = [];
+  for (let k = 0; k < examples().length; k++) {
+    examples()[k].click();
+    await wait(1_200);
+    tried.push(`${script().state.doc.toString()}${problems() ? ` ${problems()}` : ''}`);
+  }
+  expect('every example starts a formula with nothing wrong', tried.length === 5 && tried.every((t) => /^[^ ]*.*rows\(.*\)$/.test(t)), { tried });
+  await picture('formulas-examples');
+  form()?.querySelector<HTMLElement>('button[aria-label="Close the calculated column"]')?.click();
+  await until(() => !form());
+  expect('a running margin, best row first', (await put('so_far', 'rows(by="margin down", upto=True).total("margin")', /^Last row$/)) === null, problems());
+  const flat = (when?: Record<string, string>) => tableGrid({ of: 'table', table: base.id }, { when, group: [], columns: ['margin', 'so_far'], limit: 5_000 });
+  const all = (await flat()).rows;
+  const leaves = all.filter((r) => r.kind === 'leaf').map((r) => r.cells as number[]);
+  const best = leaves.map(([m]) => m).sort((a, b) => b - a);
+  const least = leaves.filter(([m]) => m === best[best.length - 1]).map(([, s]) => s);
+  const whole = (all[0].cells as number[])[0];
+  const top = leaves.find(([m]) => m === best[0])?.[1] ?? NaN;
+  expect('the best row starts it and the worst ends it at the whole margin (to 1 part in 1e9)', leaves.length > 100 && Math.abs(top - best[0]) < 1e-6 && least.some((s) => Math.abs(s - whole) < 1e-9 * Math.max(1, Math.abs(whole))), { rows: leaves.length, top, best: best[0], least, whole });
+  const some = (await flat({ strip: '1' })).rows.filter((r) => r.kind === 'leaf').map((r) => r.cells as number[]);
+  const before = new Set(leaves.map(([m, s]) => `${m}|${s}`));
+  expect('a filter takes rows away and changes no number', some.length > 0 && some.length < leaves.length && some.every(([m, s]) => before.has(`${m}|${s}`)), { rows: some.length });
+  await open('so_far');
+  q('tr[data-row="leaf"]')?.click();
+  await wait(400);
+  button(/worked out/)?.click();
+  const which = await until(() => form()?.querySelector('[data-slot="calculated-trace"]')?.textContent);
+  expect('a cell says which rows it read', !!which && /rows by margin down, up to this row \(\d+ rows?\): total margin/.test(which), { which });
+  await picture('formulas-other-rows');
+  form()?.querySelector<HTMLElement>('button[aria-label="Close the calculated column"]')?.click();
+
   // Revenue made to read margin: each reads the other.
   await until(() => !form());
   await open('revenue');
@@ -132,8 +169,8 @@ export async function checkFormulas(path: string, log: (line: string) => void, s
   await picture('formulas-ring');
   form()?.querySelector<HTMLElement>('button[aria-label="Close the calculated column"]')?.click();
 
-  for (let k = 0; k < 5; k++) await undo();
+  for (let k = 0; k < 6; k++) await undo();
   const left = (await tableGrid({ of: 'table', table: base.id }, { columns: [], limit: 1 })).every.filter((c) => c.kind === 'calculated').map((c) => c.name);
-  expect('undone, they are off the table', !left.some((n) => ['revenue', 'cost', 'margin', 'pays'].includes(n)), { left });
+  expect('undone, they are off the table', !left.some((n) => ['revenue', 'cost', 'margin', 'pays', 'so_far'].includes(n)), { left });
   return { ...results, failures };
 }

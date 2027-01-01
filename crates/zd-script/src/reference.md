@@ -409,9 +409,40 @@ row.revenue - row.cost
   of rows a key is the cell's own word or number, not a list or range. Rows that fit and don't agree are refused: give
   more keys. A looked up table's own formulas are worked out first.
 - A group (a strip, a pit, the total) shows what the column says: worked again from the group's own inputs (a ratio:
-  the group's waste over its coal), its rows summed, the largest, the smallest, averaged by a column, or nothing. Words
-  show where every row has the same.
+  the group's waste over its coal), its rows summed, the largest, the smallest, averaged by a column, its last row, or
+  nothing. Words show where every row has the same.
 - What a number means is the planner's: a strip ratio is whichever waste over whichever coal they name.
+
+### Other rows
+
+`rows(…)` picks rows of the table, and what follows it says what of them:
+
+```
+rows(by="margin down", upto=True).total("margin")
+row.coal / rows(within="strip").total("coal")
+rows(next=4).total("waste") / rows(next=4).total("coal")
+rows(where="ash: <18").average("ash", by="coal")
+rows(by="ash up").place()
+```
+
+| Word | The rows it picks |
+|---|---|
+| none | every row of the table, in its own order: its levels top down, each in its positions' order |
+| `within="strip"` | those with this row's word in that column. Name every level that tells it apart: `within=["pit", "strip"]` where strips are numbered again in each pit |
+| `where="ash: <18; seam: U, M"` | those a filter keeps, in the tables' own words. Dates compare too: `"coal_out: <=" + row.end`. A day with no time is all of it |
+| `by="margin down"` | their order, `up` least first or `down` most first; blanks last, equal ones in the table's own order |
+| `upto=True` | every one so far in that order, this row too |
+| `last=4`, `next=4` | so many back, this row one of them; so many after it |
+| `of="Blocks"` | another table's rows, with `within` (a column both have) and `where`; never `upto`, `last`, `next` or `place` |
+
+- Then `.total(c)`, `.average(c)` or `.average(c, by=w)`, `.most(c)`, `.least(c)`, `.first(c)`, `.last(c)`, `.count()` or
+  `.place()`. Of no rows, a total and a count are 0 and the rest `None`.
+- `next=4` is four rows of the table. On a table of blocks that's four blocks; on one of seams, four seams.
+- A filter on the screen never changes them: they're the table's rows, not those shown.
+- They're picked by words, order and place, never by distance.
+- Columns are named in quotes, other calculated columns too. A formula can't read its own column of other rows.
+- `upto`, `last`, `next` and `place` are from one row, so on a group a column reading them shows its last row, a sum or
+  nothing, not the formula worked again.
 
 ## A mine's own checks
 

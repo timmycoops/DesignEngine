@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use zd_core::{CalculatedColumn, FieldRule, ColumnValues, ObjectId, ParameterTable, Table, TableColumn};
-use zd_script::{ColumnInput, Declared, FieldDecl, Formula, Problem, ScriptValue, UnitInput};
+use zd_script::{ColumnInput, Declared, FieldDecl, Formula, Here, Problem, RowSets, ScriptValue, TableRows, UnitInput};
 
 use crate::builtin::{FormulaTraceView, TraceLineView};
 use crate::builtin::FormulaProblem;
@@ -125,6 +125,20 @@ struct Calc<'a> {
     worked: Vec<String>,
     /// The columns its parameter tables' rows filter on: what a row is matched on.
     keys: std::collections::HashSet<String>,
+    /// Every row of the table, where it reads other rows (`rows(…)`, decision 0151).
+    others: Option<Arc<RowSets>>,
+}
+
+impl Calc<'_> {
+    /// Units handed over with which rows of the table each is.
+    fn input(&self, units: Vec<UnitInput>, here: impl Iterator<Item = Here>) -> ColumnInput {
+        let rows = self.others.as_ref().map(|sets| TableRows { sets: sets.clone(), here: here.collect() });
+        ColumnInput { units, rows, ..Default::default() }
+    }
+
+    fn group_input(&self, unit: UnitInput, rows: &[usize]) -> ColumnInput {
+        self.input(vec![unit], std::iter::once_with(|| Here::Group(rows.iter().map(|&r| r as u32).collect())))
+    }
 }
 
 fn joined(problems: &[Problem]) -> String {
@@ -160,7 +174,7 @@ fn compile<'a>(table: &Table, calculated: &'a [CalculatedColumn], column: &'a Ca
         if built_up { all().map(|c| c.name.clone()).collect() } else { named }
     };
     let keys = row_units::filter_keys(&parameters);
-    Ok(Calc { column, formula, parameters, numbers: of(true), words: of(false), worked, keys })
+    Ok(Calc { column, formula, parameters, numbers: of(true), words: of(false), worked, keys, others: None })
 }
 
 /// What working a column out said: rows the formula stopped on, by the first's row and line, and how many.
@@ -177,6 +191,8 @@ struct WorkedColumn<'a> {
     values: TableColumn,
     /// The columns its rule totals by, where one of them is worked out itself: a total finds them beside it here.
     weighed: Option<Table>,
+    /// Worked out on every row of the table, so other rows can be read.
+    every: bool,
 }
 
 /// A table's calculated columns worked out together (Table calculations plan, TC1): those asked for and every one they
@@ -189,6 +205,8 @@ pub struct Worked<'a> {
     pub refused: Vec<(String, String)>,
     /// Those with rows their formula stopped on, the columns read before those that read them.
     pub said: Vec<CalcSaid>,
+    /// The table's rows in its own order, once a formula steps along them.
+    order: std::cell::OnceCell<Vec<u32>>,
 }
 
 impl<'a> Worked<'a> {
@@ -201,17 +219,22 @@ impl<'a> Worked<'a> {
     /// As [`Worked::out`], with the calculated columns given apart from the table: one being edited among its others.
     fn out_of(table: &'a Table, calculated: &'a [CalculatedColumn], wanted: &dyn Fn(&str) -> bool, rows: &[usize], label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>) -> Worked<'a> {
         let mut order = calc_order::in_order(table, calculated, wanted, lookup);
-        let mut out = Worked { table, columns: Vec::with_capacity(order.at.len()), refused: Vec::new(), said: Vec::new() };
+        let mut out = Worked { table, columns: Vec::with_capacity(order.at.len()), refused: Vec::new(), said: Vec::new(), order: Default::default() };
+        let every = order.on_every_row();
+        let all: Vec<usize> = if every.contains(&true) { (0..table.rows()).collect() } else { Vec::new() };
         for &i in &order.at {
             let c = &calculated[i];
             let reads = &order.reads[i];
-            let why = order.refused[i].clone().or_else(|| reads.iter().find_map(|&d| order.refused[d].as_ref().map(|w| format!("it reads {}, which can't be worked out: {w}", calculated[d].name))));
+            let why = order.refused[i].clone().or_else(|| reads.iter().chain(&order.through[i]).find_map(|&d| order.refused[d].as_ref().map(|w| format!("it reads {}, which can't be worked out: {w}", calculated[d].name))));
             let made = match why {
                 Some(why) => Err(why),
                 None => compile(table, calculated, c, reads, lookup).map_err(|p| joined(&p)),
             };
             match made {
-                Ok(calc) => out.work(calc, rows, label),
+                Ok(mut calc) => {
+                    calc.others = out.other_rows(c, calculated, lookup);
+                    out.work(calc, if every[i] { &all } else { rows }, label);
+                }
                 Err(why) => {
                     out.refused.push((c.name.clone(), why.clone()));
                     order.refused[i] = Some(why);
@@ -221,12 +244,30 @@ impl<'a> Worked<'a> {
         out
     }
 
+    /// The table's rows as a formula reads other rows of them: every one, whatever the screen shows, with the columns it
+    /// names and those formulas worked out before it. None where it reads none.
+    fn other_rows(&self, c: &CalculatedColumn, calculated: &[CalculatedColumn], lookup: ParameterLookup<'_>) -> Option<Arc<RowSets>> {
+        let read = calc_order::own_rows_read(c, lookup);
+        if read.is_empty() {
+            return None;
+        }
+        let any = read.iter().any(|r| r.built);
+        let named = |n: &str| read.iter().any(|r| r.names(n));
+        let mut columns: Vec<TableColumn> = self.table.columns.iter().filter(|c| any || named(&c.name)).cloned().collect();
+        let on_every_row = self.columns.iter().filter(|w| w.every && (any || named(&w.values.name))).map(|w| &w.values);
+        let worked: Vec<String> = on_every_row.clone().map(|v| v.name.clone()).collect();
+        columns.extend(on_every_row.cloned());
+        let left_out = self.table.columns.iter().map(|c| &c.name).chain(calculated.iter().map(|c| &c.name)).filter(|n| columns.iter().all(|c| c.name != **n)).cloned().collect();
+        let order = self.order.get_or_init(|| self.table.own_order()).clone();
+        Some(Arc::new(RowSets::new(Arc::new(Table { columns, ..Default::default() }), order, worked, left_out)))
+    }
+
     /// Works a column out on `rows` (the rest none): a row its formula stops on (a division by an empty coal, words where
     /// a number is) has no value, said, and the rest go on. Rows are run a batch at a time, and only a batch the formula
     /// stops in a row at a time, so many such rows stay quick.
     fn work(&mut self, calc: Calc<'a>, rows: &[usize], label: &dyn Fn(usize) -> String) {
         let column = calc.column;
-        let input = ColumnInput { units: rows.iter().map(|&r| self.row_unit(&calc, r)).collect(), ..Default::default() };
+        let input = calc.input(rows.iter().map(|&r| self.row_unit(&calc, r)).collect(), rows.iter().map(|&r| Here::Row(r as u32)));
         let (sets, stopped) = row_units::run_in_batches(&calc.formula, &input);
         let mut values = if column.words { ColumnValues::Text(vec![None; self.table.rows()]) } else { ColumnValues::Number(vec![None; self.table.rows()]) };
         for s in sets {
@@ -246,7 +287,7 @@ impl<'a> Worked<'a> {
         let rule = Some(column.rule.clone()).filter(|r| !column.words && *r != FieldRule::FromInputs);
         let values = TableColumn { rule, values, ..TableColumn::number(&column.name, &column.unit, Vec::new()) };
         let weighed = self.weighed(column);
-        self.columns.push(WorkedColumn { calc, values, weighed });
+        self.columns.push(WorkedColumn { calc, values, weighed, every: rows.len() == self.table.rows() });
     }
 
     /// A table of the columns a rule totals by, where one is a calculated column: none where they're all the table's own.
@@ -326,7 +367,7 @@ impl<'a> Worked<'a> {
         let Some(c) = self.at(name).filter(|_| !rows.is_empty()) else { return ScriptValue::None };
         match (&c.calc.column.rule, &c.values.values) {
             (FieldRule::FromInputs, _) => {
-                let input = ColumnInput { units: vec![self.group_unit(&c.calc, rows)], ..Default::default() };
+                let input = c.calc.group_input(self.group_unit(&c.calc, rows), rows);
                 let ran = c.calc.formula.run(&input, &[0]).ok();
                 match ran.as_ref().and_then(|sets| sets.first()).and_then(|s| s.get(name)) {
                     Some(ScriptValue::Number(x)) if x.is_finite() => ScriptValue::Number(*x),
@@ -335,8 +376,11 @@ impl<'a> Worked<'a> {
                 }
             }
             (FieldRule::Same(zd_core::SameTotal::Nothing), _) => ScriptValue::None,
+            (FieldRule::Same(zd_core::SameTotal::Last), ColumnValues::Text(v)) => {
+                self.table.last_row(rows).and_then(|r| v[r].clone()).filter(|w| !w.is_empty()).map_or(ScriptValue::None, ScriptValue::Text)
+            }
             (_, ColumnValues::Text(v)) => same_word(v, rows),
-            (rule, ColumnValues::Number(v)) => zd_core::table_model::total(c.weighed.as_ref().unwrap_or(self.table), name, rule, v, rows).map_or(ScriptValue::None, ScriptValue::Number),
+            (rule, ColumnValues::Number(v)) => zd_core::table_model::total(c.weighed.as_ref().filter(|_| *rule != FieldRule::Same(zd_core::SameTotal::Last)).unwrap_or(self.table), name, rule, v, rows).map_or(ScriptValue::None, ScriptValue::Number),
         }
     }
 
@@ -425,10 +469,10 @@ pub fn trace(table: &Table, column: &CalculatedColumn, rows: &[usize], label: &s
     };
     let show = |v: &ScriptValue| v.to_string();
     let mut view = FormulaTraceView { block: label.to_string(), unit: column.name.clone(), fits: true, before: Vec::new(), lines: Vec::new(), reads: Vec::new(), sets: Vec::new(), said: Vec::new(), stopped: None };
-    let unit = match rows {
+    let input = match rows {
         [] => return Err("no rows to work it out on".into()),
-        [row] => worked.row_unit(&c.calc, *row),
-        many if column.rule == FieldRule::FromInputs => worked.group_unit(&c.calc, many),
+        [row] => c.calc.input(vec![worked.row_unit(&c.calc, *row)], std::iter::once(Here::Row(*row as u32))),
+        many if column.rule == FieldRule::FromInputs => c.calc.group_input(worked.group_unit(&c.calc, many), many),
         many => {
             let value = worked.group(&column.name, many);
             let blank = many.iter().filter(|&&r| match &c.values.values {
@@ -443,12 +487,12 @@ pub fn trace(table: &Table, column: &CalculatedColumn, rows: &[usize], label: &s
             return Ok(view);
         }
     };
-    view.before = unit.fields.iter().filter_map(|(n, v)| match v {
+    view.before = input.units[0].fields.iter().filter_map(|(n, v)| match v {
         ScriptValue::Number(x) => Some((n.clone(), Some(*x))),
         ScriptValue::None if c.calc.numbers.contains(n) => Some((n.clone(), None)),
         _ => None,
     }).collect();
-    let trace = c.calc.formula.trace(&ColumnInput { units: vec![unit], ..Default::default() }, 0);
+    let trace = c.calc.formula.trace(&input, 0);
     view.lines = trace.lines.into_iter().map(|l| TraceLineView { line: l.line, text: l.text, values: l.values }).collect();
     for e in &trace.events {
         // Each thing once, as it's read on a row, not on a dataflow's unit.
@@ -469,6 +513,7 @@ pub fn trace(table: &Table, column: &CalculatedColumn, rows: &[usize], label: &s
 fn rule_words(column: &CalculatedColumn) -> String {
     match &column.rule {
         FieldRule::Same(zd_core::SameTotal::Nothing) => "and nothing shown for them together".into(),
+        FieldRule::Same(zd_core::SameTotal::Last) => "the last row's shown, in the table's own order".into(),
         _ if column.words => "and shown where they're all the same".into(),
         FieldRule::AddsUp => "then added up".into(),
         FieldRule::Same(zd_core::SameTotal::Largest) => "the largest shown".into(),
@@ -532,6 +577,7 @@ pub fn check(table: &Table, column: &CalculatedColumn, lookup: ParameterLookup<'
     if crate::calc_lookups::one_line(&column.name, &column.script).is_some() && (zd_script::names_read(&column.script).contains(&column.name) || row_units::read_in_quotes(&column.script, &column.name)) {
         say(calc_order::ring_words(&[&column.name]));
     }
+    problems.extend(columns_not_there(table, &all, column, lookup));
     if problems.is_empty() && !row_units::sets_on_the_row(&column.script, &column.name) {
         problems.push(FormulaProblem { message: format!("the formula never sets `{0}`, so the column has no value: set it, `{0} = …`", row_units::on_the_row(&column.name)), line: None });
     }
@@ -542,6 +588,28 @@ pub fn check(table: &Table, column: &CalculatedColumn, lookup: ParameterLookup<'
         _ => {}
     }
     CalcCheck { problems, names, gives_words }
+}
+
+/// The columns a formula names of other rows that aren't there, each on its line: of its own table, or of the one it reads.
+fn columns_not_there(table: &Table, all: &[CalculatedColumn], column: &CalculatedColumn, lookup: ParameterLookup<'_>) -> Vec<FormulaProblem> {
+    let names = |t: &Table, calculated: &[CalculatedColumn]| -> Vec<String> { t.columns.iter().map(|c| c.name.clone()).chain(calculated.iter().map(|c| c.name.clone())).collect() };
+    let mut out = Vec::new();
+    for r in zd_core::rows_in(&column.script).iter().filter(|r| !r.either) {
+        let (of, there) = match &r.of {
+            None => (String::new(), names(table, all)),
+            Some(name) => {
+                let at = column.lookup_names.iter().position(|n| n == name).and_then(|i| lookup.held(column.lookups[i]));
+                // One that isn't a table is said as it's looked up.
+                let Some(zd_core::Body::Table(t)) = at.as_ref().map(|o| &o.body) else { continue };
+                (format!(" in {name}"), names(t, &t.calculated))
+            }
+        };
+        for n in r.unknown(&|n| there.iter().any(|t| t.eq_ignore_ascii_case(n))) {
+            let message = format!("there's no column {n}{of}{}", zd_script::did_you_mean(n, there.iter().map(String::as_str)));
+            out.push(FormulaProblem { message, line: Some(r.line) });
+        }
+    }
+    out
 }
 
 /// [`check`] of a column as it's typed in its editor: written out where it's one line, with what it loads and looks up

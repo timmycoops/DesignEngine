@@ -73,7 +73,7 @@ export function ruleWords(r: FieldRule): string {
     case 'approximate':
       return `approximate, weighted by ${weight(r)}`;
     case 'same':
-      return r.total === 'largest' ? 'same for all of it, the largest shown' : r.total === 'smallest' ? 'same for all of it, the smallest shown' : r.total === 'words' ? 'same for all of it, the words listed' : 'same for all of it';
+      return r.total === 'largest' ? 'same for all of it, the largest shown' : r.total === 'smallest' ? 'same for all of it, the smallest shown' : r.total === 'words' ? 'same for all of it, the words listed' : r.total === 'last' ? "the last row's" : 'same for all of it';
     case 'ratio':
       return `worked out again, ${r.of} over ${r.per}`;
     case 'from_inputs':

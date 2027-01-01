@@ -1,7 +1,7 @@
 /**
  * The filter, as the engine reads it (decision 0088; `zd-core` filters): attribute names, each with a comma list of the
  * values it may hold, typed as `strip: 1-5; seam: U, M`. An item is a word, a number, a range (`1-5`), a comparison
- * (`<0.3`, `>=120`) or `*` for any; `!` before one is a value it may not hold. Names and words match with their case aside.
+ * (`<0.3`, `>=120`, of dates `<=2027-06-30`) or `*` for any; `!` before one is a value it may not hold. Names and words match with their case aside.
  * A range of words, as positions are written (decision 0119), holds the words numbered between its ends: `B04-B09`.
  * Shared by the bench rules, the filter box (`FilterInput`) and the tables, so each reads a filter the same way. Kept free
  * of React, so the tests can run it.
@@ -61,6 +61,23 @@ function wordInRange(item: string, w: string): boolean {
   return r !== null && own !== null && own[0].toLowerCase() === r[0].toLowerCase() && r[1] <= own[1] && own[1] <= r[2];
 }
 
+/** A date's day and its time where it gives one, `2027-05-20` or `2027-05-20 14:00`; null for any other word. */
+function dateWords(w: string): [string, string | null] | null {
+  const m = /^(\d{4}-(\d\d)-(\d\d))(?:[ T]\s*(\d\d:\d\d(?::\d\d)?))?$/.exec(w.trim());
+  return m && Number(m[2]) >= 1 && Number(m[2]) <= 12 && Number(m[3]) >= 1 && Number(m[3]) <= 31 ? [m[1], m[4] ?? null] : null;
+}
+
+/** Whether a date fits a comparison with one, as the engine's `date_fits`; a day with no time is all of it. Null where
+ * either isn't a date. */
+function dateFits(item: string, value: string): boolean | null {
+  const op = ['<=', '>=', '<', '>'].find((o) => item.startsWith(o));
+  const [limit, own] = [op ? dateWords(item.slice(op.length)) : null, dateWords(value)];
+  if (!op || !limit || !own) return null;
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const at = order(own[0], limit[0]) || (limit[1] === null ? 0 : order(own[1] ?? '00:00', limit[1]));
+  return op === '<' ? at < 0 : op === '<=' ? at <= 0 : op === '>' ? at > 0 : at >= 0;
+}
+
 const numberOf = (value: AttrValue) => (typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : null);
 
 function itemFits(item: string, value: AttrValue): boolean {
@@ -77,7 +94,9 @@ function itemFits(item: string, value: AttrValue): boolean {
     const x = Number(item);
     if (item !== '' && Number.isFinite(x)) return Math.abs(x - n) <= 1e-9 * Math.max(Math.abs(x), 1);
   }
-  // A comparison never fits a word. A word with a hyphen in it is still itself: a made group's name `B1-B5` fits `B1-B5`.
+  const dated = dateFits(item, word(value));
+  if (dated !== null) return dated;
+  // A comparison never fits any other word. A word with a hyphen in it is still itself: a made group's name `B1-B5` fits `B1-B5`.
   const w = word(value);
   return !compared && (w.toLowerCase() === item.toLowerCase() || wordInRange(item, w));
 }

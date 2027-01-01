@@ -20,3 +20,32 @@ export function shownFormula(name: string, script: string): string {
   const over = /^\(([\s\S]*)\n {4}\)\n?$/.exec(rest);
   return over && over[1].includes('\n') ? over[1] : script;
 }
+
+/** A formula to start from, and what a group shows with it. */
+export interface FormulaExample {
+  label: string;
+  what: string;
+  script: string;
+  by: 'last' | 'nothing';
+}
+
+/**
+ * Formulas that read other rows, in the table's own names, to start from and change (decision 0151). `numbers` are its
+ * number columns, `levels` its levels top down. A level is named with those above it: strips are often numbered again in
+ * each pit. A group shows nothing for most: its last row is by the table's own order, not the formula's.
+ */
+export function rowsExamples(numbers: readonly string[], levels: readonly string[]): FormulaExample[] {
+  if (numbers.length === 0) return [];
+  const q = (name: string) => JSON.stringify(name);
+  const a = numbers[0];
+  const at = Math.floor((levels.length - 1) / 2);
+  const level = levels[at];
+  const within = at > 0 ? `[${levels.slice(0, at + 1).map(q).join(', ')}]` : q(level ?? '');
+  return [
+    { label: 'Every row so far', what: 'A running total: change the order it goes in, or what it adds', script: `rows(by=${q(`${a} down`)}, upto=True).total(${q(a)})`, by: 'nothing' },
+    ...(level ? [{ label: `Share of its ${level.toLowerCase()}`, what: `This row over all those in its ${level.toLowerCase()}`, script: `${onTheRow(a)} / rows(within=${within}).total(${q(a)})`, by: 'nothing' as const }] : []),
+    { label: 'The next four rows', what: 'What comes after this row, in the order the table lists them', script: `rows(next=4).total(${q(a)})`, by: 'nothing' },
+    { label: 'Only some rows', what: 'Those a filter keeps, in the words of the table\u2019s filter box', script: `rows(where=${q(`${a}: >0`)}).count()`, by: 'last' },
+    { label: 'Where it ranks', what: 'This row\u2019s place, 1 the most', script: `rows(by=${q(`${a} down`)}).place()`, by: 'nothing' },
+  ];
+}

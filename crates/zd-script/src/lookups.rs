@@ -57,7 +57,7 @@ impl From<Arc<ParameterTable>> for LookedUp {
 
 impl Lookups {
     /// A named table, its name as written, else case aside.
-    fn named(&self, name: &str) -> Option<&(String, LookedUp)> {
+    pub(crate) fn named(&self, name: &str) -> Option<&(String, LookedUp)> {
         self.named.iter().find(|(n, _)| n == name).or_else(|| self.named.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)))
     }
 }

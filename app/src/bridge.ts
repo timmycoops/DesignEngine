@@ -795,7 +795,7 @@ export interface WeightBy {
 export type FieldRule =
   | { by: 'sum' }
   | ({ by: 'weighted_by' } & WeightBy)
-  | { by: 'same'; total?: 'largest' | 'smallest' | 'words' | 'nothing' }
+  | { by: 'same'; total?: 'largest' | 'smallest' | 'words' | 'last' | 'nothing' }
   | { by: 'ratio'; of: string; per: string }
   | { by: 'from_inputs' }
   | ({ by: 'approximate' } & WeightBy)
@@ -4082,6 +4082,9 @@ export interface ScriptHelp {
   library: ScriptCall[];
   unitParts: ScriptCall[];
   starlark: ScriptCall[];
+  /** A calculated column's `rows(…)`, and what's read of the rows it picks (decision 0151). */
+  rowGlobals: ScriptCall[];
+  rows: ScriptCall[];
   /** An allocation step's column and unit (Waste allocation plan, decision 4). */
   column: ScriptCall[];
   allocationUnit: ScriptCall[];

@@ -5,7 +5,7 @@
 use crate::{Declared, Kind, Problem};
 
 /// " (did you mean `x`?)" for the nearest name within two edits, or nothing.
-pub(crate) fn did_you_mean<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> String {
+pub fn did_you_mean<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> String {
     let near = names.map(|n| (edits(&name.to_lowercase(), &n.to_lowercase()), n)).filter(|(d, _)| *d <= 2).min_by_key(|(d, _)| *d);
     near.map(|(_, n)| format!(" (did you mean `{n}`?)")).unwrap_or_default()
 }
