@@ -426,6 +426,8 @@ the app in 4b, where checks first show.
 
 ### Workstream 5a, ready for a schedule in the engine (Tim, 3 December: "Yes, build 5a")
 
+**Changed 2027-01-01 (0149):** the coal and waste line is now anything to dig, by the table's own names.
+
 The plan's three questions answered as recommended: a failing check doesn't stop "ready", it's said beside it; the
 schedule quantities (`Scheduled\` fields) are said, not asked for; coal and waste are found by name, picking them stays
 the scheduler's mapping. Nothing new is kept on a table.

@@ -424,12 +424,12 @@ def a_table_says_whether_a_schedule_can_map_it():
     s.run("table.levels", table=table, levels=[{"name": "strip"}, {"name": "block"}, {"name": "seam"}])
     s.run("table.fields", table=table, fields=[{"name": "coal_t", "rule": {"by": "sum"}}, {"name": "waste_bcm", "rule": {"by": "sum"}}, {"name": "ash", "rule": {"by": "weighted_by", "field": "coal_t"}}])
     r = s.table_schedule_ready(table)
-    assert not r["ready"] and r["missing"] == ["coal and waste"], r
+    assert not r["ready"] and r["missing"] == ["quantities"], r
     assert r["lines"][3]["said"].startswith("coal_t has no basis"), r["lines"][3]
     s.run("table.fields", table=table, fields=[{"name": "coal_t", "basis": "in_situ"}])
     r = s.table_schedule_ready(table)
-    assert r["ready"] and r["said"] == "ready for coal and waste only", r
-    assert [l["line"] for l in r["lines"]] == ["levels", "nodes", "positions", "coal_and_waste", "qualities"]
+    assert r["ready"] and r["said"] == "ready, with no Scheduled fields", r
+    assert [l["line"] for l in r["lines"]] == ["levels", "nodes", "positions", "quantities", "qualities"]
     assert r["lines"][3]["fields"] == ["coal_t", "waste_bcm"], r["lines"][3]
 
 

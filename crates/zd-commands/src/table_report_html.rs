@@ -126,7 +126,7 @@ fn ready(h: &mut String, r: &TableReport) {
     let head = if !ready.ready {
         format!("{} missing: {}. A schedule can't map it until each line has a tick.", ready.missing.len(), ready.missing.join(", "))
     } else if fields == 0 {
-        "Ready for coal and waste only: it has no Scheduled fields.".into()
+        "Ready: a schedule can map it. It has no Scheduled fields.".into()
     } else {
         format!("Ready: a schedule can map it, with its {fields} Scheduled field{}.", s(fields))
     };

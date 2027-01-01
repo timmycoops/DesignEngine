@@ -384,8 +384,10 @@ function ReportSheet({ table, onClose }: { table: Table; onClose: () => void }) 
 function ReadySheet({ table, onClose }: { table: Table; onClose: () => void }) {
   const { model, changed } = useBuild(table.id);
   return (
-    <KitSheet title="Ready for a schedule" line="The five lines a schedule asks of it, worked out whenever shown. A failing check is said, not counted." onClose={onClose}>
-      <Ready table={table} fields={model?.fields.length ?? 0} changed={changed} bare />
+    <KitSheet title="Ready for a schedule" line="What a schedule asks of a table, worked out whenever shown." onClose={onClose}>
+      <SheetScroll>
+        <Ready table={table} fields={model?.fields.length ?? 0} changed={changed} />
+      </SheetScroll>
     </KitSheet>
   );
 }

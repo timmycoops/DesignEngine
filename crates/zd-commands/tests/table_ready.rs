@@ -4,7 +4,7 @@
 //! The table: pit P, strips 1 and 2, blocks B1 and B2 on strip 1 and B1 on strip 2, seam U on each, so three nodes
 //! named 1_B1_U, 1_B2_U and 2_B1_U. In situ coal 100, 120 and 300 t (in situ basis), waste 400, 500 and 600 m³, coal
 //! volume 80, 90 and 200 m³; ash weighted by the coal tonnes, RD by the coal volume. Each line is broken in turn and
-//! said; all four passing, it's ready (for coal and waste only until it has a `Scheduled\` field).
+//! said; all four passing, it's ready, and says whether it has `Scheduled\` fields.
 
 use std::sync::Arc;
 
@@ -60,15 +60,23 @@ fn a_table_with_all_four_is_ready() {
     let r = table_ready(&blocks(), 0);
     assert!(r.ready, "{r:#?}");
     assert!(r.missing.is_empty());
-    assert_eq!(r.said, "ready for coal and waste only");
+    assert_eq!(r.said, "ready, with no Scheduled fields");
     assert_eq!(line(&r, ReadyLine::Levels).said, "pit › strip › block along each strip by name, in natural order (B2 before B10), seam down the stack");
     assert_eq!(line(&r, ReadyLine::Nodes).said, "all 3 nodes named once");
-    assert_eq!(line(&r, ReadyLine::CoalAndWaste).said, "coal Insitu\\Coal\\tonnes (in situ), waste Insitu\\Waste\\volume");
-    assert_eq!(line(&r, ReadyLine::CoalAndWaste).fields, ["Insitu\\Coal\\tonnes", "Insitu\\Waste\\volume"]);
+    assert_eq!(line(&r, ReadyLine::Quantities).said, "Coal by tonnes (in situ) or volume, Waste by volume");
+    assert_eq!(line(&r, ReadyLine::Quantities).fields, ["Insitu\\Coal\\tonnes", "Insitu\\Coal\\volume", "Insitu\\Waste\\volume"]);
     // Ash by the coal tonnes; RD, a density, by the coal volume, is no quality and left to its own rule.
     assert_eq!(line(&r, ReadyLine::Qualities).said, "1 quality carried by tonnes");
 
-    // A schedule quantity: ready, not "for coal and waste only".
+    // What a run writes of its losses and summaries is an account of the material, never more of it to dig, basis or none.
+    let mut t = blocks();
+    t.columns.push(TableColumn::adding("Loss\\Roof\\tonnes", "t", FieldRule::AddsUp, numbers(&[1.0, 2.0, 3.0])));
+    t.columns.push(TableColumn::adding("Summary\\Out of model\\tonnes", "t", FieldRule::AddsUp, numbers(&[0.0, 0.0, 0.0])));
+    let with = table_ready(&t, 0);
+    assert_eq!(line(&with, ReadyLine::Quantities).said, line(&r, ReadyLine::Quantities).said);
+    assert!(with.ready, "{with:#?}");
+
+    // A schedule quantity: ready, and no more to say.
     let mut t = blocks();
     t.columns.push(TableColumn::adding("Scheduled\\Dig\\volume", "m³", FieldRule::AddsUp, numbers(&[400.0, 500.0, 600.0])));
     let r = table_ready(&t, 0);
@@ -145,19 +153,30 @@ fn every_node_named_once_lists_the_rows_that_repeat_or_have_none() {
 }
 
 #[test]
-fn coal_tonnes_need_a_basis_and_waste_bcm_is_found_by_name() {
+fn what_can_be_dug_is_called_what_the_table_calls_it_and_tonnes_need_a_basis() {
     let mut t = blocks();
     column_mut(&mut t, "Insitu\\Coal\\tonnes").basis = None;
     let r = table_ready(&t, 0);
-    let l = line(&r, ReadyLine::CoalAndWaste);
+    let l = line(&r, ReadyLine::Quantities);
     assert!(!l.ok);
-    assert_eq!(l.said, "Insitu\\Coal\\tonnes has no basis: set it on Build's Fields… (in situ, air dried or as received)");
-    assert_eq!(r.said, "1 missing: coal and waste");
+    assert_eq!(l.said, "Insitu\\Coal\\tonnes has no basis: set it on Fields… (in situ, air dried or as received)");
+    assert_eq!(r.said, "1 missing: quantities");
 
     let mut t = blocks();
     t.columns.retain(|c| c.name != "Insitu\\Waste\\volume");
     let l = table_ready(&t, 0).lines[3].clone();
-    assert_eq!(l.said, "no waste BCM: a field in m³ that adds up, waste in its name (Insitu\\Waste\\volume)");
+    assert_eq!((l.ok, l.said.as_str()), (true, "Coal by tonnes (in situ) or volume"), "one material is enough: another is another process");
+
+    // A model with other materials has its own names, in its own order.
+    let mut t = blocks();
+    column_mut(&mut t, "Insitu\\Waste\\volume").name = "Insitu\\Overburden\\volume".into();
+    let mut ore = TableColumn::adding("Insitu\\Ore\\tonnes", "t", FieldRule::AddsUp, numbers(&[10.0, 20.0, 30.0]));
+    ore.basis = Some(Basis::AirDried);
+    t.columns.push(ore);
+    assert_eq!(table_ready(&t, 0).lines[3].said, "Coal by tonnes (in situ) or volume, Overburden by volume, Ore by tonnes (air dried)");
+    column_mut(&mut t, "Insitu\\Ore\\tonnes").basis = None;
+    let l = table_ready(&t, 0).lines[3].clone();
+    assert_eq!((l.ok, l.fields[0].as_str()), (false, "Insitu\\Ore\\tonnes"), "the one to put right first");
 
     // A CSV's own names: coal_t and waste_bcm, by unit, basis and the word.
     let mut t = blocks();
@@ -168,7 +187,7 @@ fn coal_tonnes_need_a_basis_and_waste_bcm_is_found_by_name() {
     t.columns.push(TableColumn::adding("waste_bcm", "m3", FieldRule::AddsUp, numbers(&[400.0, 500.0, 600.0])));
     let r = table_ready(&t, 0);
     assert!(r.ready, "{r:#?}");
-    assert_eq!(line(&r, ReadyLine::CoalAndWaste).said, "coal coal_t (air dried), waste waste_bcm");
+    assert_eq!(line(&r, ReadyLine::Quantities).said, "coal_t (air dried), waste_bcm");
 
     // A reserves table's in situ field before another stage's.
     let mut t = blocks();
@@ -180,13 +199,16 @@ fn coal_tonnes_need_a_basis_and_waste_bcm_is_found_by_name() {
     column_mut(&mut t, "Insitu\\Coal\\tonnes").basis = None;
     let l = table_ready(&t, 0).lines[3].clone();
     assert!(!l.ok);
-    assert_eq!(l.said, "Insitu\\Coal\\tonnes has no basis: set it on Build's Fields… (in situ, air dried or as received)");
-    assert_eq!(l.fields, ["Insitu\\Coal\\tonnes", "Insitu\\Waste\\volume"]);
+    assert_eq!(l.said, "Insitu\\Coal\\tonnes has no basis: set it on Fields… (in situ, air dried or as received)");
+    assert_eq!(l.fields, ["Insitu\\Coal\\tonnes", "Insitu\\Coal\\volume", "Insitu\\Waste\\volume"]);
 
-    // Coal tonnes that don't add up aren't coal tonnes.
+    // Tonnes that don't add up can't be dug: coal goes by its volume, and with nothing that adds up there's nothing.
     let mut t = blocks();
     column_mut(&mut t, "Insitu\\Coal\\tonnes").rule = None;
-    assert!(table_ready(&t, 0).lines[3].said.starts_with("no coal tonnes"));
+    assert_eq!(table_ready(&t, 0).lines[3].said, "Coal by volume, Waste by volume");
+    t.columns.retain(|c| !c.name.ends_with("volume"));
+    let l = table_ready(&t, 0).lines[3].clone();
+    assert!(!l.ok && l.said.starts_with("nothing to dig: "));
 }
 
 #[test]
@@ -272,11 +294,11 @@ fn a_failing_check_is_said_beside_it_and_the_tables_list_carries_it() {
 
     let r = schedule_ready(s.project(), ready).unwrap();
     assert!(r.ready);
-    assert_eq!((r.checks_failing, r.said.as_str()), (1, "ready for coal and waste only; 1 check fails"));
+    assert_eq!((r.checks_failing, r.said.as_str()), (1, "ready, with no Scheduled fields; 1 check fails"));
 
     let listed = zd_commands::builtin::tables_list(s.project(), s.log());
     let row = |id| listed.iter().find(|t| t.id == id).unwrap();
-    assert_eq!((row(ready).schedule_ready, row(ready).schedule_said.as_str()), (true, "ready for coal and waste only; 1 check fails"));
+    assert_eq!((row(ready).schedule_ready, row(ready).schedule_said.as_str()), (true, "ready, with no Scheduled fields; 1 check fails"));
     assert_eq!((row(not).schedule_ready, row(not).schedule_missing.clone(), row(not).schedule_said.as_str()), (false, vec!["levels".to_string(), "names".to_string()], "2 missing: levels, names"));
 
     // Never changes the table.

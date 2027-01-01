@@ -222,7 +222,9 @@ changes the map here first, in its own decision.
   page that makes its own.
 - **A results page opens with its answer** (0149): a `text-base` sentence made by a function in the page's own sums file, with its
   hand sums in `tests/`; then key figures, the chart, the table. What it lacks comes after, warnings before. Amounts in it are
-  `bigWords` or `kt`. How a part is read goes in its card's `tip`, never along its head.
+  `bigWords` or `kt`. How a part is read goes in its card's `tip`, never along its head. A setup page does the same: whether it can
+  run, what its rows come to, and what's never read. A process or a quantity is called what the model calls it, never coal or waste
+  where the model hasn't said so.
 - **Words come in four sizes** (0145): `text-xs` 12 px, `text-sm` 13, `text-base` 15 for a page's title and lead, `text-lg` 18 for a
   figure that stands alone; a chart's words 12. No other size works, and `tests/look.test.mjs` fails one typed in.
 - **A date, a unit and an amount are written by `panels/format.ts`**, never by hand (0145): `dayWords` 31 May 2027, `timeWords`
