@@ -61,3 +61,11 @@ A bar a case follows, green for better and red for worse, grey where the measure
 changes at the page's full width. How cases work is behind the mark by the page's title, in place of its card.
 
 `--cases` holds the case named first, and the bars, to the engine's own figures.
+
+## Costs
+
+The sentence says what the run costs, a BCM of waste and a tonne of coal, then the share hauling and dumping take, then how hauling's cost a
+BCM goes: from the first period to the last and when it gets there, or its dearest where that's in between. Under 2 % apart it's left out. The first part was the
+small line of the "Where the money goes" card. The cards under it are as they were.
+
+`--costs` holds the sentence to the figures worked by hand.

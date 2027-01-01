@@ -31,9 +31,21 @@ test('hauling and dumping take 244 of the 665, and with loading 530', () => {
   assert.equal(shares([line('Digger', 'load', 0)]), null);
 });
 
-test('the lead says the whole, a BCM and a tonne, and leaves out what there is none of', () => {
-  assert.equal(wordsOf(costsLead({ total: 665_000, waste: 180_000, coal: 20_000 })), '$665,000, $3.69 a BCM of waste, $33.25 a tonne of coal');
-  assert.equal(wordsOf(costsLead({ total: 665_000, waste: 180_000, coal: 0 })), '$665,000, $3.69 a BCM of waste');
+test('the page opens with the whole, a BCM and a tonne, what hauling and dumping take and how hauling goes', () => {
+  // Hauling a BCM trucked: $2 off 40 BCM, then $1.50 off 60.
+  const month = (hauled, trucked = [40, 60]) => ({ what: 'month', labels: trucked.map((_, k) => `2027-0${k + 1}`), cost: [trucked.map(() => 1)], waste: trucked, coal: trucked.map(() => 0), trucked, hauled });
+  const run = { start: '2027-01-01 00:00', end: '2027-03-01 00:00', total: 665_000, waste: 180_000, coal: 20_000, trucked: 100, periods: [month([80, 90])], dumps: [] };
+  const words = (r, lines = LINES) => wordsOf(costsLead(r, lines));
+  const head = 'The run costs $665,000: $3.69 a BCM of waste, or $33.25 a tonne of coal.';
+  assert.equal(words(run), `${head} Hauling and dumping is 37 % of it, and hauling falls from $2.00 to $1.50 a BCM by Feb 2027.`);
+  assert.equal(words({ ...run, periods: [month([80, 150])] }), `${head} Hauling and dumping is 37 % of it, and hauling rises from $2.00 to $2.50 a BCM by Feb 2027.`);
+  assert.equal(words({ ...run, periods: [month([80, 180, 84], [40, 60, 40])] }), `${head} Hauling and dumping is 37 % of it, and hauling is dearest in Feb 2027, $3.00 a BCM.`, 'its dearest month is between the ends');
+  assert.match(words({ ...run, periods: [month([80, 90, 60.5, 60], [40, 60, 40, 40])] }), / falls from \$2\.00 to \$1\.50 a BCM by Feb 2027\.$/, 'when it gets there, not when the run ends');
+  assert.equal(words({ ...run, periods: [month([80, 120])] }), `${head} Hauling and dumping is 37 % of it.`, 'the same all the way');
+  assert.equal(words({ ...run, periods: [month([80, 0], [40, 0])] }), `${head} Hauling and dumping is 37 % of it.`, 'a month with none trucked has no cost a BCM');
+  // None of what there is none of.
+  assert.equal(words({ ...run, coal: 0 }, [line('Digger', 'load', 665_000)]), 'The run costs $665,000: $3.69 a BCM of waste.');
+  assert.equal(words({ ...run, waste: 0, coal: 0, periods: [] }, [line('Truck haul', 'haul', 665_000)]), 'The run costs $665,000. Hauling and dumping is all of it.');
 });
 
 test("a period's figures are its own, and the run's all of them over all of it", () => {

@@ -121,6 +121,9 @@ export async function checkCosts(viewport: Viewport, log: (line: string) => void
   expect('each cost is what it is by hand', Object.entries(BY_HAND).every(([name, x]) => near(shown[name], x)) && Object.keys(shown).length === 6, shown);
   const s = q('[data-slot="costs-shares"]')?.dataset;
   expect('hauling and dumping is 38.8 % of it, and 80.4 % with loading', near(Number(s?.moving), 5_340_000 / TOTAL, 1e-9) && near(Number(s?.loaded), 11_060_000 / TOTAL, 1e-9), s);
+  // It opens with the whole and the share (0149), then how hauling goes over the run.
+  const lead = q('[data-slot="costs-lead"]')?.dataset.lead ?? '';
+  expect('it opens with what the run costs, and how much of it is hauling and dumping', lead.startsWith(`The run costs $${(TOTAL / 1e6).toFixed(1)} M: $`) && lead.includes(' Hauling and dumping is 39 % of it, and hauling '), lead);
   const dumps = all('[data-slot="costs-dump"]').map((r) => r.dataset.cells);
   const outside = own.run?.dumps.find((d) => d.dump === 'Outside');
   expect('the dumps told apart: 18 minutes and $1.53 a BCM outside', dumps.length === 2 && !!outside && near(outside.bcm, 900_000) && near(outside.minutes ?? 0, 18, 1e-6) && near(outside.haul, 1_380_000), dumps);
