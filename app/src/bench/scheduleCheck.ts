@@ -565,6 +565,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   expect('the check: Area 2 groups and Mining group 12, every leaf in each; each row its leaves', !!counted && leavesOf().join(',') === '24,24,48', { line: groupsLine()?.textContent?.slice(0, 160), leaves: leavesOf(), said: saidNow() });
   choose(await until(() => q<HTMLSelectElement>('[data-slot="groups-colour-by"]')), 'Mining group');
   const byMining = await until(() => q<HTMLElement>('[data-slot="groups-legend"]')?.dataset.groups === '12' && /12 groups over 6 strips/.test(q('[data-slot="groups-legend"]')?.textContent ?? ''));
+  const splits = q<HTMLElement>('[data-slot="page-opens"]')?.dataset.lead ?? '';
+  expect('the Groups page opens with how each grouping splits the 48 leaves', /^Area splits the 48 leaves into North and South, 24 each\. Mining group splits them into 12\.$/.test(splits), splits);
   expect('the plan coloured by Mining group: 12 groups over 6 strips', !!byMining, q('[data-slot="groups-legend"]')?.textContent);
   // The Groups page (0132, P3): its own groups on the ribbon; Area South picked says Area's two groups, and Area settings
   // beside it as a ranged parameter on Area, read by the Mining group row's value.

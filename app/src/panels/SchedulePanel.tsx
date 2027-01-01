@@ -25,6 +25,7 @@ import { HaulsPage, useHauls } from './ScheduleHauls';
 import { TrucksPage, useTrucks, Words } from './ScheduleTrucks';
 import { scenarioLead, stops, usedParts } from './scenarioSums';
 import { type Said as SaidWords, wordsOf } from './truckSums';
+import { groupsLead } from './groupSums';
 import { emptyColumns, readsOf, rulesLead } from './ruleSums';
 import { doesLead, hereLead, neverRead, pathLead, placeAt, processesLead, rowsFor } from './unitSums';
 import { CasesPage, useCases } from './ScheduleCases';
@@ -2021,8 +2022,14 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
       <PageSplit
         title="Groups"
         line={line}
+        lead={plan ? groupsLead(plan.groupings, plan.leaf_block.length) : [{ words: 'Counting its groups…' }]}
         main={
           <>
+            {planOn && view.table && (
+              <div className="mb-3" data-slot="groups-plan-wrap">
+                <GroupsPlan schedule={view.id} plan={plan} error={error} say={edit.say} />
+              </div>
+            )}
             <SetupGrid
               t={t}
               rows={allRows(t)}
@@ -2041,11 +2048,6 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
                 return void edit.run('schedule.save_grouping', { schedule: view.id, name: value, was }), true;
               }}
             />
-            {planOn && view.table && (
-              <div className="mt-3" data-slot="groups-plan-wrap">
-                <GroupsPlan schedule={view.id} plan={plan} error={error} say={edit.say} />
-              </div>
-            )}
           </>
         }
         side={
@@ -2096,16 +2098,6 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
               )}
             </SideCard>
             <CheckSays view={view} part="groups" />
-            <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-muted-foreground" data-slot="schedule-how-words">
-              {HOWS.map(([h, w]) => [
-                <span key={`${h}-n`} className="font-medium text-foreground">
-                  {h}
-                </span>,
-                <span key={`${h}-w`}>{w}</span>,
-              ])}
-              <span className="font-medium text-foreground">where, order</span>
-              <span>where keeps a row to some leaves (seam: U), and may name a grouping made above it (Area: North); order is a number or a parameter’s column, else block order.</span>
-            </div>
           </>
         }
       />
