@@ -3745,7 +3745,7 @@ fn a_calculated_column_on_the_objects_table_is_worked_when_shown_and_taken_as_a_
     assert!(refused.to_string().contains("volume is a column of the table's values already"), "{refused}");
 
     let solids = zd_commands::objects_own::solids(s.project());
-    let (values, said) = zd_commands::objects_own::calculated_values(s.project(), &solids);
+    let (values, said, _) = zd_commands::objects_own::calculated_values(s.project(), &solids);
     let named = |n: &str| solids.iter().position(|&i| s.project().object(i).unwrap().name == n).unwrap();
     let zd_core::ColumnValues::Number(tonnes) = &values["coal_tonnes"].values else { panic!("numbers") };
     assert!((tonnes[named("1_B1_A")].unwrap() - 14_000.0).abs() < 1e-9);

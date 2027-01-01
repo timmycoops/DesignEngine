@@ -233,7 +233,7 @@ mod tests {
         let prices = Table { columns: vec![TableColumn::text("product", w(&["thermal", "thermal", "coking"])), TableColumn::text("from", w(&["", "2027-06-01", ""])), TableColumn::number("price", "$/t", n(&[104.0, 94.0, 210.0]))], ..Default::default() };
         let rules = ParameterTable::from_csv("when product,when from,price ($/t)\nthermal,,104\nthermal,2027-06-01,94\n,,80\n").unwrap();
         let rows = |t| LookedUp::Rows(Arc::new(RowsTable::new(Arc::new(t), Vec::new())));
-        Arc::new(Lookups { own: Vec::new(), named: vec![("Costs".into(), rows(costs)), ("Prices".into(), rows(prices)), ("Price rules".into(), LookedUp::Parameters(Arc::new(rules)))] })
+        Arc::new(Lookups { own: Vec::new(), named: vec![("Costs".into(), rows(costs)), ("Prices".into(), rows(prices)), ("Price rules".into(), LookedUp::Parameters(Arc::new(rules)))], ..Default::default() })
     }
 
     fn worked(expression: &str) -> Result<ScriptValue, String> {

@@ -860,6 +860,16 @@ export const calcTrace = (object: string | null, column: CalculatedColumn, on: T
 /** The parameter tables a reserves table's dataflow reads, by id and name. */
 export const calcParameters = (object: string | null) => invoke<[string, string][]>('calc_parameters', { object });
 
+/** A scenario a formula may read the last run of (decision 0152): which run it is, null where it hasn't been run, and
+ * its processes, each with what it's measured in. */
+export interface ScenarioToRead {
+  id: string;
+  name: string;
+  run: number | null;
+  processes: [string, string][];
+}
+export const scenariosToRead = () => invoke<ScenarioToRead[]>('scenarios_to_read');
+
 /** A script of the project as edited, checked as a library against the others (decision 9): its problems, each on its line. */
 export const scriptCheck = (name: string, source: string, script: string | null) => invoke<{ message: string; line: number | null }[]>('script_check', { name, source, script });
 
@@ -4036,6 +4046,8 @@ export interface ObjectsCalculated {
   columns: CalculatedColumn[];
   values: (number | string | null)[][];
   said: { column: string; stopped: number; first: string | null }[];
+  /** The scenarios they read that haven't run, or ran before something changed (decision 0152). */
+  runs: string[];
 }
 export const objectsCalculated = (objects: string[]) => invoke<ObjectsCalculated>('objects_calculated', { objects });
 
@@ -4087,6 +4099,9 @@ export interface ScriptHelp {
   /** A calculated column's `rows(…)`, and what's read of the rows it picks (decision 0151). */
   rowGlobals: ScriptCall[];
   rows: ScriptCall[];
+  /** And its `schedule(…)`, and what's read of a scenario's last run (decision 0152). */
+  scheduleGlobals: ScriptCall[];
+  schedule: ScriptCall[];
   /** An allocation step's column and unit (Waste allocation plan, decision 4). */
   column: ScriptCall[];
   allocationUnit: ScriptCall[];

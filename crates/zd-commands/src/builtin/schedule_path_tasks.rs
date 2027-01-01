@@ -275,7 +275,7 @@ pub(crate) fn changes_since(project: &Project, schedule: &Object, output: &Objec
         }
     }
     if let Some(table) = table
-        && ran_on(&output.attributes).is_some_and(|(id, revision)| id != table.id.to_string() || revision != table.revision)
+        && ran_on(&output.attributes).is_some_and(|(id, revision)| id != table.id.to_string() || !table.reads_as_at(revision))
     {
         out.push(RunChange { id: Some(table.id), said: format!("{} has changed since", table.name) });
     }

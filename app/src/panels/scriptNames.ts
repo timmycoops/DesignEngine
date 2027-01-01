@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { objectDetails } from '@/bridge';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { objectDetails, type ScenarioToRead, scenariosToRead } from '@/bridge';
 import type { ScriptName, ScriptNames } from '@/design-system/kit';
 import { useWorkspace } from '@/workspace/context';
 
@@ -98,6 +98,47 @@ export function useLookupTables(own: string | null): { name: string; columns: Sc
     };
   }, [key]);
   return useMemo(() => [...parameters, ...tables], [parameters, tables]);
+}
+
+/** What a formula may read, by revision: every table, scenario and its run, and script of the project but `own`. */
+function useWhatFormulasRead(own: string | null = null): string {
+  const { summary } = useWorkspace();
+  return useMemo(() => (summary?.objects ?? []).filter((o) => o.id !== own && ['table', 'parameter_table', 'schedule', 'script'].includes(o.kind)).map((o) => `${o.id}@${o.revision}`).join(','), [summary, own]);
+}
+
+/**
+ * A count that goes up whenever something a formula may read changes, for what shows worked out numbers to ask for them
+ * again: a looked up table edited, a scenario run again. `reading` says whether any formula is shown; `own` is the table
+ * shown, which is asked again for itself.
+ */
+export function useReadAgain(reading: boolean, own: string | null): number {
+  const key = useWhatFormulasRead(own);
+  const [again, setAgain] = useState(0);
+  const was = useRef(key);
+  const now = useRef(reading);
+  now.current = reading;
+  useEffect(() => {
+    if (was.current === key) return;
+    was.current = key;
+    if (now.current) setAgain((n) => n + 1);
+  }, [key]);
+  return again;
+}
+
+/** The project's scenarios, for a formula to read the last run of (decision 0152); null while they're read. */
+export function useScenarios(): ScenarioToRead[] | null {
+  const key = useWhatFormulasRead();
+  const [scenarios, setScenarios] = useState<ScenarioToRead[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    void scenariosToRead()
+      .then((s) => live && setScenarios(s))
+      .catch(() => live && setScenarios([]));
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return scenarios;
 }
 
 export { allocationGuide, guideFor } from './scriptGuide';

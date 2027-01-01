@@ -22,6 +22,7 @@ mod dates;
 mod looked_rows;
 mod lookups;
 mod other_rows;
+mod schedule_rows;
 #[cfg(test)]
 mod other_rows_tests;
 mod tables;
@@ -43,6 +44,7 @@ pub use handles::{Event, Placed};
 pub use check::did_you_mean;
 pub use lookups::{LookedUp, Lookups, RowsTable};
 pub use other_rows::{Here, RowSets, TableRows};
+pub use schedule_rows::{NO_PLACE, RunTask, RunTasks, ScheduleRun};
 pub use tables::{TableWork, add_up_from_words};
 
 /// How to write a formula, for the formula panel and for an AI asked to write one (decision 0077, 7d and 7e).
@@ -240,6 +242,7 @@ fn globals() -> Globals {
         .with(lookups::curve_globals)
         .with(lookups::graded_globals)
         .with(other_rows::rows_globals)
+        .with(schedule_rows::schedule_globals)
         .build()
 }
 

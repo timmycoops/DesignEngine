@@ -268,7 +268,7 @@ pub(crate) fn prepare_flow(name: &str, dataflow: &Arc<Dataflow>, get: &dyn Fn(Ob
         let object = get(id)?;
         audit_tables.push(format!("{} r{} (looked up)", object.name, object.revision));
     }
-    declared.lookups = Arc::new(zd_script::Lookups { own: tables.clone(), named });
+    declared.lookups = Arc::new(zd_script::Lookups { own: tables.clone(), named, ..Default::default() });
     let mut failing: Vec<String> = Vec::new();
     let mut compiled: BTreeMap<usize, Arc<zd_script::Formula>> =
         formulas::check_formula_steps_flagging(dataflow, &built_in, &declared, flagging.then_some(&mut failing)).map_err(CommandError::Invalid)?.into_iter().map(|(i, f)| (i, Arc::new(f))).collect();

@@ -87,6 +87,9 @@ pub const PATH_STAYS_ATTRIBUTE: &str = "path stays";
 pub const PATHS_RAN_ATTRIBUTE: &str = "paths ran";
 /// The same for the rest of what the dates hang on: each table of the setup, and the parameter tables it reads.
 pub const SETUP_RAN_ATTRIBUTE: &str = "setup ran";
+/// The attribute on the output keeping the leaves of each blast its joined words would say wrongly, `B1+B2` on `U+M`
+/// where B2 has no M (0152): its row of the output and each leaf's words, by the run's levels. Not there where none would.
+pub const BLAST_LEAVES_ATTRIBUTE: &str = "blast leaves";
 /// What the run's trucks did (0136), as `zd_sched::TruckRun::words`: its periods are cut by what each task was dug.
 pub const TRUCKS_RAN_ATTRIBUTE: &str = "trucks ran";
 
@@ -289,6 +292,10 @@ pub(crate) fn output_attributes(of: &OutputOf<'_>, ready: &zd_sched::Prepared, d
         attributes.insert(DEADHEADS_ATTRIBUTE.into(), text(serde_json::to_string(&walked).unwrap_or_default()));
     }
     attributes.insert(UNIT_CLOCKS_ATTRIBUTE.into(), text(zd_sched::clocks_words(&unit_names, &ready.clocks)));
+    let uneven = uneven_blasts(&ready.plan, &done.events);
+    if !uneven.is_empty() {
+        attributes.insert(BLAST_LEAVES_ATTRIBUTE.into(), text(serde_json::to_string(&uneven).unwrap_or_default()));
+    }
     if let Some(t) = trucks {
         attributes.insert(TRUCKS_RAN_ATTRIBUTE.into(), text(t.words()));
     }
@@ -297,6 +304,15 @@ pub(crate) fn output_attributes(of: &OutputOf<'_>, ready: &zd_sched::Prepared, d
         attributes.insert(zd_core::recipe::OWNER.into(), text(id.to_string()));
     }
     attributes
+}
+
+/// The blasts whose leaves aren't every pairing of their words, by their rows of the output, each leaf's words.
+fn uneven_blasts(plan: &zd_sched::Plan, events: &[zd_sched::Event]) -> Vec<(u32, Vec<Vec<String>>)> {
+    let pairings = |parts: &[(usize, f64)]| -> usize {
+        (0..plan.levels.len()).map(|k| parts.iter().map(|&(r, _)| plan.words[r][k].as_str()).collect::<std::collections::BTreeSet<_>>().len()).product()
+    };
+    let leaves = |parts: &[(usize, f64)]| parts.iter().map(|&(r, _)| plan.words[r].clone()).collect();
+    events.iter().enumerate().map(|(row, e)| (row as u32, &plan.tasks[e.task].parts)).filter(|(_, parts)| parts.len() > 1 && pairings(parts) != parts.len()).map(|(row, parts)| (row, leaves(parts))).collect()
 }
 
 pub struct RunSchedule;
@@ -933,6 +949,14 @@ impl Command for RunSchedule {
         )];
         lines.extend(Some(plan.needed_said().trim().to_string()).filter(|s| !s.is_empty()));
         lines.extend(calc_said);
+        // A formula that reads a dug date has it from the run before, so a run never goes round in circles (0152).
+        for (id, run) in &checked.runs {
+            let of = inputs.project().object(*id).map_or("a scenario", |o| o.name.as_str());
+            lines.push(match run {
+                Some(n) => format!("Its formulas read {of}'s run {n}, as it stood before this one"),
+                None => format!("Its formulas read {of}'s last run, and it hadn't been run yet"),
+            });
+        }
         if plan.ramps.any() {
             lines.push(plan.ramps.said(plan));
             let dug = super::schedule_case_ramps::dug_by(plan, events);

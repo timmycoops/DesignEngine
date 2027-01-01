@@ -115,7 +115,7 @@ fn save_add_on(inputs: &Inputs<'_>, p: &SaveDataflowParams) -> Result<Outcome, C
     let said = |step: &str, problems: Vec<zd_script::Problem>| CommandError::Invalid(format!("the step {step}: {}", problems.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("; ")));
     for s in &d.steps {
         if let Some(a) = &s.allocation {
-            let declared = zd_script::Declared { libraries: libraries.clone(), lookups: Arc::new(zd_script::Lookups { own: Vec::new(), named: named.clone() }), ..Default::default() };
+            let declared = zd_script::Declared { libraries: libraries.clone(), lookups: Arc::new(zd_script::Lookups { own: Vec::new(), named: named.clone(), ..Default::default() }), ..Default::default() };
             zd_script::Allocation::compile(&a.script, declared).map_err(|e| said(&s.step, e))?;
         } else if let Some(t) = &s.table {
             zd_script::TableScript::compile(&t.script, libraries.clone()).map_err(|e| said(&s.step, e))?;
@@ -320,7 +320,7 @@ impl Command for SaveDataflow {
         let mut declared = super::formula_declared(&engine_fields, &refs);
         super::declare_words(&mut declared, &d.words);
         declared.libraries = libraries;
-        declared.lookups = std::sync::Arc::new(zd_script::Lookups { own: tables.clone(), named });
+        declared.lookups = std::sync::Arc::new(zd_script::Lookups { own: tables.clone(), named, ..Default::default() });
         let formulas = super::check_formula_steps(d, &built_in, &declared).map_err(CommandError::Invalid)?.len();
         // Allocation steps compile too, and sit between rom and final (Waste allocation plan, decision 1).
         super::check_allocation_steps(d, &built_in, &declared).map_err(CommandError::Invalid)?;

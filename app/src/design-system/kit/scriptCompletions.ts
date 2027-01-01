@@ -25,6 +25,9 @@ export interface ScriptCalls {
   /** A calculated column's `rows(…)`, and what's read of the rows it picks (decision 0151). */
   rowGlobals?: ScriptCallInfo[];
   rows?: ScriptCallInfo[];
+  /** Its `schedule(…)`, and what's read of a scenario's last run (decision 0152). */
+  scheduleGlobals?: ScriptCallInfo[];
+  schedule?: ScriptCallInfo[];
   column?: ScriptCallInfo[];
   allocationUnit?: ScriptCallInfo[];
 }
@@ -54,6 +57,8 @@ export interface ScriptNames {
   /** The tables `lookup("…", "…", key=…)` reads: parameter tables (Schedule quantities plan, decision 1), and for a
    * calculated column any table, its `filters` what it's matched on (decision 0150). */
   tables?: { name: string; columns: ScriptName[]; filters: string[]; rows?: boolean }[];
+  /** The scenarios `schedule("…", process="…")` reads, each with its processes and their units (decision 0152). */
+  scenarios?: { name: string; processes: [string, string][] }[];
   calls?: ScriptCalls | null;
 }
 
@@ -109,6 +114,21 @@ function rowsCompletions(n: ScriptNames, before: string, pos: number): Completio
   return key ? { from: pos - key[1].length, options: ROWS_KEYS.filter(([k]) => !new RegExp(`\\b${k.split('=')[0]}\\s*=`).test(args)).map(([label, detail]) => ({ label, type: 'keyword', detail })), validFor: /^\w*=?$/ } : null;
 }
 
+/** What fits inside `schedule(…)` or after it, for a calculated column (decision 0152); null where the cursor is in neither. */
+function scheduleOffers(n: ScriptNames, before: string, pos: number): CompletionResult | null {
+  let m = /\bschedule\([^()]*\)\s*\.(\w*)$/.exec(before);
+  if (m) return { from: pos - m[1].length, options: (n.calls?.schedule ?? []).map((c) => call(c, 'method')), validFor: /^\w*$/ };
+  m = /\bschedule\(\s*"([^"]*)$/.exec(before);
+  if (m) return { from: pos - m[1].length, options: (n.scenarios ?? []).map((s) => ({ label: inString(s.name), type: 'namespace', detail: 'scenario' })), validFor: /^[^"]*$/ };
+  m = /\bschedule\(\s*"([^"]*)"\s*,\s*process\s*=\s*(?:\[[^\]]*)?"([^"]*)$/.exec(before);
+  if (m) {
+    const scenario = m[1];
+    return { from: pos - m[2].length, options: (n.scenarios ?? []).filter((s) => inString(s.name) === scenario).flatMap((s) => s.processes).map(([name, unit]) => ({ label: inString(name), type: 'property', detail: unit || 'process' })), validFor: /^[^"]*$/ };
+  }
+  m = /\bschedule\(\s*"[^"]*"\s*,\s*(\w*)$/.exec(before);
+  return m ? { from: pos - m[1].length, options: [{ label: 'process=', type: 'keyword', detail: 'one, or a list; every one where left out' }], validFor: /^\w*=?$/ } : null;
+}
+
 /** The completion source: what fits where the cursor is. */
 export function scriptCompletions(names: () => ScriptNames) {
   return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
@@ -119,7 +139,7 @@ export function scriptCompletions(names: () => ScriptNames) {
     const { handle, p } = written.handle === null && n.row ? { handle: n.row, p: 'p' } : written;
     const calls = n.calls;
 
-    const other = n.row ? rowsCompletions(n, before, ctx.pos) : null;
+    const other = n.row ? (rowsCompletions(n, before, ctx.pos) ?? scheduleOffers(n, before, ctx.pos)) : null;
     if (other) return other;
     // lookup("…"): the project's parameter tables; then the table's columns; then the keys it filters on.
     let m = /(?:lookup|interpolate)\(\s*"([^"]*)$/.exec(before);
@@ -202,7 +222,7 @@ export function scriptCompletions(names: () => ScriptNames) {
     const own = await localCompletionSource(ctx);
     const options: Completion[] = [
       ...(calls?.library ?? []).map((c) => call(c, 'function')),
-      ...(n.row ? (calls?.rowGlobals ?? []).map((c) => call(c, 'function')) : []),
+      ...(n.row ? [...(calls?.rowGlobals ?? []), ...(calls?.scheduleGlobals ?? [])].map((c) => call(c, 'function')) : []),
       ...(n.kind === 'table' ? (calls?.tableGlobals ?? []).map((c) => call(c, 'function')) : []),
       ...(calls?.starlark ?? []).map((c) => call(c, 'function')),
       ...(own?.options ?? []),
@@ -235,9 +255,9 @@ export function scriptHover(names: () => ScriptNames) {
         : n.kind === 'formula' && new RegExp(`\\b${handle}\\.$`).test(line.text.slice(0, start))
           ? calls.unitParts
           : n.row && /\)\s*\.$/.test(line.text.slice(0, start))
-            ? (calls.rows ?? [])
+            ? [...(calls.rows ?? []), ...(calls.schedule ?? [])]
             : []
-      : [...calls.library, ...(n.row ? (calls.rowGlobals ?? []) : []), ...(n.kind === 'table' ? calls.tableGlobals : []), ...calls.starlark];
+      : [...calls.library, ...(n.row ? [...(calls.rowGlobals ?? []), ...(calls.scheduleGlobals ?? [])] : []), ...(n.kind === 'table' ? calls.tableGlobals : []), ...calls.starlark];
     const found = pool.find((c) => c.name === word);
     if (!found) return null;
     return {

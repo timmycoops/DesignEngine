@@ -160,7 +160,7 @@ impl Command for ObjectScript {
         for id in loaded.into_iter().chain(looked_up) {
             inputs.object(id)?;
         }
-        let declared = Declared { fields, labels: Vec::new(), parameters: params, libraries, lookups: Arc::new(zd_script::Lookups { own: tables.clone(), named }) };
+        let declared = Declared { fields, labels: Vec::new(), parameters: params, libraries, lookups: Arc::new(zd_script::Lookups { own: tables.clone(), named, ..Default::default() }) };
         let formula = Formula::compile(&source, declared).map_err(|problems| {
             let said: Vec<String> = problems.iter().map(|q| match q.line {
                 Some(l) => format!("line {l}: {}", q.message),

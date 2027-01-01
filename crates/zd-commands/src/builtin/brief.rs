@@ -313,6 +313,17 @@ pub fn brief(project: &Project, b: &BriefFor) -> Result<String, CommandError> {
     }
     out.push(String::new());
 
+    // The scenarios a calculated column may read the last run of (decision 0152).
+    let scenarios = if matches!(kind, ScriptKind::Calculated) { crate::table_calc::scenarios_to_read(project) } else { Vec::new() };
+    if !scenarios.is_empty() {
+        out.push("## Scenarios, read by `schedule(\"name\", process=\"...\")`".into());
+        for s in scenarios {
+            let processes: Vec<String> = s.processes.iter().map(|(name, unit)| if unit.is_empty() { format!("`{name}`") } else { format!("`{name}` ({unit})") }).collect();
+            out.push(format!("- `{}`{}: {}", s.name, if s.run.is_some() { "" } else { ", not run yet" }, if processes.is_empty() { "no processes".to_string() } else { processes.join(", ") }));
+        }
+        out.push(String::new());
+    }
+
     // The project's scripts and their functions.
     let scripts: Vec<String> = project
         .objects()

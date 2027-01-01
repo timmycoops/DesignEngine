@@ -2369,6 +2369,8 @@ pub struct ObjectsCalculated {
     columns: Vec<zd_core::CalculatedColumn>,
     values: Vec<Vec<Option<zd_commands::table_grid::Cell>>>,
     said: Vec<zd_commands::table_calc::CalcSaid>,
+    /// The scenarios they read that haven't run, or ran before something changed (decision 0152).
+    runs: Vec<String>,
 }
 
 #[tauri::command]
@@ -2382,11 +2384,11 @@ pub async fn objects_calculated(objects: Vec<ObjectId>, state: State<'_, AppStat
             _ => Vec::new(),
         };
         if columns.is_empty() {
-            return Ok(ObjectsCalculated { columns, values: Vec::new(), said: Vec::new() });
+            return Ok(ObjectsCalculated { columns, values: Vec::new(), said: Vec::new(), runs: Vec::new() });
         }
-        let (mut by_name, said) = zd_commands::objects_own::calculated_values(project, &objects);
+        let (mut by_name, said, runs) = zd_commands::objects_own::calculated_values(project, &objects);
         let values = columns.iter().map(|c| by_name.remove(&c.name).map_or_else(|| vec![None; objects.len()], |v| zd_commands::table_grid::cells_of(&v.values))).collect();
-        Ok(ObjectsCalculated { columns, values, said })
+        Ok(ObjectsCalculated { columns, values, said, runs })
     })
     .await?
 }
@@ -2485,6 +2487,13 @@ pub async fn calc_trace(object: Option<ObjectId>, column: zd_core::CalculatedCol
         zd_commands::table_calc::trace(&table, &column, &rows, &label, project)
     })
     .await?
+}
+
+/// Every scenario a formula may read the last run of, with its processes (decision 0152).
+#[tauri::command]
+pub async fn scenarios_to_read(state: State<'_, AppState>) -> Result<Vec<zd_commands::table_calc::ScenarioToRead>, String> {
+    let app = state.app.clone();
+    blocking(move || zd_commands::table_calc::scenarios_to_read(app.lock().session.project())).await
 }
 
 /// The parameter tables a reserves table's dataflow reads, by id and name: what a new calculated column's `p` reads.
@@ -2973,6 +2982,8 @@ pub fn script_help() -> serde_json::Value {
         "unitParts": list(h::UNIT_PARTS),
         "rowGlobals": list(h::ROW_GLOBALS),
         "rows": list(h::ROWS_CALLS),
+        "scheduleGlobals": list(h::SCHEDULE_GLOBALS),
+        "schedule": list(h::SCHEDULE_CALLS),
         "column": list(h::COLUMN_CALLS),
         "allocationUnit": list(h::ALLOCATION_UNIT),
         "starlark": list(h::STARLARK),

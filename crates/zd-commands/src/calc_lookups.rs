@@ -5,10 +5,11 @@
 
 use std::sync::Arc;
 
-use zd_core::{Body, CalculatedColumn, Object, ObjectId, Project, RowsRead, Table, lookups_in, rows_in};
-use zd_script::{LookedUp, RowsTable};
+use zd_core::{Body, CalculatedColumn, Object, ObjectId, Project, RowsRead, Table, lookups_in, rows_in, scenarios_in};
+use zd_script::{LookedUp, RowsTable, ScheduleRun};
 
 use crate::calc_order::ring_words;
+use crate::calc_schedule::Runs;
 use crate::row_units;
 use crate::table_calc::{ParameterLookup, ReadById};
 
@@ -49,6 +50,10 @@ pub fn bound(project: &Project, column: &CalculatedColumn) -> Result<CalculatedC
         c.lookups.push(table_named(project, &name)?);
         c.lookup_names.push(name);
     }
+    for name in scenarios_in(&c.script) {
+        c.lookups.push(crate::calc_schedule::scenario_called(project, &name)?);
+        c.lookup_names.push(name);
+    }
     Ok(c)
 }
 
@@ -87,6 +92,10 @@ impl ReadById for Within<'_> {
         self.inner.last_name(id)
     }
 
+    fn run_of(&self, scenario: ObjectId) -> Option<Arc<Object>> {
+        self.inner.run_of(scenario)
+    }
+
     fn within(&self) -> Option<(ObjectId, &[(ObjectId, String)])> {
         Some((self.table, &self.chain))
     }
@@ -103,13 +112,19 @@ fn names_looked_up(script: &str, rows: &[RowsRead], column: &str) -> bool {
         })
 }
 
-/// The tables a calculated column looks up, read by id, each by the name its formula has for it, so one renamed since is
-/// still read. One since deleted is said; a table's own calculated columns the formula names are worked out.
-pub(crate) fn looked_up(column: &CalculatedColumn, lookup: ParameterLookup<'_>) -> Result<Vec<(String, LookedUp)>, String> {
+/// What a formula looks up, each by the name it has for it: the tables, and the scenarios' last runs.
+type Looked = (Vec<(String, LookedUp)>, Vec<(String, Arc<ScheduleRun>)>);
+
+/// The tables a calculated column looks up and the scenarios whose last runs it reads, by id, each by the name its
+/// formula has for it, so one renamed since is still read. One since deleted is said; a table's own calculated columns
+/// the formula names are worked out.
+pub(crate) fn looked_up(table: &Table, column: &CalculatedColumn, runs: &Runs, lookup: ParameterLookup<'_>) -> Result<Looked, String> {
     let mut out = Vec::with_capacity(column.lookups.len());
+    let mut schedules = Vec::new();
     for (i, &id) in column.lookups.iter().enumerate() {
         let kept = column.lookup_names.get(i).filter(|n| !n.is_empty());
         let object = lookup.held(id).ok_or_else(|| match kept {
+            Some(n) if !lookups_in(&column.script).contains(n) => format!("it reads the last run of {n}, a scenario since deleted"),
             Some(n) => format!("it looks up {n}, a table since deleted"),
             None => "it looks up a table since deleted".to_string(),
         })?;
@@ -120,11 +135,15 @@ pub(crate) fn looked_up(column: &CalculatedColumn, lookup: ParameterLookup<'_>) 
                 let (table, worked) = rows_of(column, id, &object.name, t, lookup)?;
                 LookedUp::Rows(Arc::new(RowsTable::new(table, worked)))
             }
+            Body::Schedule(_) => {
+                schedules.push((name, runs.of(table, id, &object, lookup)?));
+                continue;
+            }
             _ => return Err(format!("{} isn't a table", object.name)),
         };
         out.push((name, looked));
     }
-    Ok(out)
+    Ok((out, schedules))
 }
 
 /// A looked up table with the calculated columns the formula names worked out on it, and which those are.

@@ -1403,7 +1403,7 @@ fn setup_page(held: &SetupCache, project: &Project, log: &[crate::LogEntry], id:
         let said = if ran_table != table_object.id.to_string() {
             let other = ObjectId::parse(&ran_table).map_or_else(|| "a table since deleted".to_string(), |id| crate::gone::name_now_or_last(project, log, id, "a table since deleted"));
             Some(format!("{} last ran on {other}, not {}. Run again to schedule {} as it is.", o.name, table_object.name, table_object.name))
-        } else if ran != now {
+        } else if !table_object.reads_as_at(ran) {
             Some(format!("{} ran on {} as it was at revision {ran}; it's at revision {now} now. Run again to schedule it as it is.", o.name, table_object.name))
         } else {
             None

@@ -20,6 +20,8 @@ use zd_script::{ColumnInput, Declared, FieldDecl, Formula, Here, Problem, RowSet
 use crate::builtin::{FormulaTraceView, TraceLineView};
 use crate::builtin::FormulaProblem;
 use crate::calc_order;
+pub use crate::calc_schedule::{ScenarioToRead, scenarios_to_read};
+use crate::calc_schedule::Runs;
 pub use crate::calc_lookups::{bound, written_out};
 use crate::reserves_view::add_up_column;
 use crate::row_units;
@@ -35,6 +37,11 @@ pub trait ReadById {
 
     /// The name it had last where it's gone, to say which it was (decision 0059).
     fn last_name(&self, _id: ObjectId) -> Option<String> {
+        None
+    }
+
+    /// The output of a scenario's last run, by the scenario's id (decision 0152); none where it hasn't been run.
+    fn run_of(&self, _scenario: ObjectId) -> Option<Arc<zd_core::Object>> {
         None
     }
 
@@ -59,6 +66,11 @@ impl ReadById for zd_core::Project {
     fn last_name(&self, id: ObjectId) -> Option<String> {
         self.last_name(id).map(String::from)
     }
+
+    fn run_of(&self, scenario: ObjectId) -> Option<Arc<zd_core::Object>> {
+        let name = &self.object(scenario)?.name;
+        crate::builtin::output_of(self, name).and_then(|(o, _)| self.object(o.id)).cloned()
+    }
 }
 
 impl ReadById for crate::Inputs<'_> {
@@ -68,6 +80,10 @@ impl ReadById for crate::Inputs<'_> {
 
     fn last_name(&self, id: ObjectId) -> Option<String> {
         self.project().last_name(id).map(String::from)
+    }
+
+    fn run_of(&self, scenario: ObjectId) -> Option<Arc<zd_core::Object>> {
+        ReadById::run_of(self.project(), scenario).and_then(|o| self.held(o.id))
     }
 }
 
@@ -125,7 +141,8 @@ struct Calc<'a> {
     worked: Vec<String>,
     /// The columns its parameter tables' rows filter on: what a row is matched on.
     keys: std::collections::HashSet<String>,
-    /// Every row of the table, where it reads other rows (`rows(…)`, decision 0151).
+    /// Every row of the table, where it reads other rows (`rows(…)`, decision 0151); none of them, only which row it's
+    /// on, where it reads a run of the schedule (decision 0152).
     others: Option<Arc<RowSets>>,
 }
 
@@ -147,7 +164,7 @@ fn joined(problems: &[Problem]) -> String {
 
 /// The formula compiled against the table and the calculated columns it reads: every problem with its line, any one
 /// refusing it.
-fn compile<'a>(table: &Table, calculated: &'a [CalculatedColumn], column: &'a CalculatedColumn, worked: &[usize], lookup: ParameterLookup<'_>) -> Result<Calc<'a>, Vec<Problem>> {
+fn compile<'a>(table: &Table, calculated: &'a [CalculatedColumn], column: &'a CalculatedColumn, worked: &[usize], runs: &Runs, lookup: ParameterLookup<'_>) -> Result<Calc<'a>, Vec<Problem>> {
     let said = |e: String| vec![Problem { message: e, line: None, unit: None }];
     let parameters = parameter_tables(column, lookup).map_err(said)?;
     let worked: Vec<String> = worked.iter().map(|&i| calculated[i].name.clone()).collect();
@@ -161,8 +178,10 @@ fn compile<'a>(table: &Table, calculated: &'a [CalculatedColumn], column: &'a Ca
         names.labels.retain(|l| !unknown(l));
     }
     names.libraries = crate::builtin::libraries_of(&|id| lookup.held(id), &column.scripts).map_err(said)?;
-    let named = crate::calc_lookups::looked_up(column, lookup).map_err(said)?;
-    names.lookups = Arc::new(zd_script::Lookups { own: parameters.clone(), named });
+    let (named, schedules) = crate::calc_lookups::looked_up(table, column, runs, lookup).map_err(said)?;
+    // Where a run is read, the formula is told which row it's on.
+    let others = (!schedules.is_empty()).then(|| Arc::new(RowSets::new(Arc::new(Table::default()), Vec::new(), Vec::new(), Vec::new())));
+    names.lookups = Arc::new(zd_script::Lookups { own: parameters.clone(), named, schedules });
     let formula = Formula::compile(&column.script, names)?;
     // The columns it names by dot, and those in brackets (`row["ROM ratio"]`), as a row dataflow's formula step reads
     // them. A name read in a way the source scan can't see (built up in a loop): every column, to be safe.
@@ -174,7 +193,7 @@ fn compile<'a>(table: &Table, calculated: &'a [CalculatedColumn], column: &'a Ca
         if built_up { all().map(|c| c.name.clone()).collect() } else { named }
     };
     let keys = row_units::filter_keys(&parameters);
-    Ok(Calc { column, formula, parameters, numbers: of(true), words: of(false), worked, keys, others: None })
+    Ok(Calc { column, formula, parameters, numbers: of(true), words: of(false), worked, keys, others })
 }
 
 /// What working a column out said: rows the formula stopped on, by the first's row and line, and how many.
@@ -205,6 +224,8 @@ pub struct Worked<'a> {
     pub refused: Vec<(String, String)>,
     /// Those with rows their formula stopped on, the columns read before those that read them.
     pub said: Vec<CalcSaid>,
+    /// What's said of the scenarios whose last runs they read: one not run yet, or run before the table changed.
+    pub of_runs: Vec<String>,
     /// The table's rows in its own order, once a formula steps along them.
     order: std::cell::OnceCell<Vec<u32>>,
 }
@@ -219,7 +240,8 @@ impl<'a> Worked<'a> {
     /// As [`Worked::out`], with the calculated columns given apart from the table: one being edited among its others.
     fn out_of(table: &'a Table, calculated: &'a [CalculatedColumn], wanted: &dyn Fn(&str) -> bool, rows: &[usize], label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>) -> Worked<'a> {
         let mut order = calc_order::in_order(table, calculated, wanted, lookup);
-        let mut out = Worked { table, columns: Vec::with_capacity(order.at.len()), refused: Vec::new(), said: Vec::new(), order: Default::default() };
+        let mut out = Worked { table, columns: Vec::with_capacity(order.at.len()), refused: Vec::new(), said: Vec::new(), of_runs: Vec::new(), order: Default::default() };
+        let runs = Runs::default();
         let every = order.on_every_row();
         let all: Vec<usize> = if every.contains(&true) { (0..table.rows()).collect() } else { Vec::new() };
         for &i in &order.at {
@@ -228,11 +250,11 @@ impl<'a> Worked<'a> {
             let why = order.refused[i].clone().or_else(|| reads.iter().chain(&order.through[i]).find_map(|&d| order.refused[d].as_ref().map(|w| format!("it reads {}, which can't be worked out: {w}", calculated[d].name))));
             let made = match why {
                 Some(why) => Err(why),
-                None => compile(table, calculated, c, reads, lookup).map_err(|p| joined(&p)),
+                None => compile(table, calculated, c, reads, &runs, lookup).map_err(|p| joined(&p)),
             };
             match made {
                 Ok(mut calc) => {
-                    calc.others = out.other_rows(c, calculated, lookup);
+                    calc.others = out.other_rows(c, calculated, lookup).or(calc.others);
                     out.work(calc, if every[i] { &all } else { rows }, label);
                 }
                 Err(why) => {
@@ -241,6 +263,7 @@ impl<'a> Worked<'a> {
                 }
             }
         }
+        out.of_runs = runs.into_said();
         out
     }
 
@@ -393,10 +416,10 @@ impl<'a> Worked<'a> {
     }
 
     /// What's said where a column has no value, a line each: why it can't be worked out, or the rows its formula stopped
-    /// on and the first of them.
+    /// on and the first of them; and the scenarios read that haven't run, or ran before the table changed.
     pub fn notes(&self) -> Vec<String> {
         let stops = self.said.iter().map(|s| format!("{}: no value on {} row{}, {}", s.column, s.stopped, if s.stopped == 1 { "" } else { "s" }, s.first.as_deref().unwrap_or_default()));
-        self.refused.iter().map(|(name, why)| format!("{name}: {why}")).chain(stops).collect()
+        self.refused.iter().map(|(name, why)| format!("{name}: {why}")).chain(stops).chain(self.of_runs.iter().cloned()).collect()
     }
 }
 
@@ -559,7 +582,7 @@ pub fn check(table: &Table, column: &CalculatedColumn, lookup: ParameterLookup<'
     };
     let at = all.len() - 1;
     let order = calc_order::in_order(table, &all, &|n| n == column.name, lookup);
-    let mut problems: Vec<FormulaProblem> = match compile(table, &all, column, &order.reads[at], lookup) {
+    let mut problems: Vec<FormulaProblem> = match compile(table, &all, column, &order.reads[at], &Runs::default(), lookup) {
         Ok(_) => Vec::new(),
         Err(p) => p.into_iter().map(|p| FormulaProblem { message: p.message, line: p.line }).collect(),
     };
@@ -578,6 +601,7 @@ pub fn check(table: &Table, column: &CalculatedColumn, lookup: ParameterLookup<'
         say(calc_order::ring_words(&[&column.name]));
     }
     problems.extend(columns_not_there(table, &all, column, lookup));
+    problems.extend(crate::calc_schedule::processes_not_there(column, lookup).into_iter().map(|(message, line)| FormulaProblem { message, line: Some(line) }));
     if problems.is_empty() && !row_units::sets_on_the_row(&column.script, &column.name) {
         problems.push(FormulaProblem { message: format!("the formula never sets `{0}`, so the column has no value: set it, `{0} = …`", row_units::on_the_row(&column.name)), line: None });
     }

@@ -444,6 +444,27 @@ rows(by="ash up").place()
 - `upto`, `last`, `next` and `place` are from one row, so on a group a column reading them shows its last row, a sum or
   nothing, not the formula worked again.
 
+### What the schedule did
+
+`schedule("LOM", process="Coal dig")` is what a scenario's last run did on this row, and what follows it says what of it:
+
+```
+schedule("LOM", process="Coal dig").finish()
+schedule("LOM", process=["Waste dig", "Prestrip"]).unit()
+days(schedule("Base", process="Coal dig").finish(), schedule("Fast", process="Coal dig").finish())
+```
+
+- `.start()` and `.finish()` are dates with their times, `.unit()` the digger (`"EX1, EX2"` where several), `.done()` how much in the
+  process's unit, `.hours()` the hours worked. `process=` is one process or a list; left out, every one.
+- It's read from the run where it stands, never copied, so running the scenario again moves it. Each formula names its scenario, so
+  two sit side by side.
+- Rows are matched by the levels this table shares with the scheduled one, by name. A row a strip takes its first start and last
+  finish; a row finer than the schedule has its block's dates.
+- Nothing done here: no dates, no digger, and 0 done. Not run yet: nothing at all, which is said.
+- A task on several rows (a blast over three blocks) gives each its dates. What was done isn't any one row's, so `.done()` and
+  `.hours()` are `None` there and right on a group that has all of it.
+- A rate that reads its own scenario's dates has the run before's, and the run says which, so nothing goes round in circles.
+
 ## A mine's own checks
 
 The stages (Imported, Insitu, ROM, Scheduled) are checked by the engine's balance on every block. Which processes a

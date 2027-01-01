@@ -171,6 +171,9 @@ pub use table_fields::{AddFractionSet, AddFractionSetParams, FieldSettings, SetT
 pub use table_import::{ImportTable, ImportTableParams, table_of_csv};
 pub use table_csv_mapping::{ChainLevel, ColumnGuess, ColumnSeen, CsvCheck, CsvPreview, FIRST_ROWS, Filled, TREE_SHOWN, TreeNode, csv_preview, csv_preview_for};
 pub use schedule::{RunSchedule, RunScheduleParams, DUMPS_TABLE, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER, TRUCKS_RAN_ATTRIBUTE};
+pub(crate) use schedule::BLAST_LEAVES_ATTRIBUTE;
+pub(crate) use schedule_results::output_of;
+pub(crate) use schedule_setup::ran_on;
 pub use schedule_blend_price::WORTH_TABLE;
 pub use schedule_blend::{BLEND_TABLES, BlendSchedule, BlendScheduleParams, BlendState, CAMPAIGNS_TABLE, RUN_TABLES, blend_table, blend_tables, schedule_blend_state};
 pub use schedule_blend_plant::BlendPlant;

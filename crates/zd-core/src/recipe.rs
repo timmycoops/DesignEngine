@@ -89,8 +89,8 @@ pub fn recipe_of(project: &Project, table: &Table) -> RecipeRefs {
         }
     }
     for c in &table.calculated {
-        // A table of rows it looks up is the project's data, not part of the recipe.
-        let data = |id: &ObjectId| matches!(project.object(*id).map(|o| &o.body), Some(crate::Body::Table(_)));
+        // A table of rows it looks up is the project's data, and so is a scenario it reads the run of: not part of the recipe.
+        let data = |id: &ObjectId| matches!(project.object(*id).map(|o| &o.body), Some(crate::Body::Table(_) | crate::Body::Schedule(_)));
         for &t in c.parameters.iter().chain(&c.lookups).filter(|id| !data(id)) {
             push(&mut r.tables, t);
         }

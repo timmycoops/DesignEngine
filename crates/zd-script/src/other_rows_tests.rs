@@ -40,7 +40,7 @@ fn formula(line: &str, words: bool) -> Formula {
     let rates = zd_core::ParameterTable::from_csv("when seam,rate ($/t)\nU,80\n").unwrap();
     let named = vec![("Fleet".to_string(), LookedUp::Rows(Arc::new(RowsTable::new(Arc::new(trucks), Vec::new())))), ("Rates".to_string(), LookedUp::Parameters(Arc::new(rates)))];
     let x = if words { FieldDecl::text("x") } else { FieldDecl::number("x", "") };
-    let declared = Declared { fields: vec![FieldDecl::number("coal", "t"), x], parameters: vec![FieldDecl::number("ahead", "")], lookups: Arc::new(Lookups { own: Vec::new(), named }), ..Default::default() };
+    let declared = Declared { fields: vec![FieldDecl::number("coal", "t"), x], parameters: vec![FieldDecl::number("ahead", "")], lookups: Arc::new(Lookups { own: Vec::new(), named, ..Default::default() }), ..Default::default() };
     Formula::compile(&format!("def formula(row, p):\n    row.x = {line}\n"), declared).unwrap()
 }
 

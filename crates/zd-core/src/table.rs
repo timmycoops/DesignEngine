@@ -146,7 +146,7 @@ pub struct CalculatedColumn {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scripts: Vec<crate::ObjectId>,
     /// The tables its formula looks up by name, parameter tables (Schedule quantities plan, decision 1) and any other
-    /// (Table calculations plan, TC1), bound when it's put on.
+    /// (Table calculations plan, TC1), bound when it's put on; the scenarios whose last runs it reads too (TC3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lookups: Vec<crate::ObjectId>,
     /// The name each of `lookups` is looked up by (Table setup plan, decision 4), so a renamed table is still read.
@@ -356,6 +356,27 @@ pub struct Table {
     /// a table no run made.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub ends: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
+    /// Where nothing but new calculated columns has been put on it for a while (decision 0152): the revision its values
+    /// have stood since, and the revision this was written as. A run on any between read these same values, so putting a
+    /// run's dates on the table it ran on doesn't make that run old. Says nothing on a table at any other revision, or on
+    /// a copy, whose id isn't the one here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_added_to: Option<(crate::ObjectId, u32, u32)>,
+}
+
+impl crate::Object {
+    /// Whether a table's rows, values and the formulas it had are as they were at an earlier revision.
+    pub fn reads_as_at(&self, revision: u32) -> bool {
+        revision == self.revision || self.unchanged_since().is_some_and(|from| (from..self.revision).contains(&revision))
+    }
+
+    /// The revision a table's values have stood since, where only new calculated columns have been put on it since.
+    pub fn unchanged_since(&self) -> Option<u32> {
+        match &self.body {
+            crate::Body::Table(t) => t.only_added_to.filter(|(id, _, now)| *id == self.id && *now == self.revision).map(|(_, from, _)| from),
+            _ => None,
+        }
+    }
 }
 
 /// A move a step made (decision 0115, the Steps plan's decision 5): the node it came off, where it went (`dilution

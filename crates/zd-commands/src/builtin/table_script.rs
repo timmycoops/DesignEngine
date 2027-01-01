@@ -259,7 +259,7 @@ impl Command for RunTableScript {
                 tables: tables.iter().map(|(n, _, t)| (n.clone(), t.clone())).collect(),
                 parameters: table_parameters(&parameter_tables),
                 work: Arc::new(GridWork),
-                lookups: Arc::new(zd_script::Lookups { own: parameter_tables.clone(), named }),
+                lookups: Arc::new(zd_script::Lookups { own: parameter_tables.clone(), named, ..Default::default() }),
             })
             .map_err(|problem| CommandError::Invalid(format!("{script_name} stopped: {problem}")))?;
         // The tables it read by name are its inputs too.

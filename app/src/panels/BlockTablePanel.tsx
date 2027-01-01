@@ -2,7 +2,7 @@ import { Download, EyeOff, FileUp, MousePointerSquareDashed, Scan, Trash2 } from
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { briefCheck, type CalculatedColumn, concealed, type Grid, type GridRow, type ObjectKind, type ObjectsCalculated, objectsCalculated, solidsTable, tableGrid } from '@/bridge';
 import { columnHelper, DataTable } from '@/design-system/DataTable';
-import { Choice, EditableCell, Field, FilterInput, GroupBy, NumberInput, ok, refused, type Said, SaidLine, ScriptEditor, Select, TextInput } from '@/design-system/kit';
+import { Choice, EditableCell, Field, FilterInput, GroupBy, NumberInput, ok, refused, type Said, SaidLine, ScriptEditor, Select, TextButton, TextInput } from '@/design-system/kit';
 import type { When } from '@/filters';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
@@ -13,6 +13,8 @@ import { fmt, kindLabel, numbered } from './format';
 import { IN_TREE } from './layerTree';
 import { UpdateRecords } from './UpdateRecords';
 import { CalculatedEditor } from './CalculatedEditor';
+import { FromSchedule } from './FromSchedule';
+import { useReadAgain } from './scriptNames';
 import { TableGrid } from './TableGridView';
 import { type Entry, gridCsv, groupsKept, nextSort, pastedLines, readEntry, type Sort, toggleOpen } from './tableGrid';
 import { CopyForAi } from './CopyForAi';
@@ -80,6 +82,8 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
   /** The Objects table's calculated columns (Table setup plan, decision 9): worked out on the rows, never stored. */
   const [calc, setCalc] = useState<{ ids: string[]; of: ObjectsCalculated } | null>(null);
   const [calcOpen, setCalcOpen] = useState<{ editing: CalculatedColumn | null } | null>(null);
+  /** The form that puts on columns read from a scenario's last run (decision 0152), in the same place. */
+  const [fromSchedule, setFromSchedule] = useState(false);
   /** An object script (decision 10), being written, run on the solids shown. */
   const [scripting, setScripting] = useState<string | null>(null);
 
@@ -129,7 +133,10 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
   }, [key, layerName]);
 
   // The calculated columns' values on the solids taken, again whenever they or the Objects table's own change.
-  const ownRevision = summary?.objects.find((o) => o.objects_own)?.revision ?? 0;
+  const ownTable = summary?.objects.find((o) => o.objects_own);
+  const ownRevision = ownTable?.revision ?? 0;
+  // And whenever a table or a schedule's run their formulas may read does.
+  const readKey = useReadAgain((calc?.of.columns.length ?? 0) > 0, ownTable?.id ?? null);
   useEffect(() => {
     let live = true;
     const ids = taken.filter((o) => o.kind === 'solid').map((o) => o.id);
@@ -143,7 +150,7 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
     return () => {
       live = false;
     };
-  }, [key, ownRevision]);
+  }, [key, ownRevision, readKey]);
   const calcOf = useMemo(() => {
     const at = new Map((calc?.ids ?? []).map((id, k) => [id, k]));
     return (id: string, column: number): number | string | null => {
@@ -207,7 +214,7 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
       clearTimeout(timer);
     };
     // `shownKey` stands for the rows shown.
-  }, [shownKey, groupBy.join('\u0001'), open, sort, gridColumns.join('\u0001'), rd]);
+  }, [shownKey, groupBy.join('\u0001'), open, sort, gridColumns.join('\u0001'), readKey, rd]);
   const idOf = (r: GridRow) => (r.row === null ? null : (shown[r.row]?.id ?? null));
 
   const tableColumns = useMemo(
@@ -342,9 +349,12 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
         )}
         {kind === 'solid' && (
           <>
-            <button type="button" className="whitespace-nowrap text-muted-foreground hover:text-foreground hover:underline" title="A column worked out on each solid's row by a formula, never stored: tonnes as volume by RD, a waste class from ash" onClick={() => setCalcOpen({ editing: null })}>
+            <button type="button" className="whitespace-nowrap text-muted-foreground hover:text-foreground hover:underline" title="A column worked out on each solid's row by a formula, never stored: tonnes as volume by RD, a waste class from ash" onClick={() => (setFromSchedule(false), setCalcOpen({ editing: null }))}>
               + Calculated
             </button>
+            <TextButton className="whitespace-nowrap" title="What a scenario's last run did on each solid: when a process started and finished, its digger, how much was done. Read from the run where it stands, so they follow it" onClick={() => (setCalcOpen(null), setFromSchedule(true))}>
+              + From the schedule
+            </TextButton>
             <button
               type="button"
               className="whitespace-nowrap text-muted-foreground hover:text-foreground hover:underline"
@@ -449,8 +459,12 @@ export function BlockTable({ picker }: { picker?: ReactNode }) {
           onClose={() => setCalcOpen(null)}
         />
       )}
-      {calc && calc.of.said.length > 0 && kind === 'solid' && (
+      {fromSchedule && !calcOpen && kind === 'solid' && <FromSchedule table={null} taken={['volume', 'tonnes', ...columns.map((c) => c.key), ...calcColumns.map((c) => c.name)]} onClose={() => setFromSchedule(false)} />}
+      {calc && calc.of.said.length + calc.of.runs.length > 0 && kind === 'solid' && (
         <div className="px-2 py-1 text-warning" data-slot="objects-calc-said">
+          {calc.of.runs.map((r) => (
+            <div key={r}>{r}</div>
+          ))}
           {calc.of.said.map((s) => (
             <div key={s.column}>
               {s.column}: no value on {fmt(s.stopped)} solid{s.stopped === 1 ? '' : 's'}

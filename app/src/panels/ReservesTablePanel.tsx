@@ -3,7 +3,7 @@ import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, use
 import { ReservesBalance } from './ReservesBalanceView';
 import { type Breakdown, type CalculatedColumn, type ChangedSince, type ColourBy, type Grid, type GridColumn, type GridRow, reservesBreakdown, reservesChanged, reservesFilterRows, reservesNodeOf, reservesRerunParams, reservesSolids, reservesTree, type ReservesNode, tableGrid, type TableListed, tablesList, type TraceOn } from '@/bridge';
 import { type When, whenText } from '@/filters';
-import { CellInput, Check, Choice, FilterInput, GroupBy, type Menu, type MenuLine, ObjectMenu, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select, TextInput, ok, warning } from '@/design-system/kit';
+import { CellInput, Check, Choice, FilterInput, GroupBy, type Menu, type MenuLine, ObjectMenu, PanelButton, refused, RightClickMenu, type Said, SaidLine, saidOfError, Select, TextButton, TextInput, ok, warning } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
@@ -18,6 +18,8 @@ import { isSeamLevel } from './tableFields';
 import { TableGrid } from './TableGridView';
 import { UpdateRecords } from './UpdateRecords';
 import { CalculatedEditor } from './CalculatedEditor';
+import { FromSchedule } from './FromSchedule';
+import { useReadAgain } from './scriptNames';
 import { onFieldsAsk, takeFieldsAsk } from './fieldsAsk';
 import { onGridAsk, onlyRange, rangeAlone, takeGridAsk, withRanges } from './ranges';
 import { useTableRanges } from './RangesView';
@@ -146,6 +148,8 @@ export function ReservesTable({
   const [updating, setUpdating] = useState(false);
   /** A calculated column open in its editor (decision 6): the one changed, or a new one. */
   const [calcOpen, setCalcOpen] = useState<{ editing: CalculatedColumn | null } | null>(null);
+  /** The form that puts on columns read from a scenario's last run (decision 0152), in the same place. */
+  const [fromSchedule, setFromSchedule] = useState(false);
   // The table's Fields and Levels, sheets beside it (decision 0121, decision 7), and an ask for Fields from What opening
   // changed (decision 6). Edit schema… is the whole schema as one sheet in front of it.
   const needing = useMemo(() => (grid?.every ?? []).filter(needsBasis).length, [grid]);
@@ -372,6 +376,8 @@ export function ReservesTable({
   const groupKey = groupBy.join('\u0001');
   const gridOpenKey = gridOpen.map(keyOf).join('|');
   const gridColumnsKey = gridColumns.join('\u0001');
+  // Formulas read other tables and a schedule's last run: with any on the grid, it's asked again when one of those changes.
+  const readKey = useReadAgain((grid?.every ?? []).some((c) => c.kind === 'calculated'), tableId);
   const gridSortKey = gridSort ? `${gridSort.column}|${gridSort.descending}` : '';
   useEffect(() => {
     if (view !== 'grid' || !table || !breakdown) return;
@@ -382,12 +388,21 @@ export function ReservesTable({
         setGrid(g);
         setError(null);
       })
-      .catch((e) => live && setError(String(e)));
+      .catch(async (e) => {
+        // A column shown or sorted by may have gone with an undo, and the last answer still lists it: dropped, and asked again.
+        const now = await tableGrid({ of: 'table', table: table.id }, { group: [], columns: levelsNow.slice(0, 1), limit: 1 }).catch(() => null);
+        if (!live) return;
+        const gone = (name: string) => !!now && !now.every.some((c) => c.name === name);
+        if (!gridColumns.some(gone) && !(gridSort && gone(gridSort.column))) return setError(String(e));
+        setGrid((g) => g && now && { ...g, every: now.every });
+        setViewColumns((v) => v && v.filter((name) => !gone(name)));
+        setGridSort((s) => (s && gone(s.column) ? null : s));
+      });
     return () => {
       live = false;
     };
     // The keys stand for the lists they're made from.
-  }, [view, tableKey, whenKey, groupKey, gridOpenKey, gridSortKey, gridColumnsKey, breakdown !== null]);
+  }, [view, tableKey, whenKey, groupKey, gridOpenKey, gridSortKey, gridColumnsKey, readKey, breakdown !== null]);
   // Grouped by the table's levels from the top, a group's words are a node of the tree: picking it shows that node.
   const groupIsLevels = groupBy.every((g, i) => levelsNow[i] === g);
   const pickRow = (r: GridRow) => {
@@ -1273,10 +1288,13 @@ export function ReservesTable({
                   type="button"
                   className="self-start text-muted-foreground hover:text-foreground hover:underline"
                   title="A column worked out from each leaf by a formula, as the dataflow's formulas are: a strip ratio, a value, a test on each leaf. Worked out when shown, never kept as numbers"
-                  onClick={() => setCalcOpen({ editing: null })}
+                  onClick={() => (setFromSchedule(false), setCalcOpen({ editing: null }))}
                 >
                   + Calculated
                 </button>
+                <TextButton className="self-start" title="What a scenario's last run did on each row: when a process started and finished, its digger, how much was done. Read from the run where it stands, so they follow it" onClick={() => (setCalcOpen(null), setFromSchedule(true))}>
+                  + From the schedule
+                </TextButton>
                 {adding === null ? (
                   <button
                     type="button"
@@ -1395,6 +1413,7 @@ export function ReservesTable({
               onClose={() => setCalcOpen(null)}
             />
           )}
+          {view === 'grid' && fromSchedule && !calcOpen && <FromSchedule table={table.id} taken={(grid?.every ?? []).map((c) => c.name)} onClose={() => setFromSchedule(false)} />}
           {view === 'grid' && grid && grid.said.length > 0 && (
             <div className="px-2 py-1 text-warning" data-slot="grid-said">
               {grid.said.map((s) => (

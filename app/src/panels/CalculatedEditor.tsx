@@ -6,7 +6,7 @@ import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { type FormulaExample, isOneLine, rowsExamples, shownFormula } from './calcFormula';
-import { formulaNames, useLookupTables, useProjectScripts } from './scriptNames';
+import { formulaNames, useLookupTables, useProjectScripts, useScenarios } from './scriptNames';
 import { CopyForAi } from './CopyForAi';
 
 type By = 'from_inputs' | 'sum' | 'max' | 'min' | 'weighted_by' | 'last' | 'nothing';
@@ -54,6 +54,7 @@ export function CalculatedEditor({
   const { runRecord, summary } = useWorkspace();
   const scripts = useProjectScripts();
   const lookupTables = useLookupTables(table);
+  const scenarios = useScenarios();
   const first = table ? 'strip_ratio' : 'coal_tonnes';
   const [name, setName] = useState(editing?.name ?? first);
   const [unit, setUnit] = useState(editing?.unit ?? '');
@@ -167,7 +168,7 @@ export function CalculatedEditor({
           </button>
         </span>
       </div>
-      <ScriptEditor value={script} onChange={setScript} problems={problems} ran={ran} label="The calculated column's formula" className="max-h-56 min-h-28" names={{ ...formulaNames(check?.names, scripts), tables: lookupTables, row: 'row' }} />
+      <ScriptEditor value={script} onChange={setScript} problems={problems} ran={ran} label="The calculated column's formula" className="max-h-56 min-h-28" names={{ ...formulaNames(check?.names, scripts), tables: lookupTables, scenarios: scenarios ?? [], row: 'row' }} />
       {examples.length > 0 && (
         <div className="flex flex-wrap items-center gap-1" data-slot="calculated-examples">
           <span className="text-muted-foreground">Other rows, start from</span>
