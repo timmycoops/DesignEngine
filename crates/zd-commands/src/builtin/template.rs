@@ -720,10 +720,19 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
         let Some(Body::ParameterTable(p)) = read_by_name(project, &table_name(of).unwrap_or_else(|| of.to_string())).map(|o| &o.body) else { return None };
         p.filters.iter().any(|f| f.eq_ignore_ascii_case(&to)).then_some(to)
     };
-    let names = Names { known: &known, to: Respell { column: &column, table: &table_name, scenario: &scenario_name, key: &key } };
+    // The project's own table, matched to the whole row, goes by what the template calls it: losses by Seam, here Ply.
+    let beside = |of: &str| {
+        if keyed_here.iter().any(|n| n.eq_ignore_ascii_case(of)) {
+            return Vec::new();
+        }
+        let Some(Body::ParameterTable(p)) = read_by_name(project, &table_name(of).unwrap_or_else(|| of.to_string())).map(|o| &o.body) else { return Vec::new() };
+        let has = |n: &str| table.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n)) || table.calculated.iter().any(|c| c.name.eq_ignore_ascii_case(n));
+        p.filters.iter().filter(|f| !has(f)).filter_map(|f| Some((f.clone(), column(f).filter(|to| !p.filters.iter().any(|f| f.eq_ignore_ascii_case(to)))?))).collect()
+    };
+    let names = Names { known: &known, to: Respell { column: &column, table: &table_name, scenario: &scenario_name, key: &key, beside: &beside } };
     // A held table's own formulas read its own columns: only what they look up is spelled as it is here.
     let own_column = |_: &str| None;
-    let held_names = Names { known: &[], to: Respell { column: &own_column, ..names.to } };
+    let held_names = Names { known: &[], to: Respell { column: &own_column, beside: &|_| Vec::new(), ..names.to } };
     for (id, name, mut x, attributes) in made_tables {
         for c in &mut x.calculated {
             held_names.formula(c);

@@ -122,7 +122,7 @@ impl Names<'_> {
             // Only a number for a block is worked out on the scheduled table's rows; any other, on its own row.
             let on_blocks = FOR_BLOCKS.iter().any(|(p, c)| *p == part && c.eq_ignore_ascii_case(column));
             let own = |_: &str| None;
-            return respelled(cell, &Respell { column: if on_blocks { self.to.column } else { &own }, ..self.to });
+            return respelled(cell, &if on_blocks { Respell { ..self.to } } else { Respell { column: &own, beside: &|_| Vec::new(), ..self.to } });
         }
         let named = how_named(part, column).and_then(|how| self.by_how(how, cell, ways));
         let now = named.as_deref().unwrap_or(cell);
@@ -176,7 +176,7 @@ impl Names<'_> {
         }
         for c in &mut t.calculated {
             let own = |_: &str| None;
-            if let Some(s) = respelled(&c.script, &Respell { column: &own, ..self.to }) {
+            if let Some(s) = respelled(&c.script, &Respell { column: &own, beside: &|_| Vec::new(), ..self.to }) {
                 c.script = s;
             }
         }
@@ -269,7 +269,7 @@ pub(super) fn named_in(known: &[String], read: impl FnOnce(&Names<'_>)) -> BTree
         }
         None
     };
-    read(&Names { known, to: Respell { column: &column, table: &|_| None, scenario: &|_| None, key: &|_, _| None } });
+    read(&Names { known, to: Respell { column: &column, table: &|_| None, scenario: &|_| None, key: &|_, _| None, beside: &|_| Vec::new() } });
     seen.into_inner()
 }
 
@@ -284,7 +284,7 @@ mod tests {
         let known: Vec<String> = ["coal", "waste", "ash", "strip", "pit"].map(String::from).to_vec();
         let column = |n: &str| [("coal", "Coal t"), ("strip", "Panel"), ("waste", "ash"), ("ash", "waste")].iter().find(|(a, _)| a.eq_ignore_ascii_case(n)).map(|(_, b)| b.to_string());
         let table = |n: &str| (n == "Area settings").then(|| "Area settings 2".to_string());
-        let names = Names { known: &known, to: Respell { column: &column, table: &table, scenario: &|_| None, key: &|_, _| None } };
+        let names = Names { known: &known, to: Respell { column: &column, table: &table, scenario: &|_| None, key: &|_, _| None, beside: &|_| Vec::new() } };
         for (part, col, cell, ways, now) in [
             ("processes", "field", "coal", "", Some("Coal t")),
             ("processes", "process", "coal", "", None),
@@ -315,7 +315,7 @@ mod tests {
     fn a_case_s_new_value_is_read_as_the_cell_it_goes_in() {
         let known = ["strip".to_string()];
         let column = |n: &str| (n == "strip").then(|| "Panel".to_string());
-        let names = Names { known: &known, to: Respell { column: &column, table: &|_| None, scenario: &|_| None, key: &|_, _| None } };
+        let names = Names { known: &known, to: Respell { column: &column, table: &|_| None, scenario: &|_| None, key: &|_, _| None, beside: &|_| Vec::new() } };
         let mut t = Table {
             columns: [("part", "Rates"), ("column", "where"), ("how", "to"), ("to", "strip: 4-9")].map(|(n, v)| zd_core::TableColumn::text(n, vec![Some(v.into())])).to_vec(),
             ..Table::default()

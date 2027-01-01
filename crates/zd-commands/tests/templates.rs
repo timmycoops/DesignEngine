@@ -179,6 +179,25 @@ fn what_isn_t_matched_is_left_as_written_and_said() {
     near(whole(&s, b, "all"), 1_261.0 * 200.0, "at 200 $/t");
 }
 
+/// A second pit in the same project shares its losses, which go by Seam, and calls its seams Ply: matched, its formula reads
+/// each ply's own losses. 100 t of U less 6% and 200 t of L less 4% is 94 + 192 = 286 t, to 1e-9 of itself.
+#[test]
+fn a_project_s_own_losses_by_seam_are_read_by_what_the_table_calls_its_seams() {
+    let lib = Lib::new("losses");
+    let mut s = session();
+    s.run("parameters.save", json!({ "name": "Losses", "csv": "when Seam,loss (%)\nU,6\n,4\n" })).unwrap();
+    let a = import(&mut s, "North", "Seam,coal (t)\nU,50\nL,50\n");
+    s.run("table.calculate", json!({ "table": a, "column": { "name": "left", "script": r#"row.coal * (1 - lookup("Losses", "loss", row) / 100)"#, "rule": { "by": "sum" } } })).unwrap();
+    library_save(s.project(), &lib.path(), a, None, "Left", "").unwrap();
+    let b = import(&mut s, "South", "Ply,tonnes (t)\nU,100\nL,200\n");
+    add(&mut s, b, &lib, "Left", json!({ "Seam": "Ply", "coal": "tonnes" }), json!([]));
+    let script = table(&s, b).calculated[0].script.clone();
+    assert!(script.contains(r#"lookup("Losses", "loss", row, Seam=row["Ply"])"#), "{script}");
+    let grid = zd_commands::table_grid::grid_with(&table(&s, b), &zd_commands::table_grid::GridAsk { columns: vec!["left".into()], ..Default::default() }, s.project()).unwrap();
+    near(number(&grid.rows[0].cells[0]), 286.0, "left after losses");
+    assert!(grid.said.is_empty(), "nothing is passed over: {:?}", grid.said);
+}
+
 /// The measures tests' two pits, LD1's rate looked up by pit and EX2's by formula, with a chart by month.
 fn mine() -> (Session, ObjectId) {
     let mut s = session();

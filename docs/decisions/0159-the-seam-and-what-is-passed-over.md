@@ -20,7 +20,8 @@ things came out wrong, three of them with nothing said:
 1. **A level can be marked as the seam.** With none marked, one named Seam or Horizon is it, as before. One at most; a rename keeps it. A
    table with no seam is still ready for a schedule, and Ready says nothing will be dug down a stack and where to mark it.
 2. **A parameter table matched on a column the table hasn't got is said**, not refused: a table of losses several pits share may rightly
-   have rows for something one of them lacks. It's said on every view that shows the column.
+   have rows for something one of them lacks. It's said on every view that shows the column. A template whose Seam is matched
+   to Ply hands each ply over as the Seam, `lookup("Losses", "loss", row, Seam=row["Ply"])`, so its formulas read the right rows.
 3. **By month, a field no process digs goes with the process that digs a formula worked out from it.** In situ coal goes with the ROM coal
    made from it. It comes after the process that digs the field and the one its Reporting field names, and before the hours. Where two
    processes' formulas read it, it stays by the hours, said.
@@ -46,10 +47,14 @@ chart go by the seam the engine gives.
   and OB, U, L marked. `table_model.rs`: a block's thickness is 6.5 m whatever its seam level is called. `table_formulas.rs`: 288 t left with
   the losses passed over and said, 286 t with the seam given. `results_by_period.rs`: January's 7,000 of 20,000 t where the process digs
   90% of it through two formulas (to 1e-6). `schedule_on_a_row.rs`: a chart, a view and a check saved and taken off leave a run as it
-  was, and a changed value still makes it old.
+  was, and a changed value still makes it old. `templates.rs`: the project's own losses by Seam read by a table's Ply, 94 + 192 = 286 t.
+- **The trial pits.** The template put on a second pit in the same project, its seams called Ply and marked, gives what it does with them
+  called Seam.
+- **In the app**, `--fields` marks another level as the seam in Levels… and reads it back from the table.
 
 ## Known limits
 
 - A reserves dataflow names its own seam, horizon and bench levels; the mark is for the table.
 - A lookup whose table is named as the formula runs, or that's handed something other than a plain name for the row, isn't checked for what
   it passes over.
+- A template put on a table before this keeps its formulas as they were: Update counts one that now names its seam as changed here.

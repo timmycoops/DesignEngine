@@ -372,6 +372,9 @@ pub struct Respell<'a> {
     pub scenario: &'a dyn Fn(&str) -> Option<String>,
     /// What a parameter table it looks up is filtered by: the table as written, and the key.
     pub key: &'a dyn Fn(&str, &str) -> Option<String>,
+    /// What a table it looks up by the whole row goes by that the row has under another name, each with that name: the row's is
+    /// given beside it (decision 0159).
+    pub beside: &'a dyn Fn(&str) -> Vec<(String, String)>,
 }
 
 /// A formula with the names it has for its own table's columns, the tables it looks up and the scenarios it reads spelled
@@ -453,7 +456,8 @@ pub fn respelled(source: &str, to: &Respell<'_>) -> Option<String> {
             Some("lookup" | "interpolate") if !after_dot && is(i + 1, '(') => {
                 let Some(table) = words(i + 2) else { continue };
                 put(i + 2, (to.table)(table).map(|n| in_quotes(&n)));
-                for (k, a) in arguments(&p, i + 1).0 {
+                let (args, end) = arguments(&p, i + 1);
+                for (k, a) in args.iter().cloned() {
                     let Some(new) = k.and_then(|k| (to.key)(table, k)) else { continue };
                     // The name and its `=` are the two pieces before what it's given.
                     if plain_word(&new) {
@@ -462,6 +466,19 @@ pub fn respelled(source: &str, to: &Respell<'_>) -> Option<String> {
                         put(a.start - 2, Some(format!("**{{{}", in_quotes(&new))));
                         put(a.start - 1, Some(": ".into()));
                         closed.push((at[a.end - 1].end..at[a.end - 1].end, "}".into()));
+                    }
+                }
+                // The row it's handed whole, by the row's own name: what the table goes by and the row calls otherwise is given too.
+                let row = args.iter().find(|(k, _)| *k == Some("record")).or_else(|| args.iter().filter(|(k, _)| k.is_none()).nth(2));
+                if name(i) == Some("lookup")
+                    && end < p.len()
+                    && let Some(row) = row.filter(|(_, a)| a.len() == 1).and_then(|(_, a)| name(a.start)).filter(|n| rows_called.contains(n))
+                {
+                    let given = (to.beside)(table).into_iter().filter(|(k, _)| !args.iter().any(|(g, _)| g.is_some_and(|g| g.eq_ignore_ascii_case(k))));
+                    let keys: Vec<String> = given.map(|(k, c)| if plain_word(&k) { format!("{k}={row}[{}]", in_quotes(&c)) } else { format!("**{{{}: {row}[{}]}}", in_quotes(&k), in_quotes(&c)) }).collect();
+                    if !keys.is_empty() {
+                        let after = at[end - 1].end;
+                        closed.push((after..after, format!("{} {}", if is(end - 1, ',') { "" } else { "," }, keys.join(", "))));
                     }
                 }
             }
@@ -682,7 +699,29 @@ mod tests {
     /// A formula with the columns, tables, scenarios and keys in these pairs spelled another way.
     fn spelled(source: &str, columns: &[(&str, &str)], tables: &[(&str, &str)], keys: &[(&str, &str)]) -> Option<String> {
         let of = |pairs: &[(&str, &str)], n: &str| pairs.iter().find(|(a, _)| a.eq_ignore_ascii_case(n)).map(|(_, b)| b.to_string());
-        respelled(source, &Respell { column: &|n| of(columns, n), table: &|n| of(tables, n), scenario: &|n| of(tables, n), key: &|_, n| of(keys, n) })
+        respelled(source, &Respell { column: &|n| of(columns, n), table: &|n| of(tables, n), scenario: &|n| of(tables, n), key: &|_, n| of(keys, n), beside: &|_| Vec::new() })
+    }
+
+    /// A table the project has already, by Seam, looked up by a row whose seams are its Ply.
+    #[test]
+    fn a_row_that_calls_a_key_otherwise_gives_it_by_name() {
+        let beside = |t: &str| if t == "Losses" { vec![("Seam".to_string(), "Ply".to_string())] } else { Vec::new() };
+        let of = |source: &str, key: &str| respelled(source, &Respell { column: &|_| None, table: &|_| None, scenario: &|_| None, key: &|_, k| (k == "pit").then(|| key.to_string()), beside: &beside });
+        for (was, now) in [
+            (r#"row.t * (1 - lookup("Losses", "loss", row) / 100)"#, Some(r#"row.t * (1 - lookup("Losses", "loss", row, Seam=row["Ply"]) / 100)"#)),
+            (r#"lookup("Losses", "loss", row, pit="N")"#, Some(r#"lookup("Losses", "loss", row, **{"Pit name": "N"}, Seam=row["Ply"])"#)),
+            (r#"lookup("Losses", "loss", record=row, )"#, Some(r#"lookup("Losses", "loss", record=row, Seam=row["Ply"] )"#)),
+            // Given already, another table, no row, and a row that isn't this one.
+            (r#"lookup("Losses", "loss", row, seam="U")"#, None),
+            (r#"lookup("Costs", "rate", row)"#, None),
+            (r#"lookup("Losses", "loss")"#, None),
+            (r#"lookup("Losses", "loss", other)"#, None),
+        ] {
+            assert_eq!(of(was, "Pit name").as_deref(), now, "{was}");
+        }
+        let spaced = |_: &str| vec![("Seam name".to_string(), "Ply".to_string())];
+        let to = Respell { column: &|_| None, table: &|_| None, scenario: &|_| None, key: &|_, _| None, beside: &spaced };
+        assert_eq!(respelled(r#"lookup("Losses", "loss", row)"#, &to).as_deref(), Some(r#"lookup("Losses", "loss", row, **{"Seam name": row["Ply"]})"#));
     }
 
     /// A run's column has its folders in its name, a backslash between, written twice in quotes: read and written so.
