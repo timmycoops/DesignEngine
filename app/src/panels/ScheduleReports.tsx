@@ -5,7 +5,7 @@
 // tables read back, each Trace step checked against the one above.
 import { ChevronDown, ChevronLeft, ChevronRight, PenLine, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { type PeriodTraceView, type ScheduleResultsView, type SchedulePickView, schedulePeriodTrace, schedulePick } from '@/bridge';
+import { type PeriodTraceView, type PeriodsView, type ScheduleResultsView, type SchedulePickView, schedulePeriodTrace, schedulePick } from '@/bridge';
 import { Choice, PanelButton, TextButton, ToolSection } from '@/design-system/kit';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/design-system/ui/dropdown-menu';
 import { cn } from 'cn';
@@ -19,7 +19,7 @@ import { deadheadsAt, dugBefore, dugShare, stripRatio, unitTasksAt } from './sch
 import { fieldWords, PeriodBars, useScheduleDate } from './ScheduleResults';
 import { Words } from './ScheduleTrucks';
 import { wordsOf } from './truckSums';
-import { agrees, busy, PERIOD_KEYS, PERIOD_WORDS, periodAt } from './schedulePeriods';
+import { agrees, busy, hourWhen, PERIOD_WORDS, periodAt, shownAt, tickedKeys } from './schedulePeriods';
 
 const share = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)} %`);
 
@@ -36,7 +36,7 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
   const [trace, setTrace] = useState<TraceAsk | null>(null);
   const [hidden, setHidden] = useState(() => hiddenOf(view.id));
   useEffect(() => setHidden(hiddenOf(view.id)), [view.id]);
-  const periods = view.periods.find((p) => p.what === kind) ?? view.periods[0];
+  const { periods, stopped } = shownAt(view, kind, hour);
   if (!open) {
     return (
       <div className="flex w-7 shrink-0 flex-col items-center border-l border-border bg-card py-1" data-slot="schedule-reports" data-open="no">
@@ -60,7 +60,7 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
     <aside className={cn('flex shrink-0 flex-col overflow-hidden border-l border-border bg-card text-xs', trace ? 'w-[34rem]' : 'w-96')} aria-label="The schedule's reports at the date" data-slot="schedule-reports" data-open="yes" data-period={periods.labels[pick]}>
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
         <span className="font-semibold">Reports</span>
-        <Choice value={periods.what} options={PERIOD_KEYS} labels={PERIOD_WORDS} onChange={setPeriodKind} label="The reports by month, quarter or year" />
+        <Choice value={(stopped ?? periods).what} options={tickedKeys(view)} labels={PERIOD_WORDS} onChange={setPeriodKind} label="The reports by each period ticked under Reports" />
         <ShowMenu view={view} hidden={hidden} onShow={show} />
         <PanelButton variant="ghost" className="ml-auto size-6 p-0" title="Fold the reports away" onClick={() => setOpen(false)}>
           <ChevronRight className="size-4" />
@@ -74,12 +74,17 @@ export function ScheduleReports({ view, of = null }: { view: ScheduleResultsView
             <p className="px-3 pb-1 text-sm" data-slot="play-opens" data-lead={wordsOf(lead)}>
               <Words said={lead} />
             </p>
+            {stopped && (
+              <p className="px-3 pb-1 text-muted-foreground" data-slot="play-stopped">
+                {PERIOD_WORDS[stopped.what]}s stop at {hourWhen(view.start, stopped.until)}, so this is by month.
+              </p>
+            )}
             <Picked view={view} of={of} hour={hour} />
-            <PeriodCard view={view} pick={pick} hidden={hidden} onTrace={(process) => setTrace({ what: periods.what, period: pick, process })} />
+            <PeriodCard view={view} periods={periods} pick={pick} hidden={hidden} onTrace={(process) => setTrace({ what: periods.what, period: pick, process })} />
             <ReportPart title={`A bar a ${PERIOD_WORDS[periods.what].toLowerCase()}`} note="click one to go to its start">
               <PeriodBars view={view} periods={periods} pick={pick} onPick={(k) => goToHour(periods.edges[k] ?? 0)} each={122} hidden={hidden} />
             </ReportPart>
-            <UnitsNow view={view} pick={pick} hour={hour} />
+            <UnitsNow view={view} periods={periods} pick={pick} hour={hour} />
             <WholeSchedule view={view} />
           </>
         )}
@@ -126,9 +131,7 @@ function ReportPart({ title, note, children, slot }: { title: string; note?: str
 }
 
 /** The period at the date: each process's figure with Trace, the strip ratio, and what was dug before it. */
-function PeriodCard({ view, pick, hidden, onTrace }: { view: ScheduleResultsView; pick: number; hidden: ReadonlySet<string>; onTrace: (process: string) => void }) {
-  const { kind } = useScheduleDate();
-  const periods = view.periods.find((p) => p.what === kind) ?? view.periods[0];
+function PeriodCard({ view, periods, pick, hidden, onTrace }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; hidden: ReadonlySet<string>; onTrace: (process: string) => void }) {
   const done = view.processes.map((_, k) => periods.done[k]?.[pick] ?? 0);
   const before = dugBefore(periods.done, pick);
   const ratio = stripRatio(view.processes, done);
@@ -177,9 +180,7 @@ function PeriodCard({ view, pick, hidden, onTrace }: { view: ScheduleResultsView
 }
 
 /** Each unit in the period: how busy, and what it digs at the date. */
-function UnitsNow({ view, pick, hour }: { view: ScheduleResultsView; pick: number; hour: number }) {
-  const { kind } = useScheduleDate();
-  const periods = view.periods.find((p) => p.what === kind) ?? view.periods[0];
+function UnitsNow({ view, periods, pick, hour }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; hour: number }) {
   const now = unitTasksAt(view, hour), walking = deadheadsAt(view, hour);
   const walked = view.units.map((_, k) => periods.deadhead[k]?.[pick] ?? 0);
   return (

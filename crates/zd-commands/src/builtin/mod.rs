@@ -173,7 +173,7 @@ pub use table_csv_mapping::{ChainLevel, ColumnGuess, ColumnSeen, CsvCheck, CsvPr
 pub use schedule::{RunSchedule, RunScheduleParams, DUMPS_TABLE, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER, TRUCKS_RAN_ATTRIBUTE};
 pub(crate) use schedule::BLAST_LEAVES_ATTRIBUTE;
 pub(crate) use schedule_fields::{report_fields, scenario_processes};
-pub(crate) use schedule_results::{output_of, run_split};
+pub(crate) use schedule_results::{output_of, reporting_rows, run_split};
 pub(crate) use schedule_setup::ran_on;
 pub use schedule_blend_price::WORTH_TABLE;
 pub use schedule_blend::{BLEND_TABLES, BlendSchedule, BlendScheduleParams, BlendState, CAMPAIGNS_TABLE, RUN_TABLES, blend_table, blend_tables, schedule_blend_state};

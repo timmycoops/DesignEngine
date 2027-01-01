@@ -12,7 +12,7 @@ import { useWorkspace } from '@/workspace/context';
 import { onDate, periodKind, setPeriodKind } from '@/workspace/scheduleDate';
 import { alongRamp, dateWords, GROUND_PERIOD, namesWithRoom } from './minedOut';
 import { type Ramps, RAMPS_TIP } from './ScheduleRamps';
-import { PERIOD_KEYS, PERIOD_WORDS, type PeriodKey } from './schedulePeriods';
+import { PERIOD_WORDS, type PeriodKey, shownBy, tickedKeys } from './schedulePeriods';
 import { RibbonButton, RibbonGroup, RibbonRow } from './TableRibbon';
 import { periodWords } from './format';
 
@@ -59,7 +59,8 @@ export function useLiveGround(results: ScheduleResultsView, of: string | null, b
   const saying = useRef(say);
   saying.current = say;
   const schedule = results.id;
-  const kind = useSyncExternalStore(onDate, periodKind);
+  const asked = useSyncExternalStore(onDate, periodKind);
+  const kind = shownBy(results, asked)?.what ?? asked;
   const [groundOn, setGroundOn] = useState(kept.ground);
   const [outlinesOn, setOutlinesOn] = useState(kept.outlines);
   const [surface, setSurface] = useState<string | null | undefined>(undefined);
@@ -204,7 +205,8 @@ export function ShowGroup({ live, ramps, say }: { live: LiveGround; ramps: Ramps
 /** Periods, which the outlines, the reports and Make go by; then Make. */
 export function MakeGroups({ results, of, live, say }: { results: ScheduleResultsView; of: string | null; live: LiveGround; say: (said: Said) => void }) {
   const { summary, runRecord, setLayerVisible } = useWorkspace();
-  const kind = useSyncExternalStore(onDate, periodKind);
+  const asked = useSyncExternalStore(onDate, periodKind);
+  const kind = shownBy(results, asked)?.what ?? asked;
   const [as, setAs] = useState(kept.as);
   const [making, setMaking] = useState(false);
   kept.as = as;
@@ -226,7 +228,7 @@ export function MakeGroups({ results, of, live, say }: { results: ScheduleResult
       <RibbonGroup name="Periods" slot="schedule-periods-group">
         <RibbonRow>
           <Select className="h-7 w-32 self-center" aria-label="The periods the outlines, the reports and Make go by" title="The periods the outlines, the reports and Make go by" value={kind} onChange={(e) => setPeriodKind(e.target.value as PeriodKey)} data-slot="play-periods">
-            {PERIOD_KEYS.filter((k) => results.periods.some((p) => p.what === k)).map((k) => (
+            {tickedKeys(results).map((k) => (
               <option key={k} value={k}>
                 {PERIOD_WORDS[k]}
               </option>

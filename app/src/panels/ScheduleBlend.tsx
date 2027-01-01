@@ -828,7 +828,7 @@ function PeriodTable({ blend, by, at, onPick, colours }: { blend: BlendView; by:
         <table className="w-full text-xs" data-slot="blend-period-table" data-rows={sums.length}>
           <thead className="sticky top-0 bg-card">
             <tr className="border-b border-border">
-              <th className={TH}>{by === 'reporting' ? 'Period' : BY_WORDS[by as BlendBy]}</th>
+              <th className={TH}>{oneOf(by) === 'period' ? 'Period' : BY_WORDS[by as BlendBy]}</th>
               <th className={THN}>{blend.rated ? 'Coal dug, t' : 'Coal fed, t'}</th>
               {blend.rated && (
                 <>

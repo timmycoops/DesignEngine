@@ -14,7 +14,7 @@ use zd_core::table_model::{levels_above_seam, natural};
 use zd_core::{AttrValue, Body, ColourBy, ColumnValues, MEASURES, Material, Object, ObjectId, Project, ReadAs, Rgb, RunField, Schedule, Table, attribute_ci, attribute_word, measure};
 use zd_sched::Timeline;
 use zd_sched::dumps::{DUMP_ROW, LOOSE, STOOD};
-use zd_sched::periods::{a_month_at_the_least, each_share};
+use zd_sched::periods::each_share;
 use zd_sched::trucks::{CYCLE_BY, FLEET, HOURS, WAITED, WANTED};
 
 use super::schedule::{NOWHERE_ROWS_ATTRIBUTE, rows_from_words};
@@ -616,18 +616,26 @@ impl<'a> Moved<'a> {
                 let start = run.first.ok_or_else(|| format!("{}'s run says no dates", self.o.name))?;
                 let line = Timeline { start };
                 let (rows, _) = reporting_rows(self.solids.project, self.o.id);
-                let cut = |rows: &[zd_sched::ReportingRow]| {
-                    let p = zd_sched::period_edges(rows, &line, run.end_hour);
+                let cut = |kind: zd_sched::PeriodKind| {
+                    let p = zd_sched::kind_edges(kind, &line, run.end_hour);
                     let at = self.each(NONE, |t| Some(p.edges.partition_point(|e| *e < last(t) - 1e-6).max(1) as u32 - 1));
                     used_along(&p.labels, at)
                 };
-                // Shifts for six months are hundreds of colours, so where there are too many to tell apart none is under a month.
-                let mut said = Vec::new();
-                let mut values = cut(&rows);
-                if matches!(&values, Values::Words { words, .. } if words.len() > MOST_PERIODS) {
-                    values = cut(&a_month_at_the_least(&rows));
-                    said.push(format!("{} is dug over more than {MOST_PERIODS} reporting periods, so its shifts, days and weeks are coloured by month", self.o.name));
+                // The finest of the months, quarters and years it's reported by that are few enough to tell apart: shifts, days
+                // and weeks are too many, and may stop before the run does.
+                let ticked: Vec<_> = zd_sched::PeriodKind::ALL.into_iter().filter(|k| rows.iter().any(|r| r.grain == (*k).into())).collect();
+                let finest = ticked.first().copied().unwrap_or(zd_sched::PeriodKind::Month);
+                let many = |v: &Values| matches!(v, Values::Words { words, .. } if words.len() > MOST_PERIODS);
+                let coarser = zd_sched::PeriodKind::ALL.into_iter().skip_while(|k| *k != finest).skip(1);
+                let (mut by, mut values) = (finest, cut(finest));
+                for kind in coarser {
+                    if !many(&values) {
+                        break;
+                    }
+                    (by, values) = (kind, cut(kind));
                 }
+                let word = |k: zd_sched::PeriodKind| zd_sched::Grain::from(k).word();
+                let said = if by == finest { Vec::new() } else { vec![format!("{} is dug over more than {MOST_PERIODS} {}s, so it's coloured by {}", self.o.name, word(finest), word(by))] };
                 Ok(SolidValues { said, ..SolidValues::new("Reporting period", "", values) })
             }
             RunField::State => is("State", "", self.state()?),

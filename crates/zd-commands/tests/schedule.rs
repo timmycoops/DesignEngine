@@ -535,7 +535,7 @@ fn the_results_tab_reads_back_what_the_run_wrote() {
     let ex1 = &r.unit_hours[0];
     assert!(near(ex1.worked, 100.0) && near(ex1.operating, 120.0) && ex1.tasks == 10, "{ex1:?}");
 
-    let months = &r.periods[0];
+    let months = &r.periods[1];
     assert_eq!(months.what, "by month");
     assert_eq!(months.labels, ["2027-01", "2027-02"]);
     assert_eq!(months.edges, [0.0, 48.0], "February starts two days in");
@@ -543,32 +543,43 @@ fn the_results_tab_reads_back_what_the_run_wrote() {
     assert!(near(months.done[1][0], 12_500.0) && near(months.done[1][1], 37_500.0));
     assert!(near(months.worked[0][0], 35.0) && near(months.operating[0][1], 85.0), "{:?} {:?}", months.worked, months.operating);
     assert_eq!(months.dug, [2, 8]);
-    assert_eq!(r.periods.iter().map(|p| p.what.as_str()).collect::<Vec<_>>(), ["by month", "by quarter", "by year", "reporting"]);
-    assert_eq!(r.periods[2].dug, [10]);
+    assert_eq!(r.periods.iter().map(|p| p.what.as_str()).collect::<Vec<_>>(), ["by day", "by month", "by quarter", "by year"]);
+    assert_eq!(r.periods[3].dug, [10]);
     // The quarter and the year hold what the months do, cut from the same output (0130, S3).
     for p in &r.periods {
         assert!(near(p.done[0].iter().sum(), 100_000.0) && near(p.done[1].iter().sum(), 50_000.0), "{}: {:?}", p.what, p.done);
     }
     assert_eq!(r.output, r.results[0].id);
     assert!(r.by_operating_hours && r.reporting_said.is_none());
-    // Its reporting periods, the default the new scenario was made with: 12-hour shifts changing at 6 am and 6 pm. The
-    // first, midnight to 6 am, is 6 clock hours of 17.5 operating hours a day: 4.375 h of B1 U's waste at 1,000 m3 an
-    // hour; the 6 am-6 pm shift 8.75 h, B1 U's last 5.625 h and B2 U's first 3.125 h.
-    let shifts = &r.periods[3];
-    assert_eq!(shifts.labels[..3], ["2027-01-30 00:00", "2027-01-30 06:00", "2027-01-30 18:00"]);
-    assert!(near(shifts.done[0][0], 4_375.0) && near(shifts.done[0][1], 8_750.0), "{:?}", &shifts.done[0][..3]);
-    assert!(near(shifts.operating[0][0], 4.375) && near(shifts.operating[0][1], 8.75));
-    assert_eq!(shifts.dug.iter().sum::<usize>(), 10);
-    // The scenario's own reporting periods, edited: days to 1 February, then weeks; a month given a length is said, and
-    // the default used meanwhile.
-    write(&mut s, part("periods"), &["period", "length", "to"], vec![vec!["day", "", "2027-02-01"], vec!["week", "", ""]]);
+    // Every period it could be reported by, those it is ticked, and how many the run makes: 30 January into 5 February is a
+    // 6-hour piece and two shifts a day, seven days, the week to 31 January and the next, two months, a quarter and a year.
+    let listed: Vec<(&str, bool)> = r.reporting.iter().map(|g| (g.period, g.ticked)).collect();
+    assert_eq!(listed, [("shift", false), ("day", true), ("week", false), ("month", true), ("quarter", false), ("year", true)]);
+    assert_eq!((r.reporting[1].count, r.reporting[1].to.as_str(), r.reporting[2].count, r.reporting[3].count, r.reporting[4].count), (7, "6 months", 2, 2, 1));
+    assert_eq!(r.periods.iter().map(|p| p.ticked).collect::<Vec<_>>(), [true, true, false, true]);
+    // Shifts for two days, then left: 12-hour shifts changing at 6 am and 6 pm. The first, midnight to 6 am, is 6 clock hours
+    // of 17.5 operating hours a day: 4.375 h of B1 U's waste at 1,000 m3 an hour; the 6 am-6 pm shift 8.75 h, B1 U's last
+    // 5.625 h and B2 U's first 3.125 h. What's done after the last, whole to 6 am on 1 February, is in none of them: 54 h at
+    // 17.5 of 24 is 39.375 h and 39,375 m3 of 100,000.
+    write(&mut s, part("periods"), &["period", "length", "to"], vec![vec!["year", "", ""], vec!["shift", "12", "2 days"]]);
     let r = zd_commands::builtin::schedule_results(s.project(), id).unwrap().expect("run");
-    assert_eq!(r.periods[3].labels, ["2027-01-30", "2027-01-31", "2027-W05"], "two days, then the week from Monday 1 February");
-    assert!(near(r.periods[3].done[0].iter().sum(), 100_000.0));
+    assert_eq!(r.periods.iter().map(|p| (p.what.as_str(), p.ticked)).collect::<Vec<_>>(), [("by shift", true), ("by month", false), ("by quarter", false), ("by year", true)]);
+    let shifts = &r.periods[0];
+    assert_eq!(shifts.labels, ["2027-01-30 00:00", "2027-01-30 06:00", "2027-01-30 18:00", "2027-01-31 06:00", "2027-01-31 18:00"]);
+    assert_eq!((shifts.until, shifts.to[4].as_str()), (54.0, "2027-02-01 06:00"));
+    assert!(near(shifts.done[0][0], 4_375.0) && near(shifts.done[0][1], 8_750.0), "{:?}", shifts.done[0]);
+    assert!(near(shifts.done[0].iter().sum(), 39_375.0), "{:?}", shifts.done[0]);
+    assert!(near(shifts.operating[0][0], 4.375) && near(shifts.operating[0][1], 8.75) && near(shifts.operating[0].iter().sum(), 39.375));
+    for list in [&shifts.done, &shifts.worked, &shifts.operating, &shifts.deadhead] {
+        assert!(list.iter().all(|r| r.len() == 5));
+    }
+    assert!(shifts.dug.len() == 5 && shifts.dug.iter().sum::<usize>() < 10);
+    assert!(near(r.unit_hours[0].operating, 120.0), "the whole run's, whatever it's reported by");
+    // A month given a length is said, and the usual used meanwhile.
     write(&mut s, part("periods"), &["period", "length", "to"], vec![vec!["month", "2", ""]]);
     let r = zd_commands::builtin::schedule_results(s.project(), id).unwrap().expect("run");
     assert!(r.reporting_said.as_deref().is_some_and(|w| w.contains("a month has no length")), "{:?}", r.reporting_said);
-    assert_eq!(r.periods[3].labels[0], "2027-01-30 00:00", "the default meanwhile");
+    assert_eq!((r.periods[0].what.as_str(), r.periods[0].labels[0].as_str()), ("by day", "2027-01-30"), "the usual meanwhile");
 
     let first = zd_commands::builtin::schedule_task(s.project(), id, 0).unwrap();
     assert_eq!((first.unit.as_str(), first.process.as_str(), first.why.as_str()), ("EX1", "Waste dig", "at the start"));
@@ -656,7 +667,7 @@ fn reporting_fields_are_carried_by_their_process_and_totalled_by_their_rule() {
         assert!(near(tonnes, 50_000.0) && near(ash / tonnes, 14.0), "{}: {tonnes} t at {}", p.what, ash / tonnes);
     }
     // January by hand: each coal task's share before hour 48, its tonnes and ash.
-    let months = &r.periods[0];
+    let months = r.periods.iter().find(|p| p.what == "by month").unwrap();
     assert_eq!(months.edges, [0.0, 48.0]);
     let (mut jan_t, mut jan_ash) = (0.0, 0.0);
     for t in (0..r.tasks.start.len()).filter(|t| r.tasks.process[*t] == coal) {
@@ -1806,7 +1817,7 @@ fn a_project_run_before_one_output_is_brought_up_as_it_opens() {
     assert!(matches!(output.attributes.get("unit clocks"), Some(AttrValue::Text(w)) if w.starts_with("EX1\t")));
     let r = zd_commands::builtin::schedule_results(opened.project(), base).unwrap().unwrap();
     assert_eq!(r.results.iter().map(|t| t.what.as_str()).collect::<Vec<_>>(), ["output"]);
-    let months = &r.periods[0];
+    let months = r.periods.iter().find(|p| p.what == "by month").unwrap();
     assert_eq!(months.labels, ["2027-01", "2027-02"]);
     let near = |a: f64, b: f64| (a - b).abs() <= 1e-6;
     assert!(near(months.done[0][0], 35_000.0) && near(months.done[1][0], 12_500.0) && r.by_operating_hours, "{:?}", months.done);
@@ -2224,8 +2235,9 @@ fn a_scenario_s_parts_and_its_output_are_found_by_name() {
     assert!(near(months.worked["EX1"][0], 35.0) && near(months.operating["EX1"][1], 85.0));
     assert_eq!(months.dug, [2, 8]);
     assert_eq!(named_periods(s.project(), "Base", "years").unwrap().dug, [10]);
-    assert_eq!(named_periods(s.project(), "Base", "reporting").unwrap().labels[0], "2027-01-30 00:00");
-    assert!(named_periods(s.project(), "Base", "fortnight").unwrap_err().contains("say month, quarter, year or reporting"));
+    assert_eq!(named_periods(s.project(), "Base", "daily").unwrap().labels[0], "2027-01-30");
+    assert!(named_periods(s.project(), "Base", "fortnight").unwrap_err().contains("say shift, day, week, month, quarter or year"));
+    assert_eq!(named_periods(s.project(), "Base", "shift").unwrap_err(), "Base isn't reported by shift: tick it in its reporting periods");
 
     // Each scenario's own tables and output named by the scenario and the part.
     let names: Vec<String> = scenario_table_names(s.project()).into_iter().map(|(n, _)| n).collect();

@@ -6,8 +6,8 @@
 //! finished, and why it started then. A period is cut from it when shown ([`cut`]): what each process did, each unit's
 //! hours worked and its operating hours to the schedule's end, a task split across a period's edge by its unit's
 //! operating hours either side. Both add back to the table's totals. Times are clock hours from the schedule's start
-//! (0120). Periods are months, quarters and years, or a scenario's reporting periods ([`period_edges`]), which may
-//! coarsen from shifts to years through the horizon.
+//! (0120). Periods are months, quarters and years, or any a scenario is reported by, each a list of its own
+//! ([`grain_edges`], 0154).
 
 use chrono::{Datelike, Duration, NaiveDate};
 use zd_core::{FieldRule, Table, TableColumn, TableLevel};
@@ -216,8 +216,8 @@ pub fn operating_columns(events: &[Event], clocks: &[UnitClock]) -> [TableColumn
     ]
 }
 
-/// How fine a reporting period is (decision 0130, S3; 0125, point 3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How fine a reporting period is (decision 0130, S3; 0125, point 3), finest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Grain {
     Shift,
     Day,
@@ -228,6 +228,25 @@ pub enum Grain {
 }
 
 impl Grain {
+    pub const ALL: [Grain; 6] = [Grain::Shift, Grain::Day, Grain::Week, Grain::Month, Grain::Quarter, Grain::Year];
+
+    /// As a run cut into them is called: `by day`.
+    pub fn by(self) -> &'static str {
+        match self {
+            Grain::Shift => "by shift",
+            Grain::Day => "by day",
+            Grain::Week => "by week",
+            Grain::Month => "by month",
+            Grain::Quarter => "by quarter",
+            Grain::Year => "by year",
+        }
+    }
+
+    /// Whether its periods may stop before the schedule does: a month, quarter or year runs all of it.
+    pub fn may_stop(self) -> bool {
+        matches!(self, Grain::Shift | Grain::Day | Grain::Week)
+    }
+
     /// A planner's word for it, one or many: `shift`, `days`, `Month`.
     pub fn read(word: &str) -> Option<Grain> {
         let w = word.trim().to_lowercase();
@@ -281,8 +300,26 @@ pub enum Until {
     After(u32, Grain),
 }
 
-/// A row of a scenario's reporting periods: its grain, its length (a shift's hours, else how many of the grain make one
-/// period: 2 weeks a fortnight) and how far it runs; each row runs on from the one above, the last to the end.
+impl Until {
+    /// As a table says it: `6 months`, `2027-07-01`.
+    pub fn words(self) -> String {
+        match self {
+            Until::Date(d) => d.to_string(),
+            Until::After(n, g) => format!("{n} {}{}", g.word(), if n == 1 { "" } else { "s" }),
+        }
+    }
+
+    fn hours(self, line: &Timeline) -> f64 {
+        match self {
+            Until::Date(d) => line.hours_at(d),
+            Until::After(n, g) => line.hours_at(add(line.start, n, g)),
+        }
+    }
+}
+
+/// A period a scenario is reported by (decision 0154): its grain, its length (a shift's hours, else how many of the grain
+/// make one period: 2 weeks a fortnight) and how far it runs, where that's short of the schedule's end. A run is cut
+/// into each on its own ([`grain_edges`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReportingRow {
     pub grain: Grain,
@@ -293,23 +330,29 @@ pub struct ReportingRow {
 /// The columns of a reporting periods table, in order.
 pub const REPORTING_COLUMNS: [&str; 3] = ["period", "length", "to"];
 
-/// The reporting periods a scenario has with no table of its own (0125, point 3): 12-hour shifts to six months, days
-/// to two years, months to five, years after.
+/// A period as it's first ticked: 12-hour shifts, days and weeks for the first 6 months, the rest over the whole schedule.
+pub fn usual_row(grain: Grain) -> ReportingRow {
+    ReportingRow { grain, length: if grain == Grain::Shift { 12.0 } else { 1.0 }, to: grain.may_stop().then_some(Until::After(6, Grain::Month)) }
+}
+
+/// What a scenario with no table of its own is reported by: days for the first 6 months, months and years.
 pub fn default_reporting() -> Vec<ReportingRow> {
-    vec![
-        ReportingRow { grain: Grain::Shift, length: 12.0, to: Some(Until::After(6, Grain::Month)) },
-        ReportingRow { grain: Grain::Day, length: 1.0, to: Some(Until::After(2, Grain::Year)) },
-        ReportingRow { grain: Grain::Month, length: 1.0, to: Some(Until::After(5, Grain::Year)) },
-        ReportingRow { grain: Grain::Year, length: 1.0, to: None },
-    ]
+    [Grain::Day, Grain::Month, Grain::Year].map(usual_row).to_vec()
 }
 
 /// The default rows as a table's words: period, length, to.
 pub fn default_reporting_words() -> Vec<[&'static str; 3]> {
-    vec![["shift", "12", "6 months"], ["day", "", "2 years"], ["month", "", "5 years"], ["year", "", ""]]
+    vec![["day", "", "6 months"], ["month", "", ""], ["year", "", ""]]
 }
 
-/// A reporting periods table read: a row a grain, its length and how far it runs. A row with no period is passed over.
+/// What the blender and a case's product go by unless told otherwise: months for five years, then years, as a plan that
+/// far off isn't blended a month at a time.
+pub fn months_then_years() -> Vec<ReportingRow> {
+    vec![ReportingRow { to: Some(Until::After(5, Grain::Year)), ..usual_row(Grain::Month) }, usual_row(Grain::Year)]
+}
+
+/// A reporting periods table read: a row a period it's reported by, finest first. A row with no period is passed over, and
+/// so is how far a month, quarter or year runs: each runs the whole schedule (a table from before 0154 may say).
 pub fn reporting_from_table(table: &Table) -> Result<Vec<ReportingRow>, String> {
     let period = crate::inputs::words_or_empty(table, "period");
     let length = crate::inputs::words_or_empty(table, "length");
@@ -337,13 +380,18 @@ pub fn reporting_from_table(table: &Table) -> Result<Vec<ReportingRow>, String> 
             return Err(format!("reporting periods row {row}: a length of {length} {}s isn't a whole number", grain.word()));
         }
         let to = match to[r].trim() {
+            _ if !grain.may_stop() => None,
             "" => None,
             w => Some(until(w).ok_or_else(|| format!("reporting periods row {row}: to {w:?} isn't a date like 2027-07-01 or a time after the start like 6 months"))?),
         };
+        if rows.iter().any(|x: &ReportingRow| x.grain == grain) {
+            return Err(format!("reporting periods row {row}: {} is there already, and each is there once", grain.word()));
+        }
         rows.push(ReportingRow { grain, length, to });
     }
+    rows.sort_by_key(|r| r.grain);
     if rows.is_empty() {
-        return Err("the reporting periods table has no rows: a row a grain, the last running to the end".into());
+        return Err("the reporting periods table has no rows: tick a period".into());
     }
     Ok(rows)
 }
@@ -356,20 +404,6 @@ fn until(w: &str) -> Option<Until> {
     let n: u32 = n.trim().parse().ok()?;
     let g = Grain::read(unit)?;
     (g != Grain::Shift && g != Grain::Quarter).then_some(Until::After(n, g))
-}
-
-/// A scenario's reporting periods as the blender takes them (0135): shifts, days and weeks are too short for a blend to
-/// mean much, so they're months; two rows of months running on are one, so no month is cut in two between them.
-pub fn a_month_at_the_least(rows: &[ReportingRow]) -> Vec<ReportingRow> {
-    let mut out: Vec<ReportingRow> = Vec::new();
-    for r in rows {
-        let r = if matches!(r.grain, Grain::Shift | Grain::Day | Grain::Week) { ReportingRow { grain: Grain::Month, length: 1.0, to: r.to } } else { *r };
-        match out.last_mut() {
-            Some(l) if l.grain == Grain::Month && r.grain == Grain::Month => l.to = r.to,
-            _ => out.push(r),
-        }
-    }
-    out
 }
 
 /// The periods a set of rows cuts a schedule into, from its start to its end: each period's first clock hour, its name
@@ -443,8 +477,7 @@ pub fn period_edges(rows: &[ReportingRow], line: &Timeline, end: f64) -> PeriodE
         let limit = match row.to {
             _ if last => f64::INFINITY,
             None => f64::INFINITY,
-            Some(Until::Date(d)) => line.hours_at(d),
-            Some(Until::After(n, g)) => line.hours_at(add(line.start, n, g)),
+            Some(to) => to.hours(line),
         };
         while t < limit && (t < end || out.edges.is_empty()) {
             let next = next_edge(row, line, t).min(limit);
@@ -461,6 +494,13 @@ pub fn period_edges(rows: &[ReportingRow], line: &Timeline, end: f64) -> PeriodE
         }
     }
     out
+}
+
+/// The periods one of a scenario's reporting periods cuts a schedule into: from its start to the end, or to where the row
+/// stops if that's first, the last of them whole.
+pub fn grain_edges(row: &ReportingRow, line: &Timeline, end: f64) -> PeriodEdges {
+    let stop = row.to.map_or(end, |to| to.hours(line).min(end));
+    period_edges(&[ReportingRow { to: None, ..*row }], line, stop)
 }
 
 /// A month, quarter or year from the start to the end.
@@ -794,40 +834,28 @@ mod tests {
         log.check().unwrap();
     }
 
-    /// The default reporting periods from 30 January 2027 (0125, point 3): 12-hour shifts changing at 6 am and 6 pm to
-    /// six months (the first cut short, midnight to 6 am), then days to two years, months to five, years after. On a
-    /// schedule of ten years: 362 shifts (181 days from 30 January to 30 July, two a day, and the first's 6-hour piece
-    /// before 6 am, less the last's piece after midnight), then 549 days to 30 January 2029, then 2029-01 cut short and
-    /// 35 more months to 30 January 2032, then years.
+    /// Each period a scenario is reported by is its own list over the run (0154). On ten years from 30 January 2027: 181
+    /// days to 30 July; 121 months, January 2027 cut short and January 2037 with them; 11 calendar years.
     #[test]
-    fn the_default_reporting_periods_coarsen_from_shifts_to_years() {
+    fn each_reporting_period_cuts_the_whole_run_on_its_own() {
         let line = Timeline { start: day(2027, 1, 30) };
         let end = line.hours_at(day(2037, 1, 30));
-        let p = period_edges(&default_reporting(), &line, end);
-        assert_eq!(p.labels[..3], ["2027-01-30 00:00", "2027-01-30 06:00", "2027-01-30 18:00"]);
-        assert_eq!(p.edges[..3], [0.0, 6.0, 18.0]);
-        assert_eq!(p.from[1], "2027-01-30 06:00");
-        assert_eq!(p.to[1], "2027-01-30 18:00");
-        let six_months = line.hours_at(day(2027, 7, 30));
-        let shifts = p.edges.iter().filter(|e| **e < six_months).count();
-        // 181 days of two shifts, the 6 am-6 pm and the 6 pm-6 am, plus the first piece; the last 6 pm shift of 29 July
-        // is cut at midnight by the days.
-        assert_eq!(shifts, 1 + 2 * 181);
-        let at = p.edges.iter().position(|e| *e == six_months).expect("days start at six months");
-        assert_eq!(p.labels[at], "2027-07-30");
-        assert_eq!(p.to[at], "2027-07-30");
-        let two_years = line.hours_at(day(2029, 1, 30));
-        let days = p.edges.iter().filter(|e| **e >= six_months && **e < two_years).count();
-        assert_eq!(days, (day(2029, 1, 30) - day(2027, 7, 30)).num_days() as usize);
-        let m = p.edges.iter().position(|e| *e == two_years).expect("months start at two years");
-        assert_eq!((p.labels[m].as_str(), p.from[m].as_str(), p.to[m].as_str()), ("2029-01", "2029-01-30", "2029-01-31"));
-        assert_eq!(p.labels[m + 1], "2029-02");
-        let five_years = line.hours_at(day(2032, 1, 30));
-        let y = p.edges.iter().position(|e| *e == five_years).expect("years start at five years");
-        assert_eq!(y - m, 1 + 36, "2029-01's piece, then February 2029 to January 2032");
-        assert_eq!((p.labels[y].as_str(), p.to[y].as_str()), ("2032", "2032-12-31"));
-        assert_eq!(p.labels.last().unwrap(), "2037");
-        assert!(p.edges.windows(2).all(|w| w[0] < w[1]), "edges rise");
+        let of: Vec<PeriodEdges> = default_reporting().iter().map(|r| grain_edges(r, &line, end)).collect();
+        assert_eq!(of.iter().map(|p| p.labels.len()).collect::<Vec<_>>(), [181, 121, 11]);
+        assert_eq!((of[0].labels[0].as_str(), of[0].to.last().unwrap().as_str()), ("2027-01-30", "2027-07-29"));
+        assert_eq!(of[0].ends.last(), Some(&line.hours_at(day(2027, 7, 30))));
+        assert!(of[1..].iter().all(|p| *p.ends.last().unwrap() >= end));
+        assert_eq!((of[1].from[1].as_str(), of[2].labels[10].as_str()), ("2027-02-01", "2037"));
+        // Shifts to the same day: the first 6 hours to 6 am, then two a day, the last of them whole, on to 6 am.
+        let shifts = grain_edges(&usual_row(Grain::Shift), &line, end);
+        assert_eq!(shifts.labels.len(), 1 + 2 * 181);
+        assert_eq!(shifts.labels[..3], ["2027-01-30 00:00", "2027-01-30 06:00", "2027-01-30 18:00"]);
+        assert_eq!(shifts.ends.last(), Some(&(line.hours_at(day(2027, 7, 30)) + 6.0)));
+        // A run done before they stop has none after it.
+        assert_eq!(grain_edges(&usual_row(Grain::Day), &line, 60.0).labels, ["2027-01-30", "2027-01-31", "2027-02-01"]);
+        // Months for five years then years, as the blender goes by: 2027-01 to 2032-01, cut at 30 January, then 2032 to 2037.
+        let blend = period_edges(&months_then_years(), &line, end);
+        assert_eq!((blend.labels.len(), blend.labels[61].as_str(), blend.from[61].as_str()), (61 + 6, "2032", "2032-01-30"));
     }
 
     /// A task across a shift change is split by its unit's operating hours either side, downtime taking its share: a
@@ -866,11 +894,15 @@ mod tests {
         use crate::inputs::tests::{table, text};
         let rows = |p: &[&str], l: &[&str], t: &[&str]| reporting_from_table(&table(vec![text("period", p), text("length", l), text("to", t)]));
         let got = rows(&["shifts", "Week", "month", "year"], &["8", "2", "", ""], &["3 months", "2028-01-01", "4 years", ""]).unwrap();
+        assert_eq!(got.iter().map(|r| r.grain).collect::<Vec<_>>(), [Grain::Shift, Grain::Week, Grain::Month, Grain::Year]);
+        assert_eq!(got[2].to, None, "a month runs the whole schedule, whatever an older table says");
+        assert_eq!(rows(&["year", "day"], &["", ""], &["", ""]).unwrap()[0].grain, Grain::Day, "finest first");
+        assert!(rows(&["day", "month", "days"], &["", "", ""], &["", "", ""]).unwrap_err().contains("row 3: day is there already"));
         assert_eq!(got[0], ReportingRow { grain: Grain::Shift, length: 8.0, to: Some(Until::After(3, Grain::Month)) });
         assert_eq!(got[1], ReportingRow { grain: Grain::Week, length: 2.0, to: Some(Until::Date(day(2028, 1, 1))) });
         assert_eq!(got[3].to, None);
         let words: Vec<String> = default_reporting_words().iter().map(|r| r[0].to_string()).collect();
-        assert_eq!(words, ["shift", "day", "month", "year"]);
+        assert_eq!(words, ["day", "month", "year"]);
         assert!(rows(&["shift"], &["7"], &[""]).unwrap_err().contains("doesn't fit a day"));
         assert!(rows(&["month"], &["2"], &[""]).unwrap_err().contains("has no length"));
         assert!(rows(&["fortnight"], &[""], &[""]).unwrap_err().contains("isn't shift, day"));

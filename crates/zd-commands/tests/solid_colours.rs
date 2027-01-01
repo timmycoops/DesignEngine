@@ -536,9 +536,9 @@ fn trucks_and_costs_are_on_the_coal_or_the_waste_they_moved() {
     assert_eq!(got(RunField::TrucksWanted)[..2], ["2.222", "1.25"]);
     assert_eq!(got(RunField::TruckFleet)[..2], ["793F", "793F"]);
     assert_eq!(got(RunField::TruckWait)[..2], ["0", "0"]);
-    // Dug out by hour 90 of a run from 29 January: 1 February at 18:00, in the default's shift from 06:00.
+    // Dug out by hour 90 of a run from 29 January: 1 February, in the finest of the months, quarters and years it's reported by.
     assert_eq!(got(RunField::DateDug)[0], "2027-02-01");
-    assert_eq!(got(RunField::Period)[0], "2027-02-01 06:00");
+    assert_eq!(got(RunField::Period)[0], "2027-02");
 }
 
 /// Strip 1's block 1 has 30,000 BCM and 5,000 t in each of two seams, its block 2 40,000 BCM and 10,000 t, and strip 2's block
@@ -563,6 +563,29 @@ fn coal_under_waste(hours: &str) -> (Session, ObjectId) {
     ]);
     s.run("schedule.run", json!({ "schedule": id })).unwrap();
     (s, id)
+}
+
+/// 70 blocks of 31,000 BCM at 1,000 BCM/h and an hour a day from 1 January 2027: one each 31 days, so 70 months have one. That's
+/// more than can be told apart, so it goes by quarter: the first done 1 February at 0:00, the last on day 2,170, 10 December 2032.
+#[test]
+fn reporting_periods_too_many_to_tell_apart_go_by_the_next_coarser() {
+    let mut s = session();
+    let names: Vec<String> = (1..=70).map(|n| format!("B{n:02}")).collect();
+    let t = import(&mut s, "Reserves", &format!("Strip,Block,waste (bcm)\n{}", names.iter().map(|n| format!("S1,{n},31000\n")).collect::<String>()));
+    levels(&mut s, t, &["Strip", "Block"]);
+    let processes = import(&mut s, "Processes", "process,field,order,digs\nPrestrip,waste,1,yes\n");
+    let rates = import(&mut s, "Rates", "unit,process,rate\nEX1,Prestrip,1000\n");
+    let equipment = import(&mut s, "Equipment", "unit,calendar\nEX1,Site\n");
+    let calendars = import(&mut s, "Calendars", "calendar,from,hours\nSite,2027-01-01,1\n");
+    s.run("schedule.new", json!({ "name": "Base", "table": t, "processes": processes, "rates": rates, "equipment": equipment, "calendars": calendars })).unwrap();
+    let id = named(&s, "Base");
+    let attributes: Vec<String> = names.iter().map(|n| format!("strip=S1, block={n}")).collect();
+    let made: Vec<_> = names.iter().zip(&attributes).map(|(n, a)| (n.as_str(), "Pit", 10.0, a.as_str())).collect();
+    solids(&mut s, &made);
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let by = ColourBy::Run { schedule: id, what: RunField::Period, level: String::new(), date: String::new() };
+    assert_eq!(read(&s, &by, &["B01", "B70"]), ["2027 Q1", "2032 Q4"]);
+    assert_eq!(solid_values(s.setups(), s.project(), &by).unwrap().1.said, ["Base is dug over more than 60 months, so it's coloured by quarter"]);
 }
 
 const IN_BLOCKS: [&str; 5] = ["1U waste", "1L coal", "2U coal", "3U waste", "Loose"];

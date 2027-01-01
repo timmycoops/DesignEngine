@@ -60,7 +60,7 @@ pub fn schedule_try_prices(project: &Project, id: ObjectId, by: &str, product: &
     }
     let by = match by.trim().to_lowercase() {
         b if !b.is_empty() => b,
-        _ => Some(schedule_blend_state(project, id)?.by).filter(|b| !b.is_empty()).unwrap_or_else(|| "reporting".into()),
+        _ => Some(schedule_blend_state(project, id)?.by).filter(|b| !b.is_empty()).unwrap_or_else(|| super::schedule_blend::MONTHS_THEN_YEARS.into()),
     };
     let mut w = worked(project, o, s, &by).map_err(named)?;
     let place = w.rows.iter().position(|r| same(&r.name, product.trim())).ok_or_else(|| named(format!("{product} isn't one of its products")))?;

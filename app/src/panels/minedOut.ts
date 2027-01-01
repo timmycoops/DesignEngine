@@ -4,7 +4,7 @@ import type { GroundPeriod, ObjectSummary } from '@/bridge';
 import type { PeriodKey } from './schedulePeriods';
 
 /** The kinds of period as the ground's commands name them. */
-export const GROUND_PERIOD: Record<PeriodKey, GroundPeriod> = { 'by month': 'month', 'by quarter': 'quarter', 'by year': 'year', reporting: 'reporting' };
+export const GROUND_PERIOD: Record<PeriodKey, GroundPeriod> = { 'by shift': 'shift', 'by day': 'day', 'by week': 'week', 'by month': 'month', 'by quarter': 'quarter', 'by year': 'year' };
 
 /** What a schedule may start from: surfaces, and grids of RLs (not of thicknesses or a quality). */
 export const startingSurfaces = (objects: readonly ObjectSummary[]) => objects.filter((o) => o.kind === 'surface' || (o.kind === 'grid' && o.drawn && o.attributes.role !== 'thickness'));

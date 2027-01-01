@@ -839,7 +839,7 @@ def a_scenario_is_blended():
     s.run("schedule.set", schedule=scenario, parts=parts)
     s.run("schedule.blend", schedule=scenario)
     blend = s.blend("Base")
-    assert blend["blended"] and blend["changed"] is None and blend["by"] == "reporting", blend
+    assert blend["blended"] and blend["changed"] is None and blend["by"] == "months then years", blend
     made = blend["products"]["columns"]
     assert made["Period"] == ["2027-03"] and abs(made["Tonnes"][0] - (7000 + 14000 / 38)) < 0.1, made
     assert abs(made["ash"][0] - 10) < 1e-5 and made["Why"] == ["held back by ash at most 10"], made
@@ -855,7 +855,7 @@ def a_scenario_is_blended():
     # Tried at $50 and $200 (PC3), $49 and $199 at 10 %, and nothing written.
     objects = len(s.objects())
     tried = s.try_prices("Base", "coking", [50, 200])
-    assert [t["price"] for t in tried["tries"]] == [50, 200] and tried["answer"] == "ideal" and tried["by"] == "reporting", tried
+    assert [t["price"] for t in tried["tries"]] == [50, 200] and tried["answer"] == "ideal" and tried["by"] == "months then years", tried
     assert all(abs(t["by_price"]["worth"] - (7000 + 14000 / 38) * net) < 10 for t, net in zip(tried["tries"], (49, 199))), tried
     assert len(s.objects()) == objects and s.blend("Base")["products"]["columns"] == made
     s.run("schedule.set", schedule=scenario, made_by="rank")

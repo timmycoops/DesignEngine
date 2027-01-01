@@ -2,7 +2,7 @@
 //! products, prices, plant and piles made in their tables. The project is given to it as if the case had been typed in and
 //! run, so what it makes is what the scenario's Blend page would show, by the answer that page counts.
 //!
-//! A blend is by the scenario's reporting periods and a case's figures are by month, so a period longer than a month is
+//! A blend is by months then years and a case's figures are by month, so a period longer than a month is
 //! spread evenly over its own: as the blend has it, its coal is washed evenly through it.
 
 use chrono::NaiveDate;
@@ -38,7 +38,7 @@ pub(super) fn is_blended(project: &Project, s: &Schedule) -> bool {
 
 /// What a scenario's cases read for their product, a line each as [`super::schedule_cases`] keeps them.
 pub(super) fn product_marks(project: &Project, s: &Schedule, by: &str) -> Vec<String> {
-    let mut lines: Vec<String> = own_marks(project, s, by).into_iter().map(|(o, m)| format!("{}\t{m}", o.id)).collect();
+    let mut lines: Vec<String> = own_marks(project, s).into_iter().map(|(o, m)| format!("{}\t{m}", o.id)).collect();
     lines.push(format!("blended\tby {by}, made by {}", if s.made_by.is_empty() { "rank" } else { &s.made_by }));
     lines
 }

@@ -567,8 +567,8 @@ function Timeline({ results, of, shown, visible, playing, onPlaying, pinsInto, r
   const live = useLiveGround(results, of, basis, shown && visible, say);
   const fixed = useMemo(() => {
     const origin = Date.parse(`${results.start.slice(0, 10)}T00:00:00Z`);
-    // Back and on a month at a time: the finest of months, quarters and years; the reporting periods' shifts are shown, not stepped.
-    const finest = results.periods.filter((p) => p.what !== 'reporting').reduce<(typeof results.periods)[number] | null>((best, p) => (!best || p.edges.length > best.edges.length ? p : best), null);
+    // Back and on a month at a time: months, whatever it's reported by: shifts and days are shown, not stepped.
+    const finest = results.periods.find((p) => p.what === 'by month') ?? null;
     const years = results.periods.find((p) => p.what === 'by year') ?? null;
     const byUnit: number[][] = results.units.map(() => []);
     results.tasks.unit.forEach((u, k) => byUnit[u]?.push(k));
