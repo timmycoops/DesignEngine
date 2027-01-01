@@ -190,7 +190,7 @@ export async function checkCases(viewport: Viewport, log: (line: string) => void
   await until(() => !q('[data-slot="case-number"]'));
   own = await scheduleCases(id);
   const mine = own.levers.find((l) => l.name === 'EX1 rate');
-  expect('it is a lever of that row alone, the page still Rates', mine?.low_changes[0]?.where === 'unit: EX1' && mine.high_changes[0].to === '10' && q('[data-slot="schedule-card"]')?.dataset.show === 'rates', mine);
+  expect("it is a lever of that row alone, the page still every unit's rates", mine?.low_changes[0]?.where === 'unit: EX1' && mine.high_changes[0].to === '10' && q('[data-slot="across-shown"]')?.dataset.on === 'rates', mine);
   // Anywhere else on the page the right-click is the box's own.
   const plain = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 });
   q('[data-slot="schedule-card"] h2')?.dispatchEvent(plain);

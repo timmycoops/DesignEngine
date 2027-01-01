@@ -24,7 +24,8 @@ import { CostsPage, useCosts } from './ScheduleCosts';
 import { HaulsPage, useHauls } from './ScheduleHauls';
 import { TrucksPage, useTrucks, Words } from './ScheduleTrucks';
 import { scenarioLead, stops, usedParts } from './scenarioSums';
-import { wordsOf } from './truckSums';
+import { type Said as SaidWords, wordsOf } from './truckSums';
+import { doesLead, hereLead, neverRead, pathLead, placeAt, processesLead, rowsFor } from './unitSums';
 import { CasesPage, useCases } from './ScheduleCases';
 import { ReportSheet } from './ReportSheet';
 import { CaseNumberDialog, type NumberAsk, NumberMenu } from './CaseNumber';
@@ -43,12 +44,12 @@ import { NamedRanges, type PathEdit, type PathShown, unitLines, UnitPath, usePat
 import { AcrossUnits, PitBar } from './SchedulePit';
 import { coverBars, pitLabels } from './pitPaint';
 import { nextLine } from './pathLines';
-import { fmt, listed, numbered, periodWords as monthWords, unitName } from './format';
+import { capital, fmt, listed, numbered, periodWords as monthWords, unitName } from './format';
 import { NOT_YET, useNameFills } from './ColourThis';
 import { inView } from './colourSums';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
 import { paramColumns } from './scheduleGroups';
-import { cellsNaming, freeName, INPUT_WORDS, type PartRows, paramsOnGrouping, rangedParameterCsv, RATES_SHOW_WORDS, RATES_SHOWS, type RatesShow, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess, USUAL_PERIODS } from './schedulePages';
+import { cellsNaming, freeName, INPUT_WORDS, type PartRows, paramsOnGrouping, rangedParameterCsv, RATES_SHOW_WORDS, RATES_SHOWS, type RateRow, type RatesShow, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess, USUAL_PERIODS } from './schedulePages';
 import { revisionsOf } from './objectsOnce';
 
 /** What the Tables side's schedule page was asked for with: kept for older callers, which open the Schedule side now. */
@@ -107,10 +108,13 @@ type View = 'setup' | 'results' | 'blend' | 'play';
 
 /** The picked unit's tabs under the pit (0131, decision 11). */
 type UnitTab = 'path' | 'processes' | 'specifications';
+/** What Across units sets side by side. */
+const ACROSS = ['paths', 'rates'] as const;
+const ACROSS_WORDS: Record<(typeof ACROSS)[number], string> = { paths: 'Paths', rates: 'Rates' };
 /** What the page shows (0130, S2; a ribbon tab a part, 0132): a part of the scenario, or a shared calendar or downtime. */
 type Show = Exclude<ScenarioPart, 'results' | 'blend' | 'play' | 'paths'> | InputRole;
 /** The pages that put their own groups on the ribbon (0132, P2 and P3); a shared input's page does too. */
-const PAGE_GROUPS: readonly Show[] = ['processes', 'rates', 'dumps', 'hauls', 'trucks', 'costs', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'cases'];
+const PAGE_GROUPS: readonly Show[] = ['processes', 'dumps', 'hauls', 'trucks', 'costs', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'cases'];
 
 /** Reporting's sheets (0132, decision 6), and the reports made of a run (0138, RP4). */
 type ReportingSheet = 'periods' | 'fields' | 'reports';
@@ -218,9 +222,9 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
   const focus = useSyncExternalStore(onPicked, focusNow);
   const tab: View = focus.kind === 'part' && focus.part === 'results' ? 'results' : focus.kind === 'part' && focus.part === 'blend' ? 'blend' : focus.kind === 'part' && focus.part === 'play' ? 'play' : 'setup';
   const setTab = (next: View) => focusPart(schedule.id, next === 'setup' ? lastSetupPart() : next);
-  const show: Show = focus.kind === 'input' ? focus.role : focus.part === 'results' || focus.part === 'blend' || focus.part === 'play' ? 'settings' : focus.part === 'paths' ? 'equipment' : focus.part;
-  // The old Paths part opens Equipment's Across units (decision 0132, decision 8).
-  const acrossAsked = focus.kind === 'part' && focus.part === 'paths';
+  const show: Show = focus.kind === 'input' ? focus.role : focus.part === 'results' || focus.part === 'blend' || focus.part === 'play' ? 'settings' : focus.part === 'paths' || focus.part === 'rates' ? 'equipment' : focus.part;
+  // Paths and Rates open Equipment's Across units, every unit's side by side (0132, decision 8; 0149).
+  const across = focus.kind === 'part' && (focus.part === 'paths' || focus.part === 'rates') ? focus.part : null;
   const [reach, setReach] = useState<Reach | null>(null);
   /** The solids of the reach on show. */
   const [reachIds, setReachIds] = useState<readonly string[]>([]);
@@ -245,7 +249,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
   const [hoverRow, setHoverRow] = useState<number | null>(null);
   const [pathShown, setPathShown] = useState<PathShown>('text');
   const pad = useRef<PathPadHandle | null>(null);
-  const [across, setAcross] = useState(false);
+  const [pathHead, setPathHead] = useState<HTMLElement | null>(null);
   const [pitSlot, setPitSlot] = useState<HTMLElement | null>(null);
   const [pageSlot, setPageSlot] = useState<HTMLElement | null>(null);
   const onTrucksPage = tab === 'setup' && show === 'trucks' && !quiet;
@@ -499,17 +503,14 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
   };
   const others = [...new Set([...units.filter((u) => u.name !== picked?.name).map((u) => u.name), ...units.map((u) => u.cls).filter((c) => c && !same(c, picked?.cls))])];
   const atEquipment = tab === 'setup' && show === 'equipment';
-  const acrossShown = across || acrossAsked;
+  const acrossShown = across !== null;
   const checkShown = show === 'settings' ? checkOn : checkElsewhere;
   const toggleCheck = () => {
     if (tab !== 'setup') return focusPart(view.id, 'settings');
     if (show === 'settings') setCheckOn(!checkOn);
     else setCheckElsewhere(!checkElsewhere);
   };
-  const closeAcross = () => {
-    setAcross(false);
-    if (acrossAsked) focusPart(view.id, 'equipment');
-  };
+  const closeAcross = () => focusPart(view.id, 'equipment');
   const onReporting = tab === 'setup' && (REPORTING_SHEETS as readonly string[]).includes(show);
 
   // The check and Run, at the frame's right on every page (0144).
@@ -533,7 +534,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
 
   const ribbon = (
     <>
-      {tab === 'setup' && (PAGE_GROUPS.includes(show) || focus.kind === 'input') && <span ref={setPageSlot} className="contents" data-slot="schedule-page-buttons" data-show={show} />}
+      {tab === 'setup' && (PAGE_GROUPS.includes(show) || focus.kind === 'input' || across === 'rates') && <span ref={setPageSlot} className="contents" data-slot="schedule-page-buttons" data-show={show} />}
       {atEquipment && (
         <RibbonGroup name="Units">
           <RibbonRow>
@@ -546,7 +547,7 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
             <RibbonButton icon={<UserMinus />} disabled={!picked || picked.row === undefined} onClick={() => void removeUnit()} title="Takes the picked unit out of the equipment table; rates and path lines naming it stay until removed" slot="schedule-remove-unit">
               Remove unit
             </RibbonButton>
-            <RibbonButton icon={<Grid3x3 />} pressed={acrossShown} onClick={() => (acrossShown ? closeAcross() : setAcross(true))} title="Across units: each range a row, each unit a column, the line it is on that unit's path" slot="schedule-across-units">
+            <RibbonButton icon={<Grid3x3 />} pressed={acrossShown} onClick={() => (acrossShown ? closeAcross() : focusPart(view.id, unitTab === 'processes' ? 'rates' : 'paths'))} title="Every unit side by side: the line each range is on along its path, or its rate for each process" slot="schedule-across-units">
               Across units
             </RibbonButton>
           </RibbonRow>
@@ -683,7 +684,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
           )}
           <NumberMenu page={cases.page} onAsk={setAsking} className={cn('min-h-0 min-w-0 flex-1', show === 'reports' ? 'flex overflow-hidden border-t border-border' : 'overflow-auto p-3')} data-slot="schedule-card" data-show={show}>
             {show === 'settings' && <SettingsCard view={view} say={setSaid} />}
-            {show === 'equipment' && acrossShown && (
+            {across && (
+              <span className="mb-2 flex items-center" data-slot="across-shown" data-on={across}>
+                <Choice value={across} options={ACROSS} labels={ACROSS_WORDS} onChange={(next) => focusPart(view.id, next)} label="Every unit's paths side by side, or its rates" />
+              </span>
+            )}
+            {across === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
+            {across === 'paths' && (
               <AcrossUnits
                 view={view}
                 units={units}
@@ -699,14 +706,13 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
               !acrossShown &&
               (picked ? (
                 <UnitCard key={picked.name} unit={picked} view={view} edit={edit} onRenamed={setPick} tab={unitTab} onTab={setUnitTab} lines={lines.length}>
-                  <PitBar view={view} unit={picked} edit={edit} pathRow={linePicked} hoverRow={hoverRow} paused={reach !== null} playing={quiet} ribbonSlot={pitSlot} onPathRow={setPathRow} wholeLine={pathShown === 'text'} pad={pad} labelsInto={overlayAt} />
-                  <UnitPath view={view} unit={picked} edit={edit} picked={linePicked} onPick={setPathRow} onHover={setHoverRow} naming={naming} onNaming={setNaming} shown={pathShown} onShown={setPathShown} pad={pad} cover={<CoverBars view={view} units={units} />} />
+                  <PitBar view={view} unit={picked} edit={edit} pathRow={linePicked} hoverRow={hoverRow} paused={reach !== null} playing={quiet} ribbonSlot={pitSlot} onPathRow={setPathRow} wholeLine={pathShown === 'text'} pad={pad} labelsInto={overlayAt} headSlot={setPathHead} />
+                  <UnitPath view={view} unit={picked} edit={edit} picked={linePicked} onPick={setPathRow} onHover={setHoverRow} naming={naming} onNaming={setNaming} shown={pathShown} onShown={setPathShown} pad={pad} headAt={pathHead} cover={<CoverBars view={view} units={units} />} />
                 </UnitCard>
               ) : (
                 <Empty words="No units yet: New unit makes one." />
               ))}
             {show === 'processes' && <ProcessesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
-            {show === 'rates' && <RatesPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'dumps' && <DumpsPage view={view} held={blend} dumps={dumps} edit={edit} run={{ ran, running, run }} ribbonSlot={pageSlot} />}
             {show === 'hauls' && <HaulsPage view={view} held={blend} hauls={hauls} edit={edit} run={{ ran, running, run }} ribbonSlot={pageSlot} onPit={setHaulOn} />}
             {show === 'costs' && <CostsPage view={view} held={blend} costs={costs} edit={edit} run={{ ran, running, run }} ribbonSlot={pageSlot} />}
@@ -905,6 +911,10 @@ function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: 
   const procs = view.tables.find((t) => t.part === 'processes') ?? null;
   const hours = view.unit_hours.find((h) => h.unit === unit.name)?.hours;
   const calendars = calendarNames(view);
+  const { paths } = usePathsView(view);
+  const rateRows = rates ? rateRowsOf(rates) : [];
+  const doing = processUnits(view);
+  const does = doing.map((p) => p.name).filter((p) => { const its = rowsFor(rateRows, unit, p); return its.own.length + its.cls.length > 0; });
 
   // A cell of the unit's equipment row written; its name changed in the rates and downtime naming it too.
   const setEq = async (column: string, value: string) => {
@@ -929,6 +939,8 @@ function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: 
   const whoRows = down ? rowsWhere(down, 'who', unit.name) : [];
   const inherited = down ? down.rows.filter((r) => [unit.cls, unit.calendar].some((w) => w && same(r[colIndex(down, 'who')], w))) : [];
 
+  // What the tab opens with (0149). The path's waits for the check, which works it out.
+  const lead = tab === 'processes' ? doesLead(unit, rateRows, doing) : tab === 'specifications' ? hereLead(unit, hours, eq && unit.row !== undefined ? cellOf(eq, unit.row, 'arrives') : '', eq && unit.row !== undefined ? cellOf(eq, unit.row, 'leaves') : '', shared) : paths ? pathLead(unit.name, paths, hours, does) : [];
   const TABS: readonly { id: UnitTab; title: string; tip: string }[] = [
     { id: 'path', title: `Path (${lines})`, tip: `Where ${unit.name} goes, line by line, and in what order` },
     { id: 'processes', title: 'Processes', tip: `What ${unit.name} does, and its rate an operating hour at each place` },
@@ -949,7 +961,7 @@ function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: 
         ) : (
           <span className="text-sm font-bold">{unit.name}</span>
         )}
-        <span className="ml-auto text-muted-foreground">{hours !== undefined ? `${fmt(hours, 0)} operating h in its first year` : ''}</span>
+        <span className="ml-auto" />
         <ShowReach reach={{ unit: unit.name }} label={`The blocks ${unit.name} may dig, on the pit: strong where it's first choice, pale where it digs after another unit, grey where it can't`} />
       </div>
       <div role="tablist" aria-label={`${unit.name}'s tabs`} className="flex items-stretch border-b border-border" data-slot="schedule-unit-tabs">
@@ -968,6 +980,11 @@ function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: 
           </button>
         ))}
       </div>
+      {lead.length > 0 && (
+        <p className="max-w-[82ch] text-base" data-slot="unit-opens" data-lead={wordsOf(lead)}>
+          <Words said={lead} />
+        </p>
+      )}
       {!eq && tab !== 'path' && <div className="text-muted-foreground">No equipment table: the rates' units are the fleet, each on the first calendar. Make or pick an equipment table in its Settings to give each its own.</div>}
 
       {tab === 'path' && children}
@@ -1035,12 +1052,16 @@ function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: 
 
       {tab === 'processes' && (
         <div className="flex flex-col gap-1" data-slot="schedule-unit-processes">
-          <p className="text-muted-foreground">Tick what it does. A rate is a number an operating hour, or a field of the table (a column a lookup works out a block at a time); 0 or empty it can't do the block. Where is a place in the one filter syntax (strip: 1-3; seam: L): the first row that fits a block gives its rate there. Where it goes, and in what order, is its path.</p>
           {procs && rates ? (
-            procs.rows
-              .map((r) => r[colIndex(procs, 'process')])
-              .filter(Boolean)
-              .map((p) => <ProcessRates key={p} process={p} unit={unit} rates={rates} edit={edit} view={view} />)
+            <>
+              <h3 className="flex items-center gap-3 font-semibold">
+                What it does, and how fast
+                <Tip words="Tick what it does. A rate is a number an operating hour, or a field of the table or a parameter's column read a block at a time; 0 or empty and it can't do the block. Where is a place (strip: 1-3; seam: L): the first row that fits a block gives its rate there. Where it goes, and in what order, is its path." />
+              </h3>
+              {doing.map((p) => (
+                <ProcessRates key={p.name} process={p.name} of={p.unit} unit={unit} rates={rates} edit={edit} view={view} />
+              ))}
+            </>
           ) : (
             <Empty words="Needs a processes table and a rates table." />
           )}
@@ -1050,25 +1071,61 @@ function UnitCard({ unit, view, edit, onRenamed, tab, onTab, lines, children }: 
   );
 }
 
-function ProcessRates({ process, unit, rates, edit, view }: { process: string; unit: UnitOf; rates: SetupTableView; edit: Edit; view: ScheduleSetupView }) {
-  const [ui, pi] = [colIndex(rates, 'unit'), colIndex(rates, 'process')];
-  const mine = rates.rows.map((r, i) => (same(r[ui], unit.name) && same(r[pi], process) ? i : -1)).filter((i) => i >= 0);
-  const byClass = unit.cls ? rates.rows.filter((r) => same(r[ui], unit.cls) && same(r[pi], process)) : [];
-  const on = mine.length > 0 || byClass.length > 0;
-  const tick = (yes: boolean) => {
-    if (yes) void edit.write(rates, (rows) => [...rows, rowOf(rates, { unit: unit.name, process })]);
-    else void edit.write(rates, (rows) => rows.filter((r) => !(same(r[ui], unit.name) && same(r[pi], process))));
-  };
-  const fields = view.table?.numbers.map((f) => f.name) ?? [];
+/** The rates rows as their sums read them. */
+const rateRowsOf = (t: SetupTableView): RateRow[] => t.rows.map((r) => ({ unit: cellIn(t, r, 'unit'), process: cellIn(t, r, 'process'), where: cellIn(t, r, 'where'), rate: cellIn(t, r, 'rate') }));
+/** The processes, each with the unit of the field it takes down. */
+function processUnits(view: ScheduleSetupView): { name: string; unit: string }[] {
+  const t = view.tables.find((x) => x.part === 'processes');
+  return t ? t.rows.map((r) => ({ name: cellIn(t, r, 'process'), unit: view.table?.numbers.find((f) => same(f.name, cellIn(t, r, 'field')))?.unit ?? '' })).filter((p) => p.name) : [];
+}
+
+/**
+ * A process on a unit: ticked if it does it, its own rates a place a row, then its class's, each typed in where it is. A
+ * place added goes ahead of the row read everywhere, so it's read; a row that never is says so (0149).
+ */
+function ProcessRates({ process, of, unit, rates, edit, view }: { process: string; of: string; unit: UnitOf; rates: SetupTableView; edit: Edit; view: ScheduleSetupView }) {
+  const rows = rateRowsOf(rates);
+  const its = rowsFor(rows, unit, process);
+  const on = its.own.length + its.cls.length > 0;
+  const unread = neverRead(rows, its);
+  const tick = (yes: boolean) => void edit.write(rates, (now) => (yes ? [...now, rowOf(rates, { unit: unit.name, process })] : now.filter((_, i) => !its.own.includes(i))));
+  // Its own ahead of its class's: the first row that fits is the one read.
+  const put = (fresh: string[][]) => void edit.write(rates, (now) => now.toSpliced(placeAt(rows, its), 0, ...fresh));
+  const suggest = { rate: [...(view.table?.numbers.map((f) => f.name) ?? []), ...paramColumns(view.params, true)] };
+  const nth = (i: number) => (rows[i].where.trim() ? `where ${rows[i].where.trim()}` : 'everywhere');
   return (
-    <div className={cn('mt-2 rounded-md border border-border', !on && 'bg-muted/30')} data-slot="schedule-process" data-process={process} data-on={on ? 'yes' : 'no'}>
+    <div className={cn('mt-1 rounded-md border border-border', !on && 'bg-muted/30')} data-slot="schedule-process" data-process={process} data-on={on ? 'yes' : 'no'}>
       <div className="flex items-center gap-2 px-2 py-1">
-        <Check checked={mine.length > 0} disabled={mine.length === 0 && byClass.length > 0} onChange={tick} label={`${unit.name} does ${process}`}>
+        <Check checked={on} disabled={its.own.length === 0 && its.cls.length > 0} onChange={tick} label={`${unit.name} does ${process}`}>
           <span className="font-semibold">{process}</span>
         </Check>
-        {byClass.length > 0 && <span className="text-muted-foreground">by its class {unit.cls}: {byClass.map((r) => `${cellIn(rates, r, 'rate') || '?'}${cellIn(rates, r, 'where') ? ` at ${cellIn(rates, r, 'where')}` : ''}`).join('; ')}</span>}
+        {of && <span className="text-muted-foreground">{unitName(of)} an operating hour</span>}
       </div>
-      {mine.length > 0 && <SetupGrid t={rates} rows={mine} hide={['unit', 'process']} edit={edit} fresh={() => ({ unit: unit.name, process })} addLabel="+ Place" suggest={{ rate: fields }} />}
+      {its.own.length > 0 && (
+        <div className="px-2 pb-1">
+          <SetupGrid t={rates} rows={its.own} hide={['unit', 'process']} edit={edit} onAdd={() => put([rowOf(rates, { unit: unit.name, process })])} addLabel="+ Place" suggest={suggest} />
+        </div>
+      )}
+      {its.cls.length > 0 && (
+        <div className="border-t border-border px-2 py-1" data-slot="schedule-process-class" data-class={unit.cls}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-muted-foreground">
+              {its.own.length > 0 ? 'Then its' : 'Its'} class {unit.cls}'s, for every unit of it:
+            </span>
+            {its.own.length === 0 && rates.own_rows && (
+              <PanelButton row onClick={() => put(its.cls.map((i) => rates.rows[i].map((w, j) => (j === colIndex(rates, 'unit') ? unit.name : w))))} title={`A copy of ${unit.cls}'s rates as ${unit.name}'s own, read ahead of them, so they can differ`} data-slot="schedule-process-own">
+                Set for {unit.name} alone
+              </PanelButton>
+            )}
+          </div>
+          <SetupGrid t={rates} rows={its.cls} hide={['unit', 'process']} edit={edit} addLabel="+ Place" fresh={() => ({ unit: unit.cls, process })} suggest={suggest} />
+        </div>
+      )}
+      {unread && (
+        <p className="px-2 pb-1 text-warning" data-slot="schedule-process-unread" data-rows={unread.rows.map((i) => i + 1).join()}>
+          {unread.rows.map((i) => `${capital(nth(i))}${its.cls.includes(i) ? `, ${unit.cls}'s,` : ''}`).join(' and ')} {unread.rows.length === 1 ? 'is' : 'are'} never read: the row above {unread.rows.length === 1 ? 'it' : 'them'} gives the rate everywhere.
+        </p>
+      )}
     </div>
   );
 }
@@ -1076,10 +1133,15 @@ function ProcessRates({ process, unit, rates, edit, view }: { process: string; u
 // ---- The other cards ---------------------------------------------------------------------------------------------------
 
 /** A page's table, the main thing on it, and the card beside it for the row picked and what to fix (0132, decision 3). */
-function PageSplit({ title, line, main, side }: { title: string; line: string; main: ReactNode; side: ReactNode }) {
+function PageSplit({ title, line, lead, main, side }: { title: string; line: string; /** What the page opens with (0149): its `line` is then a tip by the title. */ lead?: SaidWords; main: ReactNode; side: ReactNode }) {
   return (
     <div className="flex flex-col gap-2" data-slot="schedule-page-split">
-      <PageHead title={title} line={line} />
+      <PageHead title={title} line={lead ? '' : line} tip={lead ? line : undefined} />
+      {lead && (
+        <p className="max-w-[82ch] text-base" data-slot="page-opens" data-lead={wordsOf(lead)}>
+          <Words said={lead} />
+        </p>
+      )}
       {/* The side card beside the page, or under it when the page is narrow (the pit beside it, the check open). */}
       <div className="@container">
       <div className="flex flex-col items-stretch gap-3 @3xl:flex-row @3xl:items-start">
@@ -1154,6 +1216,8 @@ function ProcessesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; ed
     if (await edit.write(t, (rows) => [...rows, rowOf(t, { order: String(t.rows.length + 1), digs: 'no' })])) setPick(t.rows.length);
   };
   const remove = () => picked !== null && void edit.write(t, (rows) => rows.filter((_, k) => k !== picked));
+  const undone = t.rows.filter((r) => cellIn(t, r, 'process') && !/^(no|n|false|0)$/i.test(cellIn(t, r, 'on')) && doers(cellIn(t, r, 'process')).length === 0).map((r) => cellIn(t, r, 'process'));
+  const lead = processesLead(t.rows.map((r) => ({ name: cellIn(t, r, 'process'), order: cellIn(t, r, 'order'), field: cellIn(t, r, 'field'), digs: cellIn(t, r, 'digs'), on: cellIn(t, r, 'on') })), undone);
   const link = (f: string) => picked !== null && fi >= 0 && void edit.write(t, (rows) => rows.map((r, k) => (k === picked ? r.map((w, j) => (j === fi ? f : w)) : r)));
   return (
     <>
@@ -1199,6 +1263,7 @@ function ProcessesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; ed
         )}
       <PageSplit
         title="Processes"
+        lead={lead}
         line="What the scenario does to the reserves: each process takes down a number field of the table, a block whose field is zero has no task for it. Equal orders don't wait on each other; digs says a process digs its block; by blast unit makes one task a blast unit."
         main={
           <SetupGrid
@@ -1228,7 +1293,7 @@ function ProcessesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; ed
                     <span className="text-destructive">Linked to no field yet: Link field… on the ribbon.</span>
                   )}
                 </p>
-                <p data-slot="process-units">Units with a rate for it: {doers(name).join(', ') || 'none yet (Rates)'}.</p>
+                <p data-slot="process-units">Units with a rate for it: {doers(name).join(', ') || 'none yet: a unit is given one on Equipment'}.</p>
                 {capacity && (
                   <p data-slot="process-capacity">
                     First year: {fmt(capacity.work, 0)} h of work at the fastest unit, against {fmt(capacity.hours, 0)} operating h of {capacity.units.join(', ') || 'no unit'}.
