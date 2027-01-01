@@ -100,3 +100,16 @@ BCM goes: from the first period to the last and when it gets there, or its deare
 small line of the "Where the money goes" card. The cards under it are as they were.
 
 `--costs` holds the sentence to the figures worked by hand.
+
+## Equipment and Processes
+
+Each unit's processes and rates are set on the unit, as two machines dig the same process at different rates in different places (Tim,
+2027-01-01). The Rates page is gone; Across units shows every unit's rates side by side, as it does their paths. What the processes are, and their
+order on a block, stay on Processes.
+
+On the unit's Processes tab a process has the unit's own rows, then its class's. **Set for EX1 alone** copies a class's rate to the unit. The
+engine is as it was: the first row that fits a block gives its rate. So **+ Place** puts its row ahead of the one for everywhere, and a row that's
+never read is said.
+
+Each tab of a unit opens with its answer: what its path comes to against its first year, what it does and how fast, or when it's here. Processes
+opens with what they take down and in what order, and says where none is marked as digging, as the dependencies then link nothing.

@@ -70,6 +70,7 @@ export function PitBar({
   wholeLine = false,
   pad,
   labelsInto = null,
+  headSlot,
 }: {
   view: ScheduleSetupView;
   unit: PathUnit;
@@ -86,6 +87,8 @@ export function PitBar({
   pad?: RefObject<PathPadHandle | null>;
   /** Over the view, where the strips', blocks' and lines' names go (Equipment screen plan, decision 3). */
   labelsInto?: HTMLElement | null;
+  /** Where the path's own buttons go, first on the bar's row (0149). */
+  headSlot?: (at: HTMLElement | null) => void;
 }) {
   const { viewportNow, selection, summary, select } = useWorkspace();
   const [shown, setShown] = useState<PitShown>('lines');
@@ -278,6 +281,7 @@ export function PitBar({
   return (
     <div className="mb-2 flex flex-col gap-1.5" data-slot="pit-bar" data-shown={shown} data-editing={editing ? 'yes' : 'no'} data-painted={painted} data-process={map.value?.process ?? ''} data-up-to={upTo ?? ''}>
       <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-2 py-1">
+        {headSlot && <span ref={headSlot} className="flex flex-wrap items-center gap-x-3 gap-y-1" data-slot="pit-bar-head" />}
         <span className="font-semibold">On the pit</span>
         <span data-slot="pit-shown">
           <Choice value={shown} options={SHOWN} labels={SHOWN_WORDS} onChange={(v) => (setShown(v), setUpTo(null))} label={SHOWN_TIPS[shown]} />
@@ -305,10 +309,10 @@ export function PitBar({
             {upTo !== null ? 'Stop' : 'Play'}
           </PanelButton>
         )}
-        <span className="min-w-0 flex-1 truncate text-muted-foreground" title={said} data-slot="pit-said">
-          {said}
-          {shown === 'lines' && !editing && wholeLine && ` · grey: not on ${unit.name}'s path · dotted: nothing to dig`}
-        </span>
+      </div>
+      <div className="truncate px-1 text-muted-foreground" title={said} data-slot="pit-said">
+        {said}
+        {shown === 'lines' && !editing && wholeLine && ` · grey: not on ${unit.name}'s path · dotted: nothing to dig`}
       </div>
       {!editing && putting && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-selection/40 px-2 py-1" data-slot="pit-put" data-picked={pickedSolids.length}>

@@ -6,8 +6,9 @@
 import { startCompletion } from '@codemirror/autocomplete';
 import type { EditorView } from '@codemirror/view';
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { type LineFieldsView, type PathLineView, type PathsView, type RangeView, scheduleLineFields, schedulePathWords, type PathWordsView, type ScheduleSetupView, type SetupTableView } from '@/bridge';
-import { Card, Check, Choice, PanelButton, TextButton } from '@/design-system/kit';
+import { Card, Check, Choice, PanelButton, TextButton, Tip } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
 import { fmt, timeWords } from './format';
@@ -189,6 +190,7 @@ export function PathPad({
   onHover,
   onTable,
   shownAs: choice,
+  headAt = null,
   handle,
 }: {
   view: ScheduleSetupView;
@@ -208,11 +210,13 @@ export function PathPad({
   onTable: () => void;
   /** The choice of text or table, at the head of the pad. */
   shownAs?: ReactNode;
+  /** Where the pad's head goes: the pit bar's row (0149), or over the text with none. */
+  headAt?: HTMLElement | null;
   handle?: RefObject<PathPadHandle | null>;
 }) {
   const ctx = usePathCtx(view, unit, ranges);
   if (!ctx) return <div className="text-muted-foreground">Reading {view.table?.name ?? 'the table'}…</div>;
-  return <Pad key={`${view.id}|${unit.name}`} {...{ view, unit, edit, t, lines, byClass, paths, why, picked, onPick, onHover, onTable, shownAs: choice, handle, ctx }} />;
+  return <Pad key={`${view.id}|${unit.name}`} {...{ view, unit, edit, t, lines, byClass, paths, why, picked, onPick, onHover, onTable, shownAs: choice, headAt, handle, ctx }} />;
 }
 
 function Pad({
@@ -229,6 +233,7 @@ function Pad({
   onHover,
   onTable,
   shownAs: choice,
+  headAt = null,
   handle,
   ctx,
 }: {
@@ -246,6 +251,8 @@ function Pad({
   onTable: () => void;
   /** The choice of text or table, at the head of the pad. */
   shownAs?: ReactNode;
+  /** Where the pad's head goes: the pit bar's row (0149), or over the text with none. */
+  headAt?: HTMLElement | null;
   handle?: RefObject<PathPadHandle | null>;
   ctx: TextCtx;
 }) {
@@ -583,32 +590,32 @@ function Pad({
 
   const classText = useMemo(() => (byClass.length ? rowsToText(readRows(t, byClass).rows, ctx) : ''), [t, byClass, ctx]);
   const pathLines = read.lines.filter((l) => l.kind === 'path').length;
+  const head = (
+    <>
+      {choice}
+      <Tip words={`Read top to bottom. A line says where: ${ctx.slash.join(' / ')}${ctx.top?.length ? `, in ${ctx.top.join(', ')}` : ''}. The first line to name a task has it.`} />
+      <span data-slot="path-pad-side-pick" data-side={side}>
+        <Choice value={side} options={SIDES} labels={SIDE_WORDS} onChange={showSide} label="What's beside the text" />
+      </span>
+      <PanelButton onClick={showExamples} aria-pressed={!!examples} title="Paths to start from, in this table's own words" data-slot="path-pad-examples">
+        Examples
+      </PanelButton>
+      <Check
+        checked={run}
+        onChange={(on) => {
+          runEach = on;
+          setRun(on);
+        }}
+        label="Run after each change"
+        title="Runs the schedule again after each pause in typing that writes the path"
+      >
+        <span>Run after each change</span>
+      </Check>
+    </>
+  );
   return (
     <div className="flex flex-col gap-2" data-slot="path-pad" data-state={state} data-errors={read.errors} data-lines={pathLines} data-line={at.row + 1}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-        {choice}
-        <span className="min-w-0 flex-1">
-          Read top to bottom. A line says where: <code className="font-mono text-foreground">{ctx.slash.join(' / ')}</code>
-          {ctx.top?.length ? `, in ${ctx.top.join(', ')}` : ''}. The first line to name a task has it.
-        </span>
-        <span data-slot="path-pad-side-pick" data-side={side}>
-          <Choice value={side} options={SIDES} labels={SIDE_WORDS} onChange={showSide} label="What's beside the text" />
-        </span>
-        <PanelButton onClick={showExamples} aria-pressed={!!examples} title="Paths to start from, in this table's own words" data-slot="path-pad-examples">
-          Examples
-        </PanelButton>
-        <Check
-          checked={run}
-          onChange={(on) => {
-            runEach = on;
-            setRun(on);
-          }}
-          label="Run after each change"
-          title="Runs the schedule again after each pause in typing that writes the path"
-        >
-          <span>Run after each change</span>
-        </Check>
-      </div>
+      {headAt ? createPortal(head, headAt) : <div className="flex flex-wrap items-center gap-x-3 gap-y-1">{head}</div>}
       {examples && (
         <Card tight slot="path-pad-example-list" bodyClassName="flex flex-col gap-1.5">
           <span className="text-muted-foreground">One click puts it in place of {unit.name}'s path. Ctrl+Z puts yours back.</span>

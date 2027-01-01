@@ -269,7 +269,7 @@ export async function checkHauls(viewport: Viewport, log: (line: string) => void
   setValue(q<HTMLSelectElement>('[data-slot="hauls-unit"]') as HTMLSelectElement, 'EX1', 'change');
   expect('a typed time says its row, and what the roads would make it', await until(() => /^Its 20\.0 minutes are typed, on row 1 of the cycle times\. By the roads it would be /.test(q('[data-slot="hauls-typed"]')?.textContent ?? '')), q('[data-slot="hauls-route"]')?.textContent);
   await picture('hauls-7-typed');
-  q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="rates"]')?.click();
+  q<HTMLButtonElement>('[data-slot="scenario-tab"][data-part="processes"]')?.click();
   expect('another page takes the way off the pit', await until(() => viewport.routePoints === 0 && !q('[data-slot="schedule-stage"]')));
 
   if (failed.length) results.failed = failed;

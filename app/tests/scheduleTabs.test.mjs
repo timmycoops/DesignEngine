@@ -9,14 +9,14 @@ const line = (part, ok, refuses = true, title = part) => ({ part, ok, refuses, t
 test('a tab a part, in the order the ribbon shows them', () => {
   assert.deepEqual(
     SCHEDULE_TABS.map((t) => t.id),
-    ['scenario', 'processes', 'equipment', 'rates', 'dependencies', 'groups', 'dumps', 'hauls', 'trucks', 'play', 'output', 'costs', 'blend', 'cases', 'reporting'],
+    ['scenario', 'processes', 'equipment', 'dependencies', 'groups', 'dumps', 'hauls', 'trucks', 'play', 'output', 'costs', 'blend', 'cases', 'reporting'],
   );
 });
 
 test('the pages in four groups, as agreed (0144)', () => {
   const words = Object.fromEntries(SCHEDULE_GROUPS.map((g) => [g.words, SCHEDULE_TABS.filter((t) => t.group === g.id).map((t) => t.words).join()]));
   assert.deepEqual(words, {
-    'Set up': 'Scenario,Processes,Equipment,Rates,Dependencies,Groups',
+    'Set up': 'Scenario,Processes,Equipment,Dependencies,Groups',
     Haulage: 'Dumps,Hauls,Trucks',
     Results: 'Play,Output,Costs,Blend',
     Decide: 'Cases,Reports',
@@ -41,13 +41,14 @@ test('a group opens its page last shown, else its first, and stays in front whil
 
 test("a group's mark: how many are to fix on its pages, and only that", () => {
   const page = (words, mark, said) => ({ words, mark: { mark, words: said, tip: `${words} tip` } });
-  assert.deepEqual(groupMark([page('Rates', 'fix', '2'), page('Blend', 'fix', '!'), page('Groups', 'ok', '✓')]), { mark: 'fix', words: '3', tip: 'Rates: Rates tip\nBlend: Blend tip' });
+  assert.deepEqual(groupMark([page('Equipment', 'fix', '2'), page('Blend', 'fix', '!'), page('Groups', 'ok', '✓')]), { mark: 'fix', words: '3', tip: 'Equipment: Equipment tip\nBlend: Blend tip' });
   assert.equal(groupMark([page('Output', 'note', 'old'), page('Play', '', '')]).words, '');
 });
 
 test('each part shows on its tab: Paths on Equipment, the periods and fields on Reporting', () => {
   assert.equal(tabOfPart('settings'), 'scenario');
   assert.equal(tabOfPart('paths'), 'equipment');
+  assert.equal(tabOfPart('rates'), 'equipment');
   assert.equal(tabOfPart('equipment'), 'equipment');
   assert.equal(tabOfPart('periods'), 'reporting');
   assert.equal(tabOfPart('fields'), 'reporting');
@@ -66,11 +67,12 @@ test('Reporting opens the sheet last shown; every other tab its first part', () 
 
 test("the check's marks: how many to fix, a note, a tick, nothing where the check says nothing", () => {
   const lines = [line('rates', false), line('rates', false), line('calendars', true), line('table', true), line('paths', false, false), line('equipment', true)];
-  assert.deepEqual(tabMark('rates', lines, null, false), { mark: 'fix', words: '2', tip: 'rates: rates said\nrates: rates said' });
+  // Equipment holds the rates (0149), so what's wrong with them is to fix there, ahead of a path's note.
+  assert.deepEqual(tabMark('equipment', lines, null, false), { mark: 'fix', words: '2', tip: 'rates: rates said\nrates: rates said' });
   // The inputs and the table count on Scenario.
   assert.equal(tabMark('scenario', lines, null, false).mark, 'ok');
   // A path line that doesn't stop a run notes Equipment, which holds the paths.
-  assert.deepEqual(tabMark('equipment', lines, null, false), { mark: 'note', words: '!', tip: 'paths: paths said' });
+  assert.deepEqual(tabMark('equipment', lines.slice(2), null, false), { mark: 'note', words: '!', tip: 'paths: paths said' });
   assert.deepEqual(tabMark('processes', lines, null, false), { mark: '', words: '', tip: '' });
   assert.deepEqual(tabMark('play', lines, null, true), { mark: '', words: '', tip: '' });
 });

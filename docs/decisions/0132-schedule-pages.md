@@ -30,7 +30,8 @@ reports, their buttons split between the ribbon and the cards.
    the timeline under it and the reports beside it, and beside a part's page while a row or a unit is shown on the pit
    (a rates row's Show). The reports follow the date on Play. Run from Play keeps playing; from another page it opens
    the output.
-5. **Rates a page of its own**, as well as the unit's Processes tab on Equipment, which stays a shortcut to the same rows.
+5. (Changed 2027-01-01, 0149: no Rates page; each unit's rates are on the unit, and side by side under Across units.)
+   **Rates a page of its own**, as well as the unit's Processes tab on Equipment, which stays a shortcut to the same rows.
    It shows as a grid of units and classes by processes, or a list by unit or by process, with the rows to fix beside.
 6. **Reporting one page**, with Reporting periods and Reporting fields as its two sheets.
 7. **The tree keeps the scenarios and the shared inputs.** A scenario's parts leave the tree for the tabs; a scenario

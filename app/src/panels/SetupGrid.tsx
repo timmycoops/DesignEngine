@@ -87,6 +87,7 @@ export function SetupGrid({
   edit,
   fresh,
   addLabel,
+  onAdd,
   extra,
   choices = {},
   suggest = {},
@@ -109,6 +110,8 @@ export function SetupGrid({
   edit: Pick<PathEdit, 'write'>;
   fresh?: () => Record<string, string>;
   addLabel: string;
+  /** A row put in some other way than last in the table. */
+  onAdd?: () => void;
   extra?: Extra;
   choices?: Record<string, string[]>;
   suggest?: Record<string, string[]>;
@@ -120,7 +123,7 @@ export function SetupGrid({
   const listId = useMemo(() => `suggest-${Math.random().toString(36).slice(2)}`, []);
   const set = (row: number, col: number, value: string) => onCell?.(row, t.columns[col].name, value) || void edit.write(t, (rows) => rows.map((r, k) => (k === row ? r.map((w, j) => (j === col ? value : w)) : r)));
   const remove = (row: number) => (onRemove ? onRemove(row) : void edit.write(t, (rows) => rows.filter((_, k) => k !== row)));
-  const add = () => void edit.write(t, (rows) => [...rows, rowOf(t, fresh?.() ?? {})]);
+  const add = () => (onAdd ? onAdd() : void edit.write(t, (rows) => [...rows, rowOf(t, fresh?.() ?? {})]));
   return (
     <div className="mt-1 overflow-x-auto" data-slot="setup-grid" data-part={t.part} data-rows={rows.length}>
       <table className="w-full text-xs">

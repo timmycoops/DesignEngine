@@ -34,7 +34,8 @@ const tell = () => {
 
 /**
  * The parts of a scenario, each shown on its tab's page (0130, S2; reporting periods and fields and the output, S4; the
- * play, decision 0132). Paths has no tab of its own since 0132: it opens Equipment's Across units.
+ * play, decision 0132). Paths and rates have no tab of their own (0132; 0149): each
+ * opens Equipment's Across units, every unit's side by side.
  */
 export type ScenarioPart = 'settings' | 'processes' | 'equipment' | 'rates' | 'dumps' | 'hauls' | 'trucks' | 'costs' | 'paths' | 'dependencies' | 'groups' | 'periods' | 'fields' | 'reports' | 'results' | 'cases' | 'blend' | 'play';
 export const SCENARIO_PARTS: readonly ScenarioPart[] = ['settings', 'processes', 'equipment', 'rates', 'dumps', 'hauls', 'trucks', 'costs', 'paths', 'dependencies', 'groups', 'periods', 'fields', 'reports', 'results', 'cases', 'blend', 'play'];
@@ -73,14 +74,14 @@ export const SCHEDULE_GROUPS: readonly { id: ScheduleGroup; words: string; tip: 
 
 /**
  * The Schedule side's pages (decision 0132, decision 1), in their groups (0144): a page a part, each with its own groups
- * of tools on the row. Reports holds the periods, the fields and the reports (0138) as sheets; Equipment holds the paths.
+ * of tools on the row. Reports holds the periods, the fields and the reports (0138) as sheets; Equipment holds the paths and
+ * the rates, a unit's own on the unit (0149; Tim, 1 January 2027).
  */
-export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'rates' | 'dumps' | 'hauls' | 'trucks' | 'costs' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'cases' | 'blend' | 'play';
+export type ScheduleTab = 'scenario' | 'processes' | 'equipment' | 'dumps' | 'hauls' | 'trucks' | 'costs' | 'dependencies' | 'groups' | 'reporting' | 'output' | 'cases' | 'blend' | 'play';
 export const SCHEDULE_TABS: readonly { id: ScheduleTab; group: ScheduleGroup; words: string; parts: readonly ScenarioPart[]; tip: string }[] = [
   { id: 'scenario', group: 'setup', words: 'Scenario', parts: ['settings'], tip: 'What the scenario reads (its table, calendars, downtime, parameters, surface), when it starts, and the check before Run' },
   { id: 'processes', group: 'setup', words: 'Processes', parts: ['processes'], tip: 'What it does to the reserves: each process linked to the field it takes down' },
-  { id: 'equipment', group: 'setup', words: 'Equipment', parts: ['equipment', 'paths'], tip: 'The units by class, each unit\'s path as numbered lines on the pit from above, its processes and specifications' },
-  { id: 'rates', group: 'setup', words: 'Rates', parts: ['rates'], tip: 'How fast each unit or class does each process, an operating hour' },
+  { id: 'equipment', group: 'setup', words: 'Equipment', parts: ['equipment', 'paths', 'rates'], tip: 'The units by class: each unit\'s path on the pit from above, what it does and how fast, and when it\'s here' },
   { id: 'dependencies', group: 'setup', words: 'Dependencies', parts: ['dependencies'], tip: 'The rules that release a task' },
   { id: 'groups', group: 'setup', words: 'Groups', parts: ['groups'], tip: 'Blocks gathered for rules and parameters' },
   { id: 'dumps', group: 'haulage', words: 'Dumps', parts: ['dumps'], tip: 'Where the waste goes, what opens each dump, the room there was month by month, and why a dump wasn\'t used' },

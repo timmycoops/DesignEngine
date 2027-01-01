@@ -5,8 +5,9 @@
 // above, the table's named ranges under it. Every edit is one revision of the Paths table, one undo.
 import { ArrowDown, ArrowUp, Copy, GripVertical, Scissors, X } from 'lucide-react';
 import { type DragEvent, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { type PathLineView, type PathsView, type RangeView, schedulePaths, type ScheduleSetupView, type SetupTableView, tableRanges } from '@/bridge';
-import { CellInput, Check, Choice, IconButton, PanelButton, type Said, Select, TextButton, TextInput } from '@/design-system/kit';
+import { CellInput, Check, Choice, IconButton, PanelButton, type Said, Select, TextButton, TextInput, Tip } from '@/design-system/kit';
 import { cn } from 'cn';
 import { focusPart } from '@/workspace/scheduleSide';
 import { fmt, numbered } from './format';
@@ -107,7 +108,7 @@ interface UnitPathProps {
 }
 
 /** A unit's Path tab under the pit bar: its path as text or as its table, then what the paths cover. */
-export function UnitPath({ cover, shown, onShown, pad, ...props }: UnitPathProps & { cover?: ReactNode; shown: PathShown; onShown: (shown: PathShown) => void; pad?: RefObject<PathPadHandle | null> }) {
+export function UnitPath({ cover, shown, onShown, pad, headAt = null, ...props }: UnitPathProps & { cover?: ReactNode; shown: PathShown; onShown: (shown: PathShown) => void; pad?: RefObject<PathPadHandle | null>; /** The pit bar's row, where the path's own buttons go beside it (0149). */ headAt?: HTMLElement | null }) {
   const { view, unit, edit, picked, onPick, onHover, naming, onNaming } = props;
   const t = view.tables.find((x) => x.part === 'paths') ?? null;
   const { paths, why } = usePathsView(view);
@@ -122,7 +123,7 @@ export function UnitPath({ cover, shown, onShown, pad, ...props }: UnitPathProps
   );
   return (
     <div className="flex flex-col gap-2" data-slot="unit-path-tab" data-shown={shown} data-unit={unit.name}>
-      {shown === 'table' && choice}
+      {shown === 'table' && (headAt ? createPortal(choice, headAt) : choice)}
       {shown === 'text' && naming !== null && (
         <span className="flex items-center gap-2" data-slot="path-pad-naming">
           <span className="text-muted-foreground">Save the line as a named range:</span>
@@ -136,7 +137,7 @@ export function UnitPath({ cover, shown, onShown, pad, ...props }: UnitPathProps
         </span>
       )}
       {shown === 'text' ? (
-        <PathPad view={view} unit={unit} edit={edit} table={t} lines={lines} byClass={byClass} ranges={ranges} paths={paths} why={why} picked={picked} onPick={onPick} onHover={onHover} onTable={() => onShown('table')} shownAs={choice} handle={pad} />
+        <PathPad view={view} unit={unit} edit={edit} table={t} lines={lines} byClass={byClass} ranges={ranges} paths={paths} why={why} picked={picked} onPick={onPick} onHover={onHover} onTable={() => onShown('table')} shownAs={choice} headAt={headAt} handle={pad} />
       ) : (
         <PathTable {...props} t={t} paths={paths} why={why} ranges={ranges ?? NO_RANGES} />
       )}
@@ -585,7 +586,8 @@ export function NamedRanges({ view, unit, edit }: { view: ScheduleSetupView; uni
   const ranges = useRanges(view);
   const t = view.tables.find((x) => x.part === 'paths') ?? null;
   const lines = unitLines(t, unit.name);
-  if (!view.table) return null;
+  // Shown once there's one: a line is saved as one from the ribbon (0149).
+  if (!view.table || ranges.length === 0) return null;
   const usersOf = (r: RangeView) => {
     if (!t) return [];
     const levels = view.table?.levels ?? [];
@@ -606,27 +608,24 @@ export function NamedRanges({ view, unit, edit }: { view: ScheduleSetupView; uni
   };
   return (
     <section className="flex flex-col gap-1 border-t border-border pt-2" data-slot="unit-path-ranges" data-ranges={ranges.length}>
-      <h3 className="px-2 font-semibold">Named ranges</h3>
-      <p className="px-2 text-xs text-muted-foreground">A saved range of reserves records several paths share. It keeps the rule, not a list, so it follows the table: change it once and every path naming it follows. Save a line as one from its Named range cell.</p>
-      {ranges.length === 0 ? (
-        <div className="px-2 text-muted-foreground">None on {view.table.name} yet.</div>
-      ) : (
-        ranges.map((r) => {
-          const users = usersOf(r);
-          return (
-            <div key={r.id} className="flex flex-col gap-0.5 rounded-md border border-border px-2 py-1" data-slot="unit-path-range-item" data-range={r.name}>
-              <span className="font-semibold">{r.name}</span>
-              <span className="text-xs text-muted-foreground">{r.said}</span>
-              <span className="text-xs text-muted-foreground">{users.length ? `Used by ${users.join(', ')}` : 'Not used by a path yet'}</span>
-              <span>
-                <TextButton disabled={!t} onClick={() => add(r)} title={`A line naming ${r.name}, last on ${unit.name}'s path`} data-slot="unit-path-range-add">
-                  Add to {unit.name}
-                </TextButton>
-              </span>
-            </div>
-          );
-        })
-      )}
+      <h3 className="flex items-center gap-3 px-2 font-semibold">
+        Named ranges <Tip words="A saved range of reserves records several paths share. It keeps the rule, not a list, so change it once and every path naming it follows. Save as a range on the ribbon saves the picked line as one." />
+      </h3>
+      {ranges.map((r) => {
+        const users = usersOf(r);
+        return (
+          <div key={r.id} className="flex flex-col gap-0.5 rounded-md border border-border px-2 py-1" data-slot="unit-path-range-item" data-range={r.name}>
+            <span className="font-semibold">{r.name}</span>
+            <span className="text-xs text-muted-foreground">{r.said}</span>
+            <span className="text-xs text-muted-foreground">{users.length ? `Used by ${users.join(', ')}` : 'Not used by a path yet'}</span>
+            <span>
+              <TextButton disabled={!t} onClick={() => add(r)} title={`A line naming ${r.name}, last on ${unit.name}'s path`} data-slot="unit-path-range-add">
+                Add to {unit.name}
+              </TextButton>
+            </span>
+          </div>
+        );
+      })}
     </section>
   );
 }
