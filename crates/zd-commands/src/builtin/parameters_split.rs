@@ -379,14 +379,14 @@ impl Command for SplitParameters {
         let mut changes: Vec<Change> = Vec::new();
         let mut new_ids: Vec<ObjectId> = Vec::new();
         for (i, ((id, body), s)) in made.iter().zip(parts).enumerate() {
-            let body = Some(Body::ParameterTable(Arc::new(body.clone())));
+            let body = Body::ParameterTable(Arc::new(body.clone()));
             let name = s.name.trim().to_string();
             if i == keeps {
-                changes.push(Change::Revise { id: *id, base: object.revision, name: Some(name), layer: None, attributes: Some(plain.clone()), body });
+                changes.push(Change::Revise { id: *id, base: object.revision, name: Some(name), layer: None, attributes: Some(plain.clone()), body: Some(body) });
             } else {
                 let mut attributes: Attributes = plain.iter().filter(|(k, _)| *k != COPIED_FROM).map(|(k, v)| (k.to_string(), v.clone())).collect();
                 attributes.insert(SPLIT_FROM.into(), AttrValue::Text(object.id.to_string()));
-                changes.push(Change::CreateAs { id: *id, name, layer: layer.clone(), attributes, body: body.expect("made above") });
+                changes.push(Change::CreateAs { id: *id, name, layer: layer.clone(), attributes, body });
                 new_ids.push(*id);
             }
         }

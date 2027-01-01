@@ -1416,7 +1416,7 @@ pub fn leaves_in_words(table: &Table, levels: &[String], strip: usize, block: us
     // Each block with a leaf picked: its horizons picked, and whether that's all of them, in the table's order.
     let mut at: HashMap<Vec<String>, usize> = HashMap::new();
     let mut blocks: Vec<(Vec<String>, Vec<Vec<String>>, bool)> = Vec::new();
-    let mut under: Vec<Vec<(Vec<String>, bool)>> = Vec::new();
+    let mut under: Vec<Vec<Under>> = Vec::new();
     let mut want = vec![false; table.rows()];
     let keys: Vec<Vec<String>> = (0..table.rows()).map(|r| lower(&mut words.iter().map(|w| w[r].as_str()))).collect();
     let has: BTreeSet<Vec<String>> = wanted.keys().map(|k| k[..=block].to_vec()).collect();
@@ -1483,14 +1483,17 @@ pub fn leaves_in_words(table: &Table, levels: &[String], strip: usize, block: us
     Ok(out)
 }
 
+/// A leaf's words below its block, and whether it's picked.
+type Under = (Vec<String>, bool);
+
 /// The picked leaves under a block in the fewest words: nothing more said where all are, else each word of the next level
 /// that holds one, those alike below it listed together.
-fn parts_in_words(levels: &[String], leaves: &[&(Vec<String>, bool)]) -> Vec<String> {
+fn parts_in_words(levels: &[String], leaves: &[&Under]) -> Vec<String> {
     if levels.is_empty() || leaves.iter().all(|l| l.1) {
         return vec![String::new()];
     }
     let depth = leaves[0].0.len() - levels.len();
-    let mut children: Vec<(&str, Vec<&(Vec<String>, bool)>)> = Vec::new();
+    let mut children: Vec<(&str, Vec<&Under>)> = Vec::new();
     for &l in leaves {
         let word = l.0[depth].as_str();
         match children.iter_mut().find(|c| c.0.trim().eq_ignore_ascii_case(word.trim())) {
