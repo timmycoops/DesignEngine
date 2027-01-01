@@ -9,6 +9,7 @@ import { CaseSetup } from './CaseSetup';
 import { FieldsDialog } from './FieldsDialog';
 import { LevelsDialog } from './LevelsDialog';
 import { Parameters, paramsAskOpen, takeParamsAsk } from './ParametersPanel';
+import { MeasuresSheet } from './MeasuresSheet';
 import { PlantSheet } from './PlantSheet';
 import { SchemaSheet } from './SchemaSheet';
 import { DataflowSteps, ParameterValues } from './SheetLists';
@@ -21,7 +22,7 @@ type Table = { id: string; name: string };
 
 /**
  * The sheet docked on the right of a table (Table screen plan, decision 7): Levels, Fields, Parameters, Dataflow or
- * Inputs, Checks or Ready for a schedule, and Analyse's Saved views, Ranges, Report and Compare with… (decision 10), never
+ * Inputs, Checks or Ready for a schedule, and Analyse's Saved views, Ranges, Measures, Report and Compare with… (decision 10), never
  * a dialog in front of the table. One at a time, the table still in
  * sight and still picked; its left edge dragged to widen it. Which one is open and how wide is kept with the project.
  */
@@ -118,6 +119,8 @@ function SheetBody({ table, sheet, ask, onRun, running, stale }: { table: Table;
           <RangesView table={table} />
         </KitSheet>
       );
+    case 'measures':
+      return <MeasuresSheet table={table} onClose={close} />;
     case 'report':
       return <ReportSheet table={table} onClose={close} />;
     case 'compare':

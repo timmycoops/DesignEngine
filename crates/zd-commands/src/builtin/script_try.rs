@@ -64,6 +64,7 @@ fn calculated(project: &Project, table: &zd_core::Table, b: &BriefFor) -> Result
         scripts: Vec::new(),
         lookups: Vec::new(),
         lookup_names: Vec::new(),
+        measure: false,
     };
     let mut column = crate::table_calc::bound(project, &typed)?;
     column.words = crate::table_calc::check(table, &column, project).gives_words.unwrap_or(false);

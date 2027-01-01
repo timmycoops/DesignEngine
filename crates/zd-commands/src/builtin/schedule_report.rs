@@ -28,6 +28,7 @@ use super::schedule_report_gantt::{PictureAt, ReportGantt, gantt_of, pictures_of
 use super::schedule_report_rows::{ReportRows, ReportSection, reports_from_table};
 use super::schedule_results::{RunCut, RunRead, output_of, reporting_rows, run_read};
 use super::schedule_setup::{checked_as_is, checked_plan, part_of};
+use crate::table_measures::{MeasureDug, has_measures, on_a_run};
 use super::solid_colours::{NamesAsked, Settled, name_colours};
 
 /// The most pits a report has rows for: a table whose top level has more names than this isn't laid out by pit.
@@ -51,6 +52,8 @@ pub enum RowMade {
     Weighted { by: String },
     /// Its own in each period, with no total that means anything.
     Alone,
+    /// One of the scheduled table's measures (0156): its formula on each period's totals, and on the whole run's.
+    Measured,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -94,7 +97,7 @@ pub struct LeftOut {
 /// A figure the top of a report says, and the row of its physicals it's the total of.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Headline {
-    pub what: &'static str,
+    pub what: String,
     pub row: String,
 }
 
@@ -193,7 +196,7 @@ pub struct ScheduleReportView {
     pub changed: Vec<RunChange>,
     /// What a reader should know of the figures: a blend that's out of date, a field that can't be read.
     pub said: Vec<String>,
-    /// Waste, coal, strip ratio, product and yield, those it has.
+    /// Waste, coal, the table's measures (the strip ratio where it has none), product and yield, those it has.
     pub headline: Vec<Headline>,
     pub physicals: ReportSheet,
     /// The same by month, for charts, which need periods of one length, and by year.
@@ -364,7 +367,7 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
     let end = product.as_ref().map_or(run.end_hour, |p| p.until().max(run.end_hour));
     let (reporting, reporting_said) = reporting_rows(project, id);
     let kinds = Kinds::of(project, s, &run, &mut said);
-    let sheets = Sheets { run: &run, kinds: &kinds, product: product.as_ref(), line, year: report.year };
+    let sheets = Sheets { run: &run, kinds: &kinds, product: product.as_ref(), line, year: report.year, measured: has_measures(project, id) };
     let by = |by: ReportBy| report_edges(by, report.year, &reporting, &line, end);
     if let Some(grain) = report.by.short() {
         said.extend(reporting_said.map(|e| format!("{e}; the usual reporting periods are used")));
@@ -375,13 +378,24 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
 
     let edges = by(report.by);
     let cut = run.cut_into(&edges.edges);
-    let physicals = sheets.physicals(&edges, &cut);
-    let of = |by: ReportBy, p: PeriodEdges| if by == report.by { physicals.clone() } else { sheets.physicals(&p, &run.cut_into(&p.edges)) };
-    let (by_month, by_year) = (of(ReportBy::Months, by(ReportBy::Months)), of(ReportBy::Years, by(ReportBy::Years)));
     let pits_by = pits_by(&run.levels);
     let places = Places::of(&run, &kinds);
+    // Its table's measures, on what was dug in each period, then at each pit.
+    let named = places.as_ref().map_or(&[][..], |p| &p.names);
+    let level = run.levels.get(pit_level(&run.levels)).map_or("", String::as_str);
+    let measures = on_a_run(project, id, &edges, |dug| (dug.each(), dug.at_each(level, named), dug.said.clone()))?;
+    let (measures, pit_measures, measures_said) = measures.unwrap_or_default();
+    said.extend(measures_said);
+    let physicals = sheets.physicals(&edges, &cut, &measures);
+    let of = |by: ReportBy, p: PeriodEdges| -> Result<ReportSheet, String> {
+        if by == report.by {
+            return Ok(physicals.clone());
+        }
+        Ok(sheets.physicals(&p, &run.cut_into(&p.edges), &on_a_run(project, id, &p, |dug| dug.each())?.unwrap_or_default()))
+    };
+    let (by_month, by_year) = (of(ReportBy::Months, by(ReportBy::Months))?, of(ReportBy::Years, by(ReportBy::Years))?);
     let split = sheets.split(&edges, places.as_ref().ok());
-    let pits = places.as_ref().map(|p| sheets.pits(&edges, p, &split.pits)).unwrap_or_default();
+    let pits = places.as_ref().map(|p| sheets.pits(&edges, p, &split.pits, &pit_measures)).unwrap_or_default();
     let equipment = sheets.equipment(&edges, &cut, &split.units);
     let trucks = sheets.trucks(&edges, &cut);
     let costing = Costing::of(project, s, &run);
@@ -416,7 +430,9 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
     let mut checks = sheets.checks(&physicals, &pits, &pits_by, &equipment);
     checks.extend(priced.and_then(|c| costs_check(&costs, c.total())));
     let named = |id: &str| Some(id.to_string());
-    let headline = [(WASTE, sheets.total_of(WASTE)), (COAL, sheets.total_of(COAL)), ("Strip ratio", named("strip ratio")), (PRODUCT, named("products")), ("Yield", named("yield"))];
+    let mut headline = vec![(WASTE.to_string(), sheets.total_of(WASTE)), (COAL.to_string(), sheets.total_of(COAL)), ("Strip ratio".to_string(), named("strip ratio"))];
+    headline.extend(measures.iter().map(|m| (m.name.clone(), Some(measure_id(&m.name)))));
+    headline.extend([(PRODUCT.to_string(), named("products")), ("Yield".to_string(), named("yield"))]);
     let headline = headline.into_iter().filter_map(|(what, row)| Some(Headline { what, row: row.filter(|id| physicals.rows.iter().any(|r| r.id == *id))? })).collect();
     let read = s.parts().into_iter().filter(|(part, _)| !zd_core::CASE_PARTS.contains(part) && !zd_core::REPORT_PARTS.contains(part));
     let read = read.filter_map(|(part, _)| part_of(s, part).and_then(|id| project.object(id)).map(|t| ReportRead { part: part_words(part), id: t.id, name: t.name.clone() })).collect();
@@ -544,6 +560,8 @@ struct Kinds {
 pub(crate) const WASTE: &str = "Waste";
 pub(crate) const COAL: &str = "Coal";
 const OTHER: &str = "Other work";
+/// The heading the scheduled table's own measures are under.
+pub(crate) const MEASURES: &str = "Measures";
 pub(crate) const PRODUCT: &str = "Product";
 pub(crate) const WAITED: &str = "Waited for trucks";
 const COSTS: &str = "Cost";
@@ -704,6 +722,8 @@ struct Sheets<'a> {
     product: Option<&'a Product>,
     line: Timeline,
     year: YearStart,
+    /// Whether the scheduled table has measures of its own, which are then reported in place of a strip ratio of the app's.
+    measured: bool,
 }
 
 impl Sheets<'_> {
@@ -716,7 +736,7 @@ impl Sheets<'_> {
         ReportSheet { labels: p.labels.clone(), from: p.from.clone(), to: p.to.clone(), years, rows }
     }
 
-    fn physicals(&self, p: &PeriodEdges, cut: &RunCut) -> ReportSheet {
+    fn physicals(&self, p: &PeriodEdges, cut: &RunCut, measures: &[MeasureDug]) -> ReportSheet {
         let mut rows = Vec::new();
         for (group, of, adds, total) in [(WASTE, &self.kinds.waste, self.kinds.waste_adds, "Total waste"), (COAL, &self.kinds.coal, self.kinds.coal_adds, "Total coal")] {
             for &q in of {
@@ -726,6 +746,7 @@ impl Sheets<'_> {
                 rows.push(row(total_id(group), group, total, &self.run.processes[of[0]].unit, RowMade::Sum { of: of.iter().map(|&q| done_id(q)).collect() }, Vec::new()));
             }
             if group == COAL
+                && !self.measured
                 && let Some((waste, coal)) = self.total_of(WASTE).zip(self.total_of(COAL))
             {
                 let unit = format!("{}/{}", self.run.processes[self.kinds.waste[0]].unit, self.run.processes[of[0]].unit);
@@ -733,6 +754,7 @@ impl Sheets<'_> {
             }
             self.fields(group, cut, &mut rows);
         }
+        rows.extend(measures.iter().map(|m| measure_row(measure_id(&m.name), MEASURES, m)));
         for q in (0..self.run.processes.len()).filter(|&q| self.kinds.group(q) == OTHER) {
             rows.push(row(done_id(q), OTHER, &self.run.processes[q].name, &self.run.processes[q].unit, RowMade::Adds, some(&cut.cut.done[q])));
         }
@@ -804,16 +826,19 @@ impl Sheets<'_> {
         out
     }
 
-    fn pits(&self, p: &PeriodEdges, places: &Places, dug: &[[Vec<f64>; 2]]) -> ReportSheet {
+    fn pits(&self, p: &PeriodEdges, places: &Places, dug: &[[Vec<f64>; 2]], measures: &[Vec<MeasureDug>]) -> ReportSheet {
         let mut rows = Vec::new();
-        for (name, [waste, coal]) in places.names.iter().zip(dug) {
+        for (k, (name, [waste, coal])) in places.names.iter().zip(dug).enumerate() {
             let mut of = |kind: &str, of: &[usize], adds: bool, v: &[f64]| {
                 let id = format!("{kind} {name}");
                 (!of.is_empty() && adds).then(|| rows.push(row(id.clone(), name, kind, &self.run.processes[of[0]].unit, RowMade::Adds, some(v)))).map(|()| id)
             };
             let waste = of(WASTE, &self.kinds.waste, self.kinds.waste_adds, waste);
             let coal = of(COAL, &self.kinds.coal, self.kinds.coal_adds, coal);
-            if let Some((waste, coal)) = waste.zip(coal) {
+            rows.extend(measures.get(k).into_iter().flatten().enumerate().map(|(n, m)| measure_row(format!("measure {n} {name}"), name, m)));
+            if !self.measured
+                && let Some((waste, coal)) = waste.zip(coal)
+            {
                 let unit = format!("{}/{}", self.run.processes[self.kinds.waste[0]].unit, self.run.processes[self.kinds.coal[0]].unit);
                 rows.push(row(format!("strip ratio {name}"), name, "Strip ratio", &unit, RowMade::Over { of: waste, per: coal, times: 1.0 }, Vec::new()));
             }
@@ -953,6 +978,14 @@ impl RowsOf {
     }
 }
 
+fn measure_id(name: &str) -> String {
+    format!("measure {name}")
+}
+
+fn measure_row(id: String, group: &str, m: &MeasureDug) -> ReportRow {
+    ReportRow { total: m.whole, ..row(id, group, &m.name, &m.unit, RowMade::Measured, m.each.clone()) }
+}
+
 fn done_id(process: usize) -> String {
     format!("done {process}")
 }
@@ -994,6 +1027,7 @@ fn work_out(rows: &mut [ReportRow], periods: usize) {
                 (None, over(weighted, added(of(by)), 1.0))
             }
             RowMade::Alone => (None, None),
+            RowMade::Measured => (None, rows[k].total),
         };
         rows[k].total = total;
         if let Some(values) = values {

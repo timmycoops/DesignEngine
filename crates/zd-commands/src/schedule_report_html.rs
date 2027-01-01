@@ -262,10 +262,10 @@ pub(crate) fn capital(words: &str) -> String {
 }
 
 /// The figures at the top, each with the row it's the total of.
-fn headline(v: &ScheduleReportView) -> impl Iterator<Item = (&'static str, &ReportRow, f64)> {
+fn headline(v: &ScheduleReportView) -> impl Iterator<Item = (&str, &ReportRow, f64)> {
     v.headline.iter().filter_map(|x| {
         let r = v.physicals.rows.iter().find(|r| r.id == x.row)?;
-        Some((x.what, r, r.total?))
+        Some((x.what.as_str(), r, r.total?))
     })
 }
 
@@ -283,6 +283,11 @@ fn summary(h: &mut String, v: &ScheduleReportView) {
         words.push_str(&format!(", a strip ratio of {ratio}"));
     }
     words.push('.');
+    // What a planner's own measures come to, each by the name it was given.
+    let own: Vec<String> = headline(v).filter(|(_, r, _)| r.made == RowMade::Measured).map(|(w, r, t)| format!("{w}: {}", big(t, &r.unit).trim())).collect();
+    if !own.is_empty() {
+        words.push_str(&format!(" {}.", own.join("; ")));
+    }
     if let Some(made) = of(PRODUCT) {
         words.push_str(&format!(" It makes {made} of product{}.", of("Yield").map(|y| format!(" at a yield of {y}")).unwrap_or_default()));
     }
@@ -363,7 +368,7 @@ fn table(h: &mut String, id: &str, s: &ReportSheet, rows: &[&ReportRow], grouped
     h.push_str("</div>");
 }
 
-/// Waste, coal, product and strip ratio, always by month: bars of a month beside bars of a quarter look like a jump in the mining.
+/// Waste, coal, product and the table's measures (a strip ratio where it has none), always by month: bars of a month beside bars of a quarter look like a jump in the mining.
 fn charts(h: &mut String, v: &ScheduleReportView) {
     let s = &v.by_month;
     let long = s.labels.len() > 36;
@@ -381,8 +386,9 @@ fn charts(h: &mut String, v: &ScheduleReportView) {
             }
         }
     }
-    let ratio: Vec<&ReportRow> = s.rows.iter().filter(|r| r.id == "strip ratio").collect();
-    columns(h, "Strip ratio", s, &ratio, &[GREY], ratio.first().and_then(|r| r.total).map(|t| t * RATIO_MOST), long);
+    for r in s.rows.iter().filter(|r| is_figure(r)) {
+        columns(h, &r.name, s, &[r], &[GREY], r.total.map(|t| t * RATIO_MOST), long);
+    }
     h.push_str("</div>");
     if v.by != "months" {
         h.push_str("<details><summary>The charts' figures, by month</summary>");
@@ -393,6 +399,11 @@ fn charts(h: &mut String, v: &ScheduleReportView) {
     h.push_str("</section>");
 }
 
+/// Whether a row is a figure of its period as a whole, charted on its own: a measure, or the app's strip ratio.
+pub(crate) fn is_figure(r: &ReportRow) -> bool {
+    r.id == "strip ratio" || r.made == RowMade::Measured
+}
+
 fn refs(colours: &[String]) -> Vec<&str> {
     colours.iter().map(String::as_str).collect()
 }
@@ -400,7 +411,7 @@ fn refs(colours: &[String]) -> Vec<&str> {
 const TOP: f64 = 8.0;
 const PLOT: f64 = 170.0;
 
-/// Columns a month, one row on another. Past `most` a column is drawn to the top and its figure said under the chart.
+/// Columns a month, one row on another; one that's less than nothing hangs below the line. Past `most` a column is drawn to the top and its figure said under the chart.
 fn columns(h: &mut String, title: &str, s: &ReportSheet, rows: &[&ReportRow], colours: &[&str], most: Option<f64>, long: bool) {
     let n = s.labels.len();
     let Some(first) = rows.first().filter(|_| n > 0) else { return };
@@ -415,10 +426,11 @@ fn columns(h: &mut String, title: &str, s: &ReportSheet, rows: &[&ReportRow], co
     let name = |k: usize| if folded && k + 1 == parts { format!("{} others", rows.len() - k) } else { rows[k].name.clone() };
     let tallest = (0..n).map(|p| (0..parts).map(|k| at(k, p)).sum::<f64>()).fold(0.0, f64::max);
     let cut = most.filter(|m| *m > 0.0 && tallest > *m);
-    let axis = Axis::over(0.0, cut.unwrap_or(tallest), true);
+    let lowest = (0..n).flat_map(|p| (0..parts).map(move |k| (k, p))).map(|(k, p)| at(k, p)).fold(0.0, f64::min);
+    let axis = Axis::over(lowest, cut.unwrap_or(tallest), true);
     let width = if long { 1176.0 } else { 560.0 };
     let left = 14.0 + 6.4 * axis.ticks().iter().map(|t| axis.words(*t).chars().count()).max().unwrap_or(1) as f64;
-    let (band, y) = ((width - left) / n as f64, |v: f64| TOP + PLOT * (1.0 - v.min(axis.hi) / axis.hi));
+    let (band, y) = ((width - left) / n as f64, |v: f64| TOP + PLOT * (axis.hi - v.min(axis.hi)) / (axis.hi - axis.lo));
     let _ = write!(h, "<div class=\"chart\" data-chart=\"{0}\"><h3>{0}, {1}</h3>", esc(title), esc(&unit));
     if parts > 1 {
         h.push_str("<div class=\"key\">");
@@ -436,14 +448,14 @@ fn columns(h: &mut String, title: &str, s: &ReportSheet, rows: &[&ReportRow], co
         let mut under = 0.0;
         for (k, colour) in colours.iter().enumerate().take(parts) {
             let v = at(k, p);
-            if v <= 0.0 {
+            if v == 0.0 {
                 continue;
             }
-            let (bottom, top) = (y(under), y(under + v));
+            let (bottom, top) = if v > 0.0 { (y(under), y(under + v)) } else { (y(v), y(0.0)) };
             // A gap between two parts, where there's room for one.
             let between = if under > 0.0 && bottom - top > 3.0 { 1.5 } else { 0.0 };
             let _ = write!(h, "<rect x=\"{:.2}\" y=\"{top:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{colour}\"><title>{}, {}: {}</title></rect>", left + p as f64 * band + gap / 2.0, band - gap, bottom - top - between, esc(&name(k)), esc(period), esc(&whole(v * per, &first.unit)));
-            under += v;
+            under += v.max(0.0);
         }
     }
     let every = (54.0 / band).ceil().max(1.0) as usize;
@@ -637,24 +649,26 @@ pub(crate) fn months_words(c: &ReportCases) -> String {
 
 /// Each case against the scenario as it is, how far apart beside each figure.
 fn cases(h: &mut String, c: &ReportCases) {
-    type Of = fn(&CaseMeasures) -> Option<f64>;
+    type Of<'a> = &'a dyn Fn(&CaseMeasures) -> Option<f64>;
     let (waste, coal) = (c.waste.as_deref().unwrap_or(""), c.coal.as_deref().unwrap_or(""));
-    let costed = |of: Of| c.rows.iter().filter_map(|r| r.measures.as_ref()).any(|m| of(m).is_some());
+    let costed = |of: fn(&CaseMeasures) -> Option<f64>| c.rows.iter().filter_map(|r| r.measures.as_ref()).any(|m| of(m).is_some());
     let figures: [(&str, &str, bool, Of); 11] = [
-        ("Waste", waste, c.waste.is_some(), |m| m.waste),
-        ("Coal", coal, c.coal.is_some(), |m| m.coal),
-        ("Product", "t", c.blended, |m| m.product),
-        ("Strip ratio", "", c.waste.is_some() && c.coal.is_some(), |m| m.ratio),
-        ("Worth", "$", c.priced, |m| m.worth),
-        ("Cost", "$", costed(|m| m.cost), |m| m.cost),
-        ("Cost a BCM", "$/BCM", costed(|m| m.a_bcm), |m| m.a_bcm),
-        ("Waited for trucks", "h", true, |m| Some(m.waited)),
-        ("Coal waiting in ramps", coal, c.ramped && c.coal.is_some(), |m| Some(m.in_ramps)),
-        ("Coal left under the last ramps", coal, c.ramped && c.coal.is_some(), |m| Some(m.left)),
-        ("Pieces dug with no way out", "", c.ramped, |m| m.no_way_out),
+        ("Waste", waste, c.waste.is_some(), &|m| m.waste),
+        ("Coal", coal, c.coal.is_some(), &|m| m.coal),
+        ("Product", "t", c.blended, &|m| m.product),
+        ("Strip ratio", "", c.own.is_empty() && c.waste.is_some() && c.coal.is_some(), &|m| m.ratio),
+        ("Worth", "$", c.priced, &|m| m.worth),
+        ("Cost", "$", costed(|m| m.cost), &|m| m.cost),
+        ("Cost a BCM", "$/BCM", costed(|m| m.a_bcm), &|m| m.a_bcm),
+        ("Waited for trucks", "h", true, &|m| Some(m.waited)),
+        ("Coal waiting in ramps", coal, c.ramped && c.coal.is_some(), &|m| Some(m.in_ramps)),
+        ("Coal left under the last ramps", coal, c.ramped && c.coal.is_some(), &|m| Some(m.left)),
+        ("Pieces dug with no way out", "", c.ramped, &|m| m.no_way_out),
     ];
+    let own: Vec<_> = c.own.iter().map(|(name, _)| move |m: &CaseMeasures| m.own(name)).collect();
+    let own = c.own.iter().zip(&own).map(|((name, unit), of)| (name.as_str(), unit.as_str(), true, of as Of));
     let base = c.rows[0].measures.as_ref();
-    let figures: Vec<_> = figures.into_iter().filter(|(name, _, there, of)| *there && (*name != "Waited for trucks" || c.rows.iter().filter_map(|r| r.measures.as_ref()).any(|m| of(m).is_some_and(|v| v > 0.0)))).collect();
+    let figures: Vec<_> = figures.into_iter().chain(own).filter(|(name, _, there, of)| *there && (*name != "Waited for trucks" || c.rows.iter().filter_map(|r| r.measures.as_ref()).any(|m| of(m).is_some_and(|v| v > 0.0)))).collect();
     h.push_str("<section><h2>What would change the plan</h2>");
     if let Some(what) = &c.changed {
         let _ = write!(h, "<div class=\"bar note\" id=\"cases-old\">The cases were run before {} changed: run them again for figures that match.</div>", esc(what));
@@ -662,7 +676,7 @@ fn cases(h: &mut String, c: &ReportCases) {
     h.push_str("<div class=\"scroll any\"><table data-sheet=\"cases\"><thead><tr><th>Case</th><th>Finish</th>");
     for (name, unit, ..) in &figures {
         let unit = if is_amount(unit) { thousands(unit) } else { unit_words(unit) };
-        let _ = write!(h, "<th>{name}{}{unit}</th>", if unit.is_empty() { "" } else { ", " });
+        let _ = write!(h, "<th>{}{}{}</th>", esc(name), if unit.is_empty() { "" } else { ", " }, esc(&unit));
     }
     h.push_str("<th class=\"l\">What it changes</th></tr></thead><tbody>");
     for (k, r) in c.rows.iter().enumerate() {
@@ -673,7 +687,7 @@ fn cases(h: &mut String, c: &ReportCases) {
                 continue;
             };
             let per = if is_amount(unit) { 1e3 } else { 1.0 };
-            let places = if *name == "Pieces dug with no way out" { 0 } else if unit.is_empty() || *unit == "$/BCM" { 2 } else if is_amount(unit) && v.abs() < 1e5 { 1 } else { 0 };
+            let places = if *name == "Pieces dug with no way out" { 0 } else if unit.is_empty() || unit.contains('/') || !is_amount(unit) && v.abs() < 100.0 && *name != "Waited for trucks" && *unit != "$" { 2 } else if is_amount(unit) && v.abs() < 1e5 { 1 } else { 0 };
             let apart = base.and_then(of).filter(|_| k > 0).map(|b| fixed((v - b) / per, places)).filter(|w| w.chars().any(|c| c.is_ascii_digit() && c != '0'));
             let apart = apart.map(|w| format!("<span>{}</span>", if let Some(w) = w.strip_prefix('-') { format!("−{w}") } else { format!("+{w}") })).unwrap_or_default();
             let _ = write!(h, "<td title=\"{}\">{}{apart}</td>", esc(&whole(v, unit)), fixed(v / per, places));

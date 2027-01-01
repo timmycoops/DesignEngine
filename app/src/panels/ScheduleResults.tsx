@@ -15,12 +15,14 @@ import { legendFor, placesBy } from './colourSums';
 import { datesSaid, fmt, numbered, periodWords, timeWords, unitName } from './format';
 import { focusPart } from '@/workspace/scheduleSide';
 import { hideKey } from './playSums';
+import { measureFigure } from './measureSums';
 import { dugInAll, outputBars, outputLead } from './outputSums';
 import { byStart, leafSpans, leafState, startedBy, stripRatio, underWay } from './scheduleNow';
 import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, PERIOD_WORDS, type PeriodKey, periodAt, periodSpan, shownBy, taskColours, tickedKeys } from './schedulePeriods';
 import { Words } from './ScheduleTrucks';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
 import { revisionsOf } from './objectsOnce';
+import { useMeasures } from './useMeasures';
 
 echarts.use([BarChart, CustomChart, GridComponent, TooltipComponent, MarkAreaComponent, DataZoomComponent, CanvasRenderer]);
 
@@ -88,8 +90,8 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
       </RibbonGroup>
       <RibbonGroup name="Reporting fields">
         <RibbonRow>
-          <span className="max-w-56 truncate text-muted-foreground" title={view.fields.map((f) => `${f.name}, by ${f.process}: ${f.rule}`).join('\n') || 'Each process and the strip ratio'} data-slot="schedule-fields-shown" data-fields={view.fields.length}>
-            {view.fields.length ? view.fields.map((f) => f.name).join(', ') : 'each process, strip ratio'}
+          <span className="max-w-56 truncate text-muted-foreground" title={view.fields.map((f) => `${f.name}, by ${f.process}: ${f.rule}`).join('\n') || (view.measured ? "Each process and the table's measures" : 'Each process and the strip ratio')} data-slot="schedule-fields-shown" data-fields={view.fields.length}>
+            {view.fields.length ? view.fields.map((f) => f.name).join(', ') : view.measured ? 'each process, measures' : 'each process, strip ratio'}
           </span>
           <PanelButton row onClick={() => focusPart(view.id, 'fields')} title="Tick the reserves table's fields to report, each carried by its process: no run needed" data-slot="schedule-pick-fields">
             Pick…
@@ -138,6 +140,7 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
   // None once its shifts, days or weeks have stopped.
   const past = !!periods && periods.until < view.end_hour && hour > periods.until;
   const pick = !periods ? 0 : past ? -1 : periodAt(periods.edges, hour);
+  const measures = useMeasures(view, periods?.what);
 
   if (!periods) return <div className="p-3 text-muted-foreground">The output has no tasks to cut into periods: run it again.</div>;
   // A year has every leaf: shifts, days and weeks may stop before the last of them.
@@ -164,11 +167,17 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
   return (
     <RightClickMenu menuFor={menuFor}>
     <div className={cn('flex min-h-0 flex-1 flex-col p-3', look.show === 'summary' ? 'gap-3 overflow-auto' : 'gap-2')} data-slot="schedule-results" data-tasks={view.tasks.start.length} data-units={view.units.length} data-pick={label} data-show={look.show}>
-      {look.show === 'summary' ? <Opening view={view} tasks={tasks}>{upto}</Opening> : upto}
+      {look.show === 'summary' ? <Opening view={view} tasks={tasks} measures={measures}>{upto}</Opening> : upto}
       {view.fields_said.length > 0 && (
         <div className="shrink-0 text-warning" data-slot="schedule-results-fields-said" title={view.fields_said.join('\n')}>
           Reporting fields: {view.fields_said[0]}
           {view.fields_said.length > 1 ? ` (and ${view.fields_said.length - 1} more, on Reporting fields)` : ''}
+        </div>
+      )}
+      {look.show === 'summary' && measures.said.length > 0 && (
+        <div className="shrink-0 text-warning" data-slot="schedule-measures-said" title={measures.said.join('\n')}>
+          {measures.said[0]}
+          {measures.said.length > 1 ? ` (and ${measures.said.length - 1} more)` : ''}
         </div>
       )}
       {look.show === 'summary' && (
@@ -180,7 +189,7 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
               Every {PERIOD_WORDS[periods.what].toLowerCase()}
               {periods.until < view.end_hour && <span className="font-normal text-muted-foreground" data-slot="periods-stop"> to {hourWhen(view.start, periods.until)}, of a run to {timeWords(view.end)}</span>}
             </h3>
-            <PeriodRows view={view} periods={periods} pick={pick} follow={look.follow} />
+            <PeriodRows view={view} periods={periods} measures={measures} pick={pick} follow={look.follow} />
           </section>
         </>
       )}
@@ -191,8 +200,11 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
   );
 }
 
-/** What the run came to, over the page: the sentence, then the strip ratio and how much work it was. */
-function Opening({ view, tasks, children }: { view: ScheduleResultsView; tasks: string; children: React.ReactNode }) {
+type Measured = ReturnType<typeof useMeasures>;
+
+/** What the run came to, over the page: the sentence, then the table's own measures, or the strip ratio where it has none, and
+ * how much work it was. */
+function Opening({ view, tasks, measures, children }: { view: ScheduleResultsView; tasks: string; measures: Measured; children: React.ReactNode }) {
   const lead = useMemo(() => outputLead(view), [view]);
   const { ratio } = dugInAll(view);
   const [count, on] = tasks.split(' on ');
@@ -202,7 +214,15 @@ function Opening({ view, tasks, children }: { view: ScheduleResultsView; tasks: 
         <Words said={lead} />
       </p>
       <div className="flex flex-wrap gap-x-10 gap-y-1">
-        {ratio !== null && (
+        {measures.measures.map((m) => (
+          <span key={m.name} data-slot="output-measure" data-name={m.name} data-whole={m.whole ?? ''}>
+            <Figure under value={measureFigure(m.whole)}>
+              {m.name}
+              {m.unit && `, ${unitName(m.unit)}`}
+            </Figure>
+          </span>
+        ))}
+        {!measures.own && ratio !== null && (
           <Figure under value={fmt(ratio, 2)}>
             strip ratio, BCM/t
           </Figure>
@@ -549,7 +569,7 @@ function Rows({ count, columns, head, row, target, follow, slot, data }: { count
 }
 
 /** A reporting field's value as a row shows it: two decimals for a quality or a ratio, whole for tonnes; a dash for none. */
-export const fieldWords = (x: number | null | undefined) => (x == null ? '—' : fmt(x, Math.abs(x) < 100 ? 2 : 0));
+export const fieldWords = measureFigure;
 
 const rowClass = (now: boolean, past: boolean) => cn('grid h-full cursor-pointer items-center gap-x-3 px-2 hover:bg-accent', now && 'bg-primary/15 font-medium', past && !now && 'text-muted-foreground');
 
@@ -632,10 +652,10 @@ function EventLog({ view, hour, follow }: { view: ScheduleResultsView; hour: num
 }
 
 /** A row a period: what each process did, the leaves finished; the period at the date marked. */
-function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView; periods: PeriodsView; pick: number; follow: boolean }) {
+function PeriodRows({ view, periods, measures, pick, follow }: { view: ScheduleResultsView; periods: PeriodsView; measures: Measured; pick: number; follow: boolean }) {
   const ratios = periods.labels.map((_, k) => stripRatio(view.processes, view.processes.map((_, j) => periods.done[j]?.[k] ?? 0)));
-  const withRatio = ratios.some((r) => r !== null);
-  const columns = `5rem 6rem 6rem ${view.processes.map(() => '8rem').join(' ')} ${withRatio ? '5.5rem ' : ''}${view.fields.map(() => '7rem ').join('')}5rem 2.5rem`;
+  const withRatio = !measures.own && ratios.some((r) => r !== null);
+  const columns = `5rem 6rem 6rem ${view.processes.map(() => '8rem').join(' ')} ${withRatio ? '5.5rem ' : ''}${measures.measures.map(() => '8rem ').join('')}${view.fields.map(() => '7rem ').join('')}5rem 2.5rem`;
   return (
     <Rows
       count={periods.labels.length}
@@ -655,6 +675,12 @@ function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView
             </span>
           ))}
           {withRatio && <span className="text-right">Strip ratio</span>}
+          {measures.measures.map((m) => (
+            <span key={m.name} className="truncate text-right" title={`${m.name}: the table's own measure, on the totals of what was dug in each`}>
+              {m.name}
+              {m.unit ? `, ${unitName(m.unit)}` : ''}
+            </span>
+          ))}
           {view.fields.map((f) => (
             <span key={f.name} className="truncate text-right" title={`${f.field}, carried by ${f.process}: ${f.rule}`}>
               {f.name}
@@ -676,6 +702,11 @@ function PeriodRows({ view, periods, pick, follow }: { view: ScheduleResultsView
             </span>
           ))}
           {withRatio && <span className="text-right">{ratios[k]?.ratio == null ? '—' : fmt(ratios[k].ratio, 2)}</span>}
+          {measures.measures.map((m) => (
+            <span key={m.name} className="text-right" data-slot="schedule-period-measure" data-name={m.name} data-value={m.each[k] ?? ''}>
+              {measureFigure(m.each[k])}
+            </span>
+          ))}
           {view.fields.map((f, j) => (
             <span key={f.name} className="text-right" data-slot="schedule-period-field" data-field={f.name}>
               {fieldWords(periods.fields[j]?.[k] ?? null)}

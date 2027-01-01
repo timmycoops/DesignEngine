@@ -4,7 +4,7 @@
  * tests read it without the page.
  */
 import type { CaseChange, CaseDifference, CaseNumbers, CasePlace, CaseRunView, CaseSeries, CasesCompared, CaseSwap, ChangeSaid, LeverView, ScheduleCasesView } from '@/bridge';
-import type { MeasureKey } from '../workspace/casesSheet.ts';
+import type { BuiltMeasure, MeasureKey } from '../workspace/casesSheet.ts';
 import { dayWords, fmt, numbered, periodWords } from './format.ts';
 
 export interface Rows {
@@ -22,17 +22,35 @@ const blank = (t: Rows) => t.columns.map(() => '');
 
 // ---- What a run is judged by ------------------------------------------------------------------------------------------
 
-export const MEASURES: readonly MeasureKey[] = ['finish', 'coal', 'waste', 'ratio', 'waited', 'product', 'worth', 'cost', 'a_bcm', 'in_ramps', 'left', 'no_way_out'];
+export const MEASURES: readonly BuiltMeasure[] = ['finish', 'coal', 'waste', 'ratio', 'waited', 'product', 'worth', 'cost', 'a_bcm', 'in_ramps', 'left', 'no_way_out'];
 /** Those of what the coal makes: only a scenario with a blend has them, and its worth only with prices. */
 export const ofBlend = (key: MeasureKey) => key === 'product' || key === 'worth';
 /** Those of what it costs, by its Costs table (0139). */
 export const ofCost = (key: MeasureKey) => key === 'cost' || key === 'a_bcm';
 /** Those of its rolling ramps (0142). */
 export const ofRamps = (key: MeasureKey) => key === 'in_ramps' || key === 'left' || key === 'no_way_out';
-export const measuresFor = (page: (Pick<ScheduleCasesView, 'blended' | 'priced'> & Partial<Pick<ScheduleCasesView, 'costed' | 'ramped'>>) | null) => MEASURES.filter((k) => (ofRamps(k) ? !!page?.ramped : ofCost(k) ? !!page?.costed : !ofBlend(k) || (!!page?.blended && (k === 'product' || page.priced))));
-export const MEASURE_WORDS: Record<MeasureKey, string> = { finish: 'Finish', coal: 'Coal, first 12 months', waste: 'Waste, first 12 months', ratio: 'Strip ratio, first 12 months', waited: 'Hours waited for trucks', product: 'Product, first 12 months', worth: 'Product worth, first 12 months', cost: 'Cost, first 12 months', a_bcm: 'Cost a BCM of waste, first 12 months', in_ramps: "Most coal in ramps at a month's end", left: 'Coal left under the last ramps', no_way_out: 'Pieces dug with no way out' };
-/** Whether more of it is better; waste and the strip ratio are neither, as waste moved early is work done ahead. */
-const MORE_IS: Record<MeasureKey, 'better' | 'worse' | ''> = { finish: 'worse', coal: 'better', waste: '', ratio: '', waited: 'worse', product: 'better', worth: 'better', cost: 'worse', a_bcm: 'worse', in_ramps: 'worse', left: 'worse', no_way_out: 'worse' };
+/** One of the scheduled table's own measures (0156): its name, or none for one the app works out itself. */
+export const ownName = (key: MeasureKey): string | null => (key.startsWith('own:') ? key.slice(4) : null);
+type Runs = Partial<Pick<ScheduleCasesView, 'base' | 'cases' | 'levers'>>;
+/** The table's own measures in any of the runs, as the scenario has them first. */
+export function ownIn(view: Runs): { name: string; unit: string }[] {
+  const runs = [view.base, ...(view.cases ?? []).map((c) => c.run), ...(view.levers ?? []).flatMap((l) => [l.low, l.high])];
+  const all = new Map<string, { name: string; unit: string }>();
+  for (const r of runs) for (const { name, unit } of r?.measures?.own ?? []) if (!all.has(name)) all.set(name, { name, unit });
+  return [...all.values()];
+}
+/** What the runs are judged by: the table's own measures in place of the strip ratio worked out here, where it has any. */
+export function measuresFor(page: (Pick<ScheduleCasesView, 'blended' | 'priced'> & Partial<Pick<ScheduleCasesView, 'costed' | 'ramped'>> & Runs) | null): MeasureKey[] {
+  const own = ownIn(page ?? {}).map((m): MeasureKey => `own:${m.name}`);
+  return MEASURES.filter((k) => k !== 'ratio' || own.length === 0)
+    .filter((k) => (ofRamps(k) ? !!page?.ramped : ofCost(k) ? !!page?.costed : !ofBlend(k) || (!!page?.blended && (k === 'product' || page.priced))))
+    .flatMap((k) => (k === 'waste' ? [k, ...own] : [k]));
+}
+const MEASURE_WORDS: Record<BuiltMeasure, string> = { finish: 'Finish', coal: 'Coal, first 12 months', waste: 'Waste, first 12 months', ratio: 'Strip ratio, first 12 months', waited: 'Hours waited for trucks', product: 'Product, first 12 months', worth: 'Product worth, first 12 months', cost: 'Cost, first 12 months', a_bcm: 'Cost a BCM of waste, first 12 months', in_ramps: "Most coal in ramps at a month's end", left: 'Coal left under the last ramps', no_way_out: 'Pieces dug with no way out' };
+/** A measure's words: the table's own by the name it was given. */
+export const measureWords = (key: MeasureKey): string => (ownName(key) === null ? MEASURE_WORDS[key as BuiltMeasure] : `${ownName(key)}, first 12 months`);
+/** Whether more of it is better; waste and the strip ratio are neither, as waste moved early is work done ahead, and the table's own are never judged. */
+const MORE_IS: Partial<Record<MeasureKey, 'better' | 'worse' | ''>> = { finish: 'worse', coal: 'better', waste: '', ratio: '', waited: 'worse', product: 'better', worth: 'better', cost: 'worse', a_bcm: 'worse', in_ramps: 'worse', left: 'worse', no_way_out: 'worse' };
 /** Those in dollars, which are written before the number. */
 const inMoney = (key: MeasureKey) => key === 'worth' || ofCost(key);
 
@@ -43,8 +61,10 @@ export interface Measure {
   unit: string;
   over: number;
 }
-export function measureOf(view: Pick<ScheduleCasesView, 'base' | 'waste'>, key: MeasureKey): Measure {
-  const words = MEASURE_WORDS[key];
+export function measureOf(view: Pick<ScheduleCasesView, 'base' | 'waste'> & Runs, key: MeasureKey): Measure {
+  const words = measureWords(key);
+  const own = ownName(key);
+  if (own !== null) return { key, words, unit: ownIn(view).find((m) => m.name === own)?.unit ?? '', over: 1 };
   // Waste is in place, so a cubic metre of it is a BCM; a thousand of them written km3 would be cubic kilometres.
   const said = view.base?.figures?.done.find((d) => view.waste.some((n) => same(n, d.name)))?.unit.trim() ?? '';
   const waste = /^(|bcm|m3|m³)$/i.test(said) ? 'BCM' : said;
@@ -64,15 +84,16 @@ export function measureOf(view: Pick<ScheduleCasesView, 'base' | 'waste'>, key: 
 const size = (m: Measure, v: number, apart = false) => {
   const x = Math.abs(v / m.over);
   if (m.key === 'a_bcm') return fmt(x, 2);
+  if (ownName(m.key) !== null) return fmt(x, x < 100 ? 2 : 0);
   if (m.key === 'worth' || m.key === 'cost') return fmt(x, m.over > 1 && x < (apart ? 10 : 100) ? 1 : 0);
   return fmt(x, m.key === 'ratio' ? 2 : apart && x < 10 && (m.over > 1 || !['coal', 'waste', 'product', 'in_ramps', 'left', 'no_way_out'].includes(m.key)) ? 1 : 0);
 };
 /** A size with its unit: `154 kt`, `$3.4 M`. */
-const inUnit = (m: Measure, n: string) => (inMoney(m.key) ? `$${n}${m.unit && ` ${m.unit}`}` : `${n} ${m.unit}`);
+const inUnit = (m: Measure, n: string) => (inMoney(m.key) ? `$${n}${m.unit && ` ${m.unit}`}` : `${n} ${m.unit}`.trim());
 /** Whether a difference would read as none: a blend's rounding is one. */
 export const nothing = (m: Measure, d: number) => Number(size(m, d, true).replace(/,/g, '')) === 0;
 
-export const valueOf = (m: Measure, r: CaseRunView | null): number | null => (!r?.figures || !r.measures ? null : m.key === 'finish' ? r.figures.finish_hour / 24 : r.measures[m.key]);
+export const valueOf = (m: Measure, r: CaseRunView | null): number | null => (!r?.figures || !r.measures ? null : m.key === 'finish' ? r.figures.finish_hour / 24 : ownName(m.key) !== null ? (r.measures.own?.find((o) => o.name === ownName(m.key))?.value ?? null) : r.measures[m.key as Exclude<BuiltMeasure, 'finish'>]);
 export function valueWords(m: Measure, r: CaseRunView | null): string {
   const v = valueOf(m, r);
   if (v === null || !r?.figures) return '–';
@@ -89,13 +110,14 @@ export function apartWords(m: Measure, d: number | null, base: CaseRunView | nul
   if (d === null) {
     if (ofBlend(m.key) && r?.figures?.not_blended) return "can't be blended";
     if (ofCost(m.key) && r?.figures?.not_costed) return "can't be costed";
+    if (ownName(m.key) !== null && r?.figures?.not_measured) return "can't be worked out";
     const left = (r?.figures?.undone ?? 0) - (base?.figures?.undone ?? 0);
     return m.key === 'finish' && r?.figures && left !== 0 ? `${fmt(Math.abs(left))} ${left > 0 ? 'more' : 'fewer'} task${Math.abs(left) === 1 ? '' : 's'} left undone` : '–';
   }
   if (nothing(m, d)) return 'no change';
   const n = size(m, d, true);
   if (m.key === 'finish') return `${n} day${n === '1.0' || n === '1' ? '' : 's'} ${d < 0 ? 'sooner' : 'later'}`;
-  if (m.key === 'ratio') return `${n} ${m.unit} ${d > 0 ? 'higher' : 'lower'}`;
+  if (m.key === 'ratio' || ownName(m.key) !== null) return `${inUnit(m, n)} ${d > 0 ? 'higher' : 'lower'}`;
   return `${inUnit(m, n)} ${d > 0 ? 'more' : 'less'}`;
 }
 /** The same signed: `+22 d`, `−154`. */
@@ -205,7 +227,7 @@ export function leverLead(rows: LeverRow[], m: Measure): Said {
 /** The cases that ran on what's set now, and how far each is from the scenario as it is. */
 const standing = (view: Pick<ScheduleCasesView, 'base' | 'cases'>, m: Measure) => view.cases.flatMap((c) => (c.run?.figures && !c.run.changed && !c.run.refused ? [{ name: c.name, run: c.run, d: apart(m, view.base, c.run) }] : []));
 /** What coming first is, by the measure: for waste, neither better nor worse, it's moving the most of it. */
-const FIRST: Record<MeasureKey, { most: boolean; words: string }> = {
+const FIRST: Record<BuiltMeasure, { most: boolean; words: string }> = {
   finish: { most: false, words: 'finishes soonest, on' },
   coal: { most: true, words: 'digs the most coal in the first 12 months,' },
   waste: { most: true, words: 'moves the most waste in the first 12 months,' },
@@ -231,7 +253,8 @@ export function caseLead(view: Pick<ScheduleCasesView, 'name' | 'base' | 'cases'
   if (!view.base?.figures || !ran.length) return [];
   const at = ran.flatMap((c) => (c.d === null ? [] : [{ ...c, d: c.d }]));
   const out: Said = [];
-  const { most, words } = FIRST[m.key];
+  const own = ownName(m.key);
+  const { most, words } = own === null ? FIRST[m.key as BuiltMeasure] : { most: true, words: `has the highest ${own} over the first 12 months,` };
   const sorted = [...at].sort((a, b) => (most ? b.d - a.d : a.d - b.d));
   const [best, worst] = [sorted[0], sorted[sorted.length - 1]];
   const ahead = (c: typeof best) => !nothing(m, c.d) && c.d > 0 === most;
@@ -370,7 +393,7 @@ function seriesOf(r: CaseRunView): CaseSeries[] {
   const costs = f?.costs ?? [];
   const cost = costs.length ? [{ name: 'Cost', unit: '$', months: (f?.months ?? []).map((_, k) => costs.reduce((sum, c) => sum + (c.months[k] ?? 0), 0)) }, ...costs.map((c) => ({ ...c, name: `Cost: ${c.name}` }))] : [];
   const waiting = (f?.ramps?.waiting ?? []).map((w) => ({ ...w, name: `In ramps at the month's end: ${w.name}` }));
-  return [...(f?.done ?? []), ...(f?.fields ?? []), ...made, ...cost, ...waiting];
+  return [...(f?.done ?? []), ...(f?.fields ?? []), ...(f?.measures ?? []), ...made, ...cost, ...waiting];
 }
 /** What can be read by month. */
 export const seriesNames = (c: CasesCompared): string[] => [...new Set(c.runs.slice(0, 2).flatMap((r) => seriesOf(r).map((s) => s.name)))];

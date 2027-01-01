@@ -1,7 +1,7 @@
 import { Play, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { type CalcCheck, type CalculatedColumn, calcCheck, calcParameters, calcTrace, type FieldRule, type FormulaTrace, type TraceOn } from '@/bridge';
-import { Choice, Field, refused, type Said, SaidLine, ScriptEditor, Select, TextInput } from '@/design-system/kit';
+import { Check, Choice, Field, refused, type Said, SaidLine, ScriptEditor, Select, TextInput } from '@/design-system/kit';
 import { Button } from '@/design-system/ui/button';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
@@ -37,6 +37,7 @@ export function CalculatedEditor({
   levels = [],
   editing,
   picked,
+  measures = null,
   onClose,
 }: {
   /** The reserves table; null, the Objects table (Table setup plan, decision 9): a formula on each solid's row. */
@@ -49,16 +50,19 @@ export function CalculatedEditor({
   editing: CalculatedColumn | null;
   /** The row or group to work it through on, and its words; on the Objects table, the solid. */
   picked: { on: TraceOn; label: string; solid?: string } | null;
+  /** Opened from the table's measures, by the name a new one starts with: it's always one. */
+  measures?: string | null;
   onClose: () => void;
 }) {
   const { runRecord, summary } = useWorkspace();
   const scripts = useProjectScripts();
   const lookupTables = useLookupTables(table);
   const scenarios = useScenarios();
-  const first = table ? 'strip_ratio' : 'coal_tonnes';
+  const first = measures !== null ? measures : table ? 'strip_ratio' : 'coal_tonnes';
   const [name, setName] = useState(editing?.name ?? first);
   const [unit, setUnit] = useState(editing?.unit ?? '');
   const [by, setBy] = useState<By>(byOf(editing?.rule));
+  const [measure, setMeasure] = useState(measures !== null || !!editing?.measure);
   const [weight, setWeight] = useState<string>(editing?.rule.by === 'weighted_by' ? editing.rule.field : (numbers[0] ?? ''));
   const [script, setScript] = useState(editing ? shownFormula(editing.name, editing.script) : table ? '0' : 'row.volume * row.rd');
   /** Whether it gives words, as the check found by trying it. */
@@ -75,7 +79,7 @@ export function CalculatedEditor({
 
   const rule: FieldRule =
     by === 'weighted_by' ? { by, field: weight } : by === 'max' ? { by: 'same', total: 'largest' } : by === 'min' ? { by: 'same', total: 'smallest' } : by === 'last' || by === 'nothing' ? { by: 'same', total: by } : { by };
-  const column: CalculatedColumn = useMemo(() => ({ name: name.trim(), unit: words ? '' : unit.trim(), script, words, rule, parameters }), [name, unit, script, words, by, weight, parameters]);
+  const column: CalculatedColumn = useMemo(() => ({ name: name.trim(), unit: words ? '' : unit.trim(), script, words, rule: measure ? { by: 'from_inputs' } : rule, parameters, ...(measure ? { measure } : {}) }), [name, unit, script, words, by, weight, parameters, measure]);
   const replaces = editing && editing.name !== column.name ? editing.name : null;
   // Checked as it's typed: each problem on its line.
   useEffect(() => {
@@ -87,6 +91,7 @@ export function CalculatedEditor({
           // What it gives is found by trying it, never asked: checked again as that.
           if (c.gives_words !== null && c.gives_words !== words) {
             setWords(c.gives_words);
+            if (c.gives_words && measures === null) setMeasure(false);
             if (c.gives_words && !WORD_BYS.includes(by)) setBy('max');
             return;
           }
@@ -128,7 +133,7 @@ export function CalculatedEditor({
     onClose();
   };
 
-  const examples = useMemo(() => rowsExamples(numbers.filter((n) => n !== column.name), levels), [numbers.join('|'), levels.join('|'), column.name]);
+  const examples = useMemo(() => measure ? [] : rowsExamples(numbers.filter((n) => n !== column.name), levels), [numbers.join('|'), levels.join('|'), column.name, measure]);
   const startFrom = (e: FormulaExample) => {
     setScript(e.script);
     setWords(false);
@@ -143,16 +148,20 @@ export function CalculatedEditor({
   return (
     <div className="flex min-h-0 flex-col gap-2 border-b border-border bg-muted/20 p-2" data-slot="calculated-editor">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Field label="Column">
+        <Field label={measures !== null ? 'Measure' : 'Column'}>
           <TextInput className="w-40" value={name} label="The calculated column's name" onChange={(value) => setName(value)} />
         </Field>
         <Field label="Unit">
           {words ? <span className="text-muted-foreground" data-slot="calculated-words">words or a date</span> : <TextInput className="w-20" value={unit} label="Its unit" placeholder="m3/t" onChange={(value) => setUnit(value)} />}
         </Field>
-        <Field label="A group">
-          <Choice value={by} options={words ? WORD_BYS : BYS} labels={words ? WORD_LABELS : BY_LABELS} onChange={setBy} label="What a strip, a pit or any group shows: worked again on the group's own inputs (a ratio's way), each row's value summed, the largest, the smallest, averaged by a column, its last row in the table's own order, or nothing" />
-        </Field>
-        {by === 'weighted_by' && (
+        {measure ? (
+          <span className="text-muted-foreground" data-slot="calculated-measure-said">worked on the totals, never averaged</span>
+        ) : (
+          <Field label="A group">
+            <Choice value={by} options={words ? WORD_BYS : BYS} labels={words ? WORD_LABELS : BY_LABELS} onChange={setBy} label="What a strip, a pit or any group shows: worked again on the group's own inputs (a ratio's way), each row's value summed, the largest, the smallest, averaged by a column, its last row in the table's own order, or nothing" />
+          </Field>
+        )}
+        {!measure && by === 'weighted_by' && (
           <Select value={weight} aria-label="The column it's weighted by" onChange={(e) => setWeight(e.target.value)}>
             {numbers.filter((n) => n !== editing?.name && n !== column.name).map((n) => (
               <option key={n} value={n}>
@@ -160,6 +169,11 @@ export function CalculatedEditor({
               </option>
             ))}
           </Select>
+        )}
+        {table && measures === null && !words && (
+          <Check checked={measure} onChange={setMeasure} label="One of the table's measures: worked on the totals of whatever it's shown for, and read from here by the Schedule pages, the cases and the report" slot="calculated-measure">
+            A measure
+          </Check>
         )}
         <span className="ml-auto flex items-center gap-1">
           <CopyForAi brief={{ kind: 'calculated', table: table ?? undefined, objects: table === null, source: script, name: column.name }} problems={problems} />

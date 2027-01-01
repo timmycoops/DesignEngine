@@ -294,6 +294,14 @@ fn timing_a_large_mine_by_month() {
     let at = std::time::Instant::now();
     zd_commands::builtin::schedule_results(s.project(), lom).unwrap();
     println!("the Output page: {} ms", at.elapsed().as_millis());
+    for m in [("waste_coal", "row.waste / row.coal"), ("margin_t", "row.margin / row.coal")] {
+        s.run("table.calculate", json!({ "table": t, "column": { "name": m.0, "script": m.1, "rule": { "by": "from_inputs" }, "measure": true } })).unwrap();
+    }
+    for what in ["by month", "by day"] {
+        let at = std::time::Instant::now();
+        let m = zd_commands::builtin::schedule_measures(s.project(), lom, what).unwrap();
+        println!("two measures {what}: {} ms, {} periods", at.elapsed().as_millis(), m.measures[0].each.len());
+    }
     for (what, columns) in [("four formulas", all(&[WASTE, COAL, "revenue", "cost", "margin", "coal_dug"])), ("three formulas", all(&["revenue", "cost", "margin"])), ("every column", Vec::new())] {
         for by in [None, Some(ByPeriod { scenario: lom, every: Every::Month })] {
             let at = std::time::Instant::now();

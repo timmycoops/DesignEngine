@@ -14,7 +14,7 @@ type Run = Pick<ScheduleResultsView, 'processes' | 'units'>;
 type Period = Pick<PeriodsView, 'what' | 'labels' | 'done' | 'worked' | 'operating'>;
 
 /** What the panel leaves out, as the Show menu keeps it: a process or a reporting field by name. */
-export const hideKey = (kind: 'process' | 'field', name: string) => `${kind}:${name.trim().toLowerCase()}`;
+export const hideKey = (kind: 'process' | 'field' | 'measure', name: string) => `${kind}:${name.trim().toLowerCase()}`;
 
 /** An amount in its unit: tonnes and volumes short, as the other pages open, anything else in full. */
 export function amountSaid(v: number, unit: string): string {

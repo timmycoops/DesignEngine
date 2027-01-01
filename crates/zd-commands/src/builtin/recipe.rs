@@ -632,7 +632,7 @@ pub fn library_save(project: &Project, path: &str, table: ObjectId, object: Opti
                 levels: tb.level_names(),
                 ranges: tb.ranges.iter().map(portable).collect(),
                 views: tb.views.iter().map(|v| zd_core::TableView { when: zd_core::ranges::to_names(&tb.ranges, &v.when), by: None, ..v.clone() }).collect(),
-                charts: tb.charts.iter().map(|c| zd_core::TableChart { when: zd_core::ranges::to_names(&tb.ranges, &c.when), ..c.clone() }).collect(),
+                charts: tb.charts.iter().filter(|c| c.period.is_none()).map(|c| zd_core::TableChart { when: zd_core::ranges::to_names(&tb.ranges, &c.when), ..c.clone() }).collect(),
                 checks: tb.checks.iter().map(|c| crate::table_checks::portable(project, tb, c)).collect(),
             }
         }
