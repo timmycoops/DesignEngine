@@ -112,6 +112,10 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   A change may `use` another table or another scenario's path (`schedule_case_swaps.rs`, CL5): other tables go in first (`made_in_order`), and
   what's used is marked in the run that uses it (`Used`), never in `read_marks`, so only those cases go out of date. A part of the setup that
   could be swapped whole goes in `USED_PARTS`.
+- **Reporting periods** (`periods.rs`, 0154): each one ticked is a list of its own, cut from the run's start by `grain_edges`; only
+  shifts, days and weeks may stop, and what's done after is in none of them. A run's results always carry months, quarters and years,
+  `ticked` or not, so a sum that needs months reads `by month` by name, never `periods[0]`. Nothing here needs the run again. The
+  blender's own are `months then years`, and a report by days goes on by month to the end so its totals are whole.
 - **Reports** (`schedule_report.rs`, `schedule_report_rows.rs`, `report_periods.rs`, 0138; the scenario's own, `REPORT_PARTS`, made when
   asked for, and nothing a run hangs on). Every figure is worked out in `schedule_report`, never in the app or the workbook: a row
   says how it's made (`RowMade`), and its total is what that formula gives. A view of a run reads it through `run_read` and

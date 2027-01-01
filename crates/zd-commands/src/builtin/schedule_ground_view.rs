@@ -137,7 +137,7 @@ pub fn schedule_outlines_view(project: &Project, id: ObjectId, view: Arc<Schedul
         let Some((made, _)) = outline.made else { continue };
         periods.push(OutlinePeriodView {
             label: cut.labels[k].clone(),
-            end: cut.edges.get(k + 1).map_or(run.view.end_hour, |e| e.min(run.view.end_hour)),
+            end: cut.edges.get(k + 1).map_or(cut.until, |e| e.min(cut.until)),
             area: made.area,
             middle: made.rings.iter().filter(|r| !r.hole).map(|r| area_and_middle(&r.line)).max_by(|a, b| a.0.total_cmp(&b.0)).map_or([0.0; 3], |(_, middle)| middle),
             rings: made.rings.iter().map(|r| filter_string(&r.line, OUTLINE_WITHIN).map_err(|e| CommandError::Invalid(e.to_string()))).collect::<Result<_, _>>()?,

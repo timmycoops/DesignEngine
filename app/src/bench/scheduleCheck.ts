@@ -719,15 +719,37 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   showCard('Reporting');
   await until(() => q('[data-slot="reporting-sheets"]'));
   reportingSheet('Periods');
-  const periodsCounted = await until(() => q<HTMLElement>('[data-slot="schedule-periods-count"]'));
-  expect('Reporting periods: its rows, and how many its last run was cut into', !!periodsCounted && Number(periodsCounted.dataset.periods) > 300, periodsCounted?.dataset.periods);
-  // The Periods sheet's own group: The usual horizon writes the engine's four rows; the first picked reads in words.
-  (await until(() => q<HTMLButtonElement>('[data-slot="schedule-page-buttons"] [data-slot="periods-usual"]:not(:disabled)'), 5000))?.click();
-  await until(() => rowsIn('periods') === 4 && /usual horizon|rows written/.test(saidNow() ?? ''), 10_000);
-  grid('periods')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="0"]')?.click();
-  const shiftWords = await until(() => q('[data-slot="period-words"]')?.textContent ?? null, 5000);
-  expect('The usual horizon: four rows, the first 12-hour shifts to 6 months after the start', rowsIn('periods') === 4 && shiftWords === '12-hour shifts to 6 months after the start.', { rows: rowsIn('periods'), shiftWords });
+  // A tick for each (0154): day, month and year to start with, how many of each the run makes beside it.
+  const tickOf = (p: string) => q<HTMLElement>(`[data-slot="period-tick"][data-period="${p}"]`);
+  const tickedNow = () => [...document.querySelectorAll<HTMLElement>('[data-slot="period-tick"][data-on="yes"]')].map((r) => r.dataset.period).join(', ');
+  const howMany = (p: string) => Number(tickOf(p)?.dataset.count || 'x');
+  await until(() => (howMany('year') > 0 ? true : null));
+  const reportedBy = q('[data-slot="periods-page"] [data-slot="page-opens"]')?.textContent;
+  expect('Reporting periods: day, month and year ticked, and twice as many shifts as days', tickedNow() === 'day, month, year' && reportedBy === 'The run is reported by day, month and year.' && howMany('day') > 30 && howMany('shift') === 2 * howMany('day') + 1, { on: tickedNow(), reportedBy, days: howMany('day'), shifts: howMany('shift') });
+  for (const p of ['shift', 'quarter']) {
+    tickOf(p)?.querySelector<HTMLElement>('[role="checkbox"]')?.click();
+    await until(() => (tickOf(p)?.dataset.on === 'yes' ? true : null), 10_000);
+  }
+  expect('two more ticked', tickedNow() === 'shift, day, month, quarter, year', { on: tickedNow(), said: saidNow() });
   await picture?.('schedule-6q-reporting-periods');
+  showCard('Output');
+  await until(() => q('[data-slot="schedule-results"]'));
+  // On Output at once, the run as it was: its shifts, as many as the page said.
+  const byChoice = () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label^="What the reports, the period rows"] button')];
+  await until(() => (byChoice().length === 5 ? true : null), 10_000);
+  const byOffered = byChoice().map((b) => b.textContent?.trim()).join(', ');
+  byChoice().find((b) => b.textContent?.trim() === 'Shift')?.click();
+  const everyShift = await until(() => [...document.querySelectorAll('[data-slot="schedule-periods"] h3')].find((h) => h.textContent?.startsWith('Every shift'))?.textContent ?? null, 5000);
+  expect('Output offers the five ticked, and a row a shift, without a run', byOffered === 'Shift, Day, Month, Quarter, Year' && !!everyShift, { byOffered, everyShift });
+  q('[data-slot="schedule-periods"]')?.scrollIntoView();
+  await picture?.('schedule-6r-by-shift');
+  byChoice().find((b) => b.textContent?.trim() === 'Month')?.click();
+  showCard('Reporting');
+  await until(() => q('[data-slot="reporting-sheets"]'));
+  reportingSheet('Periods');
+  (await until(() => q<HTMLButtonElement>('[data-slot="periods-usual"]:not(:disabled)'), 5000))?.click();
+  await until(() => (tickedNow() === 'day, month, year' ? true : null), 10_000);
+  expect('The usual puts the three back', tickedNow() === 'day, month, year', { on: tickedNow(), said: saidNow() });
   showCard('Output');
   await until(() => q('[data-slot="schedule-results"]'));
 

@@ -18,12 +18,13 @@ use serde_json::Value;
 
 mod levels_one_place;
 mod older_tables;
+mod periods_ticked;
 pub(crate) mod one_rule;
 mod setup_from_the_log;
 mod trucks_shared_evenly;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 31;
+pub const ZDP_VERSION: u32 = 32;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -187,6 +188,11 @@ pub const MIGRATIONS: &[Migration] = &[
         from: 30,
         what: "A table's saved view may split its rows by when a scenario's last run dug them (decision 0153): an older build refuses the view.",
         rewrite: None,
+    },
+    Migration {
+        from: 31,
+        what: "A scenario is reported by the periods its table names, each a list of its own over the run (decision 0154): an older build would run one on from the other, and refuse a report by days, weeks or shifts.",
+        rewrite: Some(periods_ticked::periods_ticked),
     },
 ];
 

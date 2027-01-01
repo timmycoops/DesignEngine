@@ -148,17 +148,6 @@ export function paramsOnGrouping<T extends { name: string; filters: string[] }>(
   return grouping.trim() ? params.filter((p) => p.filters.some((f) => same(f, grouping))) : [];
 }
 
-/**
- * The usual horizon for the reporting periods (the engine's default, zd-sched `periods.rs`): 12-hour shifts to six months,
- * days to two years, months to five years, years after.
- */
-export const USUAL_PERIODS: readonly { period: string; length: string; to: string }[] = [
-  { period: 'shift', length: '12', to: '6 months' },
-  { period: 'day', length: '', to: '2 years' },
-  { period: 'month', length: '', to: '5 years' },
-  { period: 'year', length: '', to: '' },
-];
-
 /** A shared input's role in words, for its page's crumb. */
 export const INPUT_WORDS: Record<'deposit' | 'dumps' | 'calendars' | 'downtime' | 'parameters' | 'surface' | 'washability', string> = {
   deposit: 'Deposit',

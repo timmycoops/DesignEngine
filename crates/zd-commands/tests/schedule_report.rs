@@ -199,7 +199,7 @@ fn months_quarters_and_years_come_to_the_same_totals() {
     let rows_of = |v: &ScheduleReportView| -> Vec<(String, Option<f64>)> {
         [&v.physicals, &v.by_month, &v.by_year, &v.pits, &v.equipment, &v.trucks].iter().flat_map(|sheet| sheet.rows.iter().map(|r| (r.id.clone(), r.total))).collect()
     };
-    for (what, year) in [("quarters", "January"), ("years", "July"), ("years", "January"), ("months then quarters", "July"), ("reporting periods", "July")] {
+    for (what, year) in [("quarters", "January"), ("years", "July"), ("years", "January"), ("months then quarters", "July"), ("days then months", "July")] {
         let v = by(&s, id, what, year);
         assert_eq!((v.by, v.year_starts), (what, year));
         assert_eq!(rows_of(&v).len(), rows_of(&months).len());
@@ -514,8 +514,8 @@ fn reports_are_a_part_of_the_scenario() {
     assert_eq!((board.sections.as_slice(), board.left_out[0].why.as_str()), (&[ReportSection::Summary, ReportSection::ByPit][..], "the scenario has none"));
     assert_eq!((ask("Mine plan").unwrap().sections, ask("Bare").unwrap().by), (vec![ReportSection::Physicals], "quarters"));
     assert_eq!(ask("Weekly").unwrap_err(), "Base has no report Weekly: it has Board, Mine plan, Bare");
-    let odd = schedule_report(s.setups(), s.project(), id, &ReportAsk { by: Some("weeks".into()), ..ReportAsk::default() }).unwrap_err();
-    assert_eq!(odd, "a report isn't by \"weeks\": months, quarters, years, months then quarters, reporting periods");
+    let odd = schedule_report(s.setups(), s.project(), id, &ReportAsk { by: Some("fortnights".into()), ..ReportAsk::default() }).unwrap_err();
+    assert_eq!(odd, "a report isn't by \"fortnights\": months, quarters, years, months then quarters, shifts then months, days then months, weeks then months");
 
     s.run("schedule.copy", json!({ "schedule": id, "name": "Next" })).unwrap();
     let next = named(&s, "Next");
@@ -657,7 +657,7 @@ fn every_figure_on_the_page_is_the_report_s_own() {
     let mut s = session();
     let id = pit(&mut s);
     run(&mut s, id);
-    read += ["months", "quarters", "months then quarters", "reporting periods"].map(|by| page_is_the_report(&s, id, by)).iter().sum::<usize>();
+    read += ["months", "quarters", "months then quarters", "days then months"].map(|by| page_is_the_report(&s, id, by)).iter().sum::<usize>();
     let v = by(&s, id, "months", "July");
     let waits: Vec<&ReportRow> = v.trucks.rows.iter().filter(|r| r.group == "Waited for trucks").collect();
     assert!(waits.len() < 2 || waits.last().unwrap().name == "All of them", "{waits:?}");

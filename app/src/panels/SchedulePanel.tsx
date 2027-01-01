@@ -30,6 +30,7 @@ import { emptyColumns, readsOf, rulesLead } from './ruleSums';
 import { doesLead, hereLead, neverRead, pathLead, placeAt, processesLead, rowsFor } from './unitSums';
 import { CasesPage, useCases } from './ScheduleCases';
 import { ReportSheet } from './ReportSheet';
+import { ReportingPeriods } from './ReportingPeriods';
 import { CaseNumberDialog, type NumberAsk, NumberMenu } from './CaseNumber';
 import { numberCell, partWords } from './caseSums';
 import { NEW_LOOK, ResultsBody, type ResultsLook, ResultsRibbon, useResultsView } from './ScheduleResults';
@@ -46,12 +47,12 @@ import { NamedRanges, type PathEdit, type PathShown, unitLines, UnitPath, usePat
 import { AcrossUnits, PitBar } from './SchedulePit';
 import { coverBars, pitLabels } from './pitPaint';
 import { nextLine } from './pathLines';
-import { capital, fmt, listed, numbered, periodWords as monthWords, unitName } from './format';
+import { capital, fmt, listed, numbered, unitName } from './format';
 import { NOT_YET, useNameFills } from './ColourThis';
 import { inView } from './colourSums';
 import { GroupsPlan, useGroupsPlan } from './ScheduleGroupsPlan';
 import { paramColumns } from './scheduleGroups';
-import { cellsNaming, freeName, INPUT_WORDS, type PartRows, paramsOnGrouping, rangedParameterCsv, RATES_SHOW_WORDS, RATES_SHOWS, type RateRow, type RatesShow, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess, USUAL_PERIODS } from './schedulePages';
+import { cellsNaming, freeName, INPUT_WORDS, type PartRows, paramsOnGrouping, rangedParameterCsv, RATES_SHOW_WORDS, RATES_SHOWS, type RateRow, type RatesShow, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess } from './schedulePages';
 import { revisionsOf } from './objectsOnce';
 
 /** What the Tables side's schedule page was asked for with: kept for older callers, which open the Schedule side now. */
@@ -722,7 +723,11 @@ export function ScheduleSetup({ schedule, quiet = false, onRan, ribbonAt, rightA
             {focus.kind === 'input' && <InputPage key={focus.id} view={view} edit={edit} role={focus.role} id={focus.id} ribbonSlot={pageSlot} blend={blend} />}
             {show === 'dependencies' && <DependenciesSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'groups' && <GroupsSheets view={view} edit={edit} ribbonSlot={pageSlot} />}
-            {show === 'periods' && <PeriodsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
+            {show === 'periods' && (
+              <ReportingPeriods view={view} held={blend} ribbonSlot={pageSlot}>
+                <CheckSays view={view} part="periods" />
+              </ReportingPeriods>
+            )}
             {show === 'fields' && <FieldsPage view={view} edit={edit} ribbonSlot={pageSlot} />}
             {show === 'reports' && <ReportSheet view={view} held={blend} run={{ ran, running, run }} say={setSaid} ribbonSlot={pageSlot} />}
             {show === 'cases' && <CasesPage view={view} held={blend} cases={cases} edit={edit} run={{ running: casesRunning, run: runCases }} ask={setAsking} ribbonSlot={pageSlot} quiet={quiet} overlayAt={overlayAt} />}
@@ -2105,115 +2110,6 @@ function GroupsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit:
   );
 }
 
-const GRAINS = ['shift', 'day', 'week', 'month', 'quarter', 'year'];
-
-/** A reporting periods row in words, for the side card: `12-hour shifts to 6 months after the start`. */
-function periodWords(period: string, length: string, to: string): string {
-  const p = period.trim().toLowerCase();
-  const n = length.trim();
-  const what = p === 'shift' ? `${n || '12'}-hour shifts` : p === 'day' || p === 'week' ? `${n && n !== '1' ? `${n}-${p} ` : ''}${p}s` : p ? `${p}s` : 'no grain yet';
-  const till = to.trim() ? (/^\d{4}-/.test(to.trim()) ? `to ${to.trim()}` : `to ${to.trim()} after the start`) : 'to the end';
-  return `${what[0]?.toUpperCase() ?? ''}${what.slice(1)} ${till}`;
-}
-
-/**
- * The reporting periods (0130, S3 and S4; 0132, P3 a sheet of the Reporting page): the periods the output is cut into
- * when shown beside months, quarters and years, a row a grain and how far it runs; the last runs to the end. Beside them
- * the picked row in words and what its last run was cut into, or the row that can't be read, the default used meanwhile.
- * Its ribbon: New period, Remove, The usual horizon.
- */
-function PeriodsPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView; edit: Edit; ribbonSlot: HTMLElement | null }) {
-  const { runRecord } = useWorkspace();
-  const t = view.tables.find((x) => x.part === 'periods');
-  const [picked, setPick] = usePicked(t?.rows.length ?? 0);
-  const results = useResultsView(view.id);
-  const reporting = results.view?.periods.find((p) => p.what === 'reporting');
-  const line =
-    "The periods the output schedule is cut into when shown, beside months, quarters and years: a row a grain (shift, day, week, month, quarter, year), its length (a shift's hours, 6, 8, 12 or 24, changing at 6 am; days or weeks a period) and how far it runs (a date, or a time after the start: 6 months, 2 years). The last runs to the end. A task across an edge is shared by its unit's operating hours either side.";
-  const make = async () => {
-    const outcome = await runRecord('schedule.make_part', { schedule: view.id, part: 'periods' });
-    edit.say(outcome.error ? refused(outcome.error) : ok(`${outcome.record?.messages?.[0] ?? 'Made'}; one undo puts it back`));
-  };
-  const add = async () => {
-    if (!t) return;
-    if (await edit.write(t, (rows) => [...rows, rowOf(t, { period: 'month' })])) setPick(t.rows.length);
-  };
-  const remove = () => t && picked !== null && void edit.write(t, (rows) => rows.filter((_, k) => k !== picked));
-  const usualRows = t ? USUAL_PERIODS.map((u) => rowOf(t, u)) : [];
-  const isUsual = !!t && t.rows.length === usualRows.length && t.rows.every((r, i) => t.columns.every((c, j) => c.calculated || (r[j] ?? '').trim().toLowerCase() === (usualRows[i][j] ?? '').toLowerCase()));
-  const usual = () => {
-    if (!t) return void make();
-    if (isUsual) return edit.say(ok('Its rows are the usual horizon already: 12-hour shifts to six months, days to two years, months to five years, years after'));
-    void edit.write(t, () => usualRows);
-  };
-  const ribbon =
-    ribbonSlot &&
-    createPortal(
-      <RibbonGroup name="Periods" slot="periods-group">
-        <RibbonRow>
-          <RibbonButton icon={<Plus />} disabled={!t?.own_rows} onClick={() => void add()} title="A row last in the table, months until said" slot="periods-new">
-            New period
-          </RibbonButton>
-          <RibbonButton icon={<Trash2 />} disabled={picked === null || !t?.own_rows} onClick={remove} title="Takes the picked row out; the row before it then runs on" slot="periods-remove">
-            Remove
-          </RibbonButton>
-          <RibbonButton icon={<RotateCw />} disabled={!!t && !t.own_rows} onClick={usual} title="The usual horizon in place of the rows: 12-hour shifts to six months, days to two years, months to five years, years after (one undo)" slot="periods-usual">
-            The usual horizon
-          </RibbonButton>
-        </RibbonRow>
-      </RibbonGroup>,
-      ribbonSlot,
-    );
-  if (!t)
-    return (
-      <>
-        {ribbon}
-        <CardBody title="Reporting periods" line={line}>
-          <span className="text-muted-foreground">This scenario has no reporting periods table, so it reads the default: 12-hour shifts to six months, days to two years, months to five years, years after.</span>
-          <PanelButton row className="mt-1 self-start" onClick={() => void make()} title="Makes a reporting periods table with the default rows, this scenario's own (one undo)" data-slot="schedule-make-periods">
-            <Plus className="size-3" /> Make a reporting periods table
-          </PanelButton>
-        </CardBody>
-      </>
-    );
-  const row = picked === null ? null : t.rows[picked];
-  return (
-    <>
-      {ribbon}
-      <PageSplit
-        title="Reporting periods"
-        line={line}
-        main={<SetupGrid t={t} rows={allRows(t)} edit={edit} picked={picked} onPick={setPick} choices={{ period: ['', ...GRAINS] }} suggest={{ length: ['12', '8', '6', '24', '2'], to: ['6 months', '1 year', '2 years', '5 years'] }} fresh={() => ({ period: 'month' })} addLabel="+ Row" />}
-        side={
-          <>
-            {row ? (
-              <SideCard title={`Row ${(picked ?? 0) + 1}`} slot="period-picked">
-                <p data-slot="period-words">{periodWords(cellIn(t, row, 'period'), cellIn(t, row, 'length'), cellIn(t, row, 'to'))}.</p>
-              </SideCard>
-            ) : (
-              <Empty words="Pick a row to read it in words." />
-            )}
-            <SideCard title="Its last run" slot="periods-run">
-              {results.view?.reporting_said ? (
-                <div className="text-warning" data-slot="schedule-periods-said">
-                  {results.view.reporting_said}: the default is used meanwhile.
-                </div>
-              ) : reporting ? (
-                <div data-slot="schedule-periods-count" data-periods={reporting.labels.length}>
-                  Cut into {reporting.labels.length.toLocaleString('en-AU')} reporting periods, {monthWords(reporting.labels[0])} to {monthWords(reporting.labels[reporting.labels.length - 1])}.
-                </div>
-              ) : (
-                <span className="text-muted-foreground">Not run yet: Run cuts its output into these.</span>
-              )}
-            </SideCard>
-            <CheckSays view={view} part="periods" />
-          </>
-        }
-      />
-    </>
-  );
-}
-
 /** The folder a field is in (`Scheduled\Coal\ash` → `scheduled\coal`), lower case; none for a field in no folder. */
 const folderOf = (field: string) => (field.includes('\\') ? field.slice(0, field.lastIndexOf('\\')).toLowerCase() : '');
 
@@ -2629,7 +2525,7 @@ function SettingsCard({ view, say }: { view: ScheduleSetupView; say: (said: Said
     names: 'name, where: a name the dependencies use and a place it stands for (pit: South; seam: VU1-VU2), a row a place, top down in the deposit\'s order (optional)',
     groups: 'grouping, group, how, value, where, order (optional: without it, a block is its own group)',
     sorts: 'sort, by: a name a path line\'s order may use, and what it goes by, like waste / coal_t down, strip (optional)',
-    periods: 'period (shift, day, week, month, quarter, year), length, to: the reporting periods its output is cut into when shown; none reads shifts to six months, days to two years, months to five, years after',
+    periods: 'period (shift, day, week, month, quarter, year), length, to: a row a period its output is reported by, each a list of its own; none reads days for six months, months and years',
     fields: "field, process, as: fields of the table it digs from each task of the process carries, beyond each process's quantity and the strip ratio (optional)",
     products: 'product, rank, quality, at least, at most, efficiency, highest cut, least tonnes, most tonnes: what its coal is blended into, a row a spec; tonnes are a month (optional)',
     prices: 'product, from, price, quality, base, off per 1: what a tonne of each product sells for after rail, port and royalties, a row a product and a start date (optional)',

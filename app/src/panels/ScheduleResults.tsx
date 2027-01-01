@@ -17,7 +17,7 @@ import { focusPart } from '@/workspace/scheduleSide';
 import { hideKey } from './playSums';
 import { dugInAll, outputBars, outputLead } from './outputSums';
 import { byStart, leafSpans, leafState, startedBy, stripRatio, underWay } from './scheduleNow';
-import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, PERIOD_KEYS, PERIOD_WORDS, periodAt, periodSpan, taskColours } from './schedulePeriods';
+import { type ColourBy, defaultColourBy, dugTo, ganttData, hourWhen, PERIOD_WORDS, type PeriodKey, periodAt, periodSpan, shownBy, taskColours, tickedKeys } from './schedulePeriods';
 import { Words } from './ScheduleTrucks';
 import { RibbonGroup, RibbonRow } from './TableRibbon';
 import { revisionsOf } from './objectsOnce';
@@ -59,20 +59,21 @@ export function useResultsView(id: string | null): { view: ScheduleResultsView |
 }
 
 /** The date and the kind of period, as the Schedule side's timeline has them. */
-export function useScheduleDate(): { hour: number; kind: (typeof PERIOD_KEYS)[number] } {
+export function useScheduleDate(): { hour: number; kind: PeriodKey } {
   const hour = useSyncExternalStore(onDate, dateHour);
   const kind = useSyncExternalStore(onDate, periodKind);
   return { hour, kind };
 }
 
-/** The period's own step of a date legend; a reporting period is a word of its own. */
-const DATE_STEPS: Partial<Record<(typeof PERIOD_KEYS)[number], DateStep>> = { 'by month': 'month', 'by quarter': 'quarter', 'by year': 'year' };
+/** The period's own step of a date legend; a shift or a week is the scenario's period as words. */
+const DATE_STEPS: Partial<Record<PeriodKey, DateStep>> = { 'by month': 'month', 'by quarter': 'quarter', 'by year': 'year' };
 
 /** The Results tab's ribbon groups beside its tables: what it shows, the periods, what colours the bars, following the
  * date, and the solids in the view. */
 export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsView; look: ResultsLook; onLook: (l: ResultsLook) => void }) {
   const by = look.colourBy ?? defaultColourBy(view);
-  const { kind } = useScheduleDate();
+  const { kind: asked } = useScheduleDate();
+  const kind = shownBy(view, asked)?.what ?? asked;
   // The solids in the view by when they were dug (decision 0140), in the periods picked here.
   const { colouring } = useWorkspace();
   const step = DATE_STEPS[kind];
@@ -96,7 +97,7 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
         </RibbonRow>
       </RibbonGroup>
       <RibbonGroup name="Periods">
-        <Choice value={kind} options={PERIOD_KEYS} labels={PERIOD_WORDS} onChange={setPeriodKind} label="What the reports, the period rows and the blocks go by: months, quarters or years" />
+        <Choice value={kind} options={tickedKeys(view)} labels={PERIOD_WORDS} onChange={setPeriodKind} label="What the reports, the period rows and the blocks go by: each period ticked under Reports" />
       </RibbonGroup>
       {look.show === 'summary' && (
         <RibbonGroup name="Bars by">
@@ -133,11 +134,12 @@ export function ResultsRibbon({ view, look, onLook }: { view: ScheduleResultsVie
 export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; look: ResultsLook; table: string | null }) {
   const colourThis = useColourThis();
   const { hour, kind } = useScheduleDate();
-  const periods = view.periods.find((p) => p.what === kind) ?? view.periods[0];
+  const periods = shownBy(view, kind);
   const pick = periods ? periodAt(periods.edges, hour) : 0;
 
   if (!periods) return <div className="p-3 text-muted-foreground">The output has no tasks to cut into periods: run it again.</div>;
-  const leaves = periods.dug.reduce((a, b) => a + b, 0);
+  // A year has every leaf: shifts, days and weeks may stop before the last of them.
+  const leaves = (view.periods.find((p) => p.what === 'by year') ?? periods).dug.reduce((a, b) => a + b, 0);
   const label = periods.labels[pick] ?? '';
   const tasks = `${numbered(view.unit_hours.reduce((n, u) => n + u.tasks, 0), 'task')} on ${numbered(view.units.length, 'unit')}`;
   const upto = (
@@ -169,9 +171,12 @@ export function ResultsBody({ view, look, table }: { view: ScheduleResultsView; 
       {look.show === 'summary' && (
         <>
           <ByPeriod view={view} periods={periods} />
-          <GanttCard view={view} look={look} span={periodSpan(periods, pick, view.end_hour)} hour={hour} />
+          <GanttCard view={view} look={look} span={periodSpan(periods, pick)} hour={hour} />
           <section className="flex shrink-0 flex-col gap-1" style={{ height: Math.min(periods.labels.length * ROW + 52, 440) }} data-slot="schedule-periods">
-            <h3 className="font-semibold">Every {PERIOD_WORDS[periods.what].toLowerCase()}</h3>
+            <h3 className="font-semibold">
+              Every {PERIOD_WORDS[periods.what].toLowerCase()}
+              {periods.until < view.end_hour && <span className="font-normal text-muted-foreground" data-slot="periods-stop"> to {hourWhen(view.start, periods.until)}, of a run to {timeWords(view.end)}</span>}
+            </h3>
             <PeriodRows view={view} periods={periods} pick={pick} follow={look.follow} />
           </section>
         </>
@@ -235,7 +240,7 @@ function ByPeriod({ view, periods }: { view: ScheduleResultsView; periods: Perio
   }, [bars, periods, fill, places]);
   if (!bars) return null;
   return (
-    <Card slot="output-by-period" title={`${bars.what} ${periods.what === 'reporting' ? 'by reporting period' : periods.what}`} small={bars.unit} className="shrink-0">
+    <Card slot="output-by-period" title={`${bars.what} ${periods.what}`} small={bars.unit} className="shrink-0">
       <div ref={box} className="h-52 w-full" role="img" aria-label={`${bars.what} in each period, the same as in the rows below`} data-slot="output-bars" data-periods={bars.values.length} data-total={bars.values.reduce((a, v) => a + v, 0)} data-unit={bars.unit} />
     </Card>
   );

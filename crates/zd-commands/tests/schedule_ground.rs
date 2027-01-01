@@ -189,6 +189,25 @@ fn each_period_s_polygon_is_what_was_finished_in_it_with_its_units() {
     assert!((area(s.project().object(created(&r)[0]).unwrap()) - 25_000.0).abs() < 1e-6);
 }
 
+/// Days for two days: blocks 1 and 2 are done at 27.4 and 41.1 h, both on 31 January, and the other three after the days stop,
+/// so in none of them (0154). A period it isn't reported by is refused.
+#[test]
+fn polygons_by_day_leave_out_what_is_dug_after_the_days_stop() {
+    use zd_commands::builtin::{EveryPeriod, schedule_outlines_view};
+    let (mut s, id, _) = strip();
+    let t = s.project().objects().find(|o| o.name == "Base periods").unwrap().id;
+    s.run("table.set_rows", json!({ "table": t, "columns": ["period", "length", "to"], "rows": [["day", "", "2 days"], ["month", "", ""]] })).unwrap();
+    s.run("schedule.run", json!({ "schedule": id })).unwrap();
+    let r = s.run("schedule.period_polygons", json!({ "schedule": id, "every": "day" })).unwrap();
+    let made: Vec<_> = created(&r).into_iter().map(|i| s.project().object(i).unwrap().clone()).collect();
+    assert_eq!(made.iter().map(|o| (word(o, "period"), word(o, "blocks"))).collect::<Vec<_>>(), [("2027-01-31".to_string(), "2".to_string())]);
+    let v = schedule_outlines_view(s.project(), id, ran(&s, id), EveryPeriod::Day, std::sync::Arc::new(zd_commands::RunControl::new())).unwrap();
+    assert_eq!(v.periods.iter().map(|p| p.blocks).sum::<usize>(), 2);
+    let e = s.run("schedule.period_polygons", json!({ "schedule": id, "every": "week" })).unwrap_err().to_string();
+    assert!(e.contains("Base isn't reported by week: tick it in its reporting periods"), "{e}");
+    assert_eq!(created(&s.run("schedule.period_polygons", json!({ "schedule": id, "every": "reporting" })).unwrap()).len(), 2, "what 0154 took the place of reads as months");
+}
+
 /// The results kept as the app keeps them, for a live view.
 fn ran(s: &Session, id: ObjectId) -> std::sync::Arc<zd_commands::builtin::ScheduleResultsView> {
     std::sync::Arc::new(zd_commands::builtin::schedule_results(s.project(), id).unwrap().unwrap())

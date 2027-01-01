@@ -42,7 +42,7 @@ test('an hour is in the last period begun by then; the last period runs to the e
   assert.equal(periodAt(months.edges, 0), 0);
   assert.equal(periodAt(months.edges, 47.99), 0);
   assert.equal(periodAt(months.edges, 48), 1, 'February begins at its first hour');
-  assert.deepEqual(periodSpan(months, 1, view.end_hour), [48, view.end_hour]);
+  assert.deepEqual(periodSpan({ ...months, until: view.end_hour }, 1), [48, view.end_hour]);
   assert.equal(dugTo(months, 0), 2);
   assert.equal(dugTo(months, 1), 10);
 });

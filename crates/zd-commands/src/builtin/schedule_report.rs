@@ -366,8 +366,11 @@ pub fn schedule_report(held: &SetupCache, project: &Project, id: ObjectId, ask: 
     let kinds = Kinds::of(project, s, &run, &mut said);
     let sheets = Sheets { run: &run, kinds: &kinds, product: product.as_ref(), line, year: report.year };
     let by = |by: ReportBy| report_edges(by, report.year, &reporting, &line, end);
-    if report.by == ReportBy::Reporting {
+    if let Some(grain) = report.by.short() {
         said.extend(reporting_said.map(|e| format!("{e}; the usual reporting periods are used")));
+        if !reporting.iter().any(|r| r.grain == grain) {
+            said.push(format!("{} isn't reported by {}, so the usual are used: tick it in its reporting periods", o.name, grain.word()));
+        }
     }
 
     let edges = by(report.by);
