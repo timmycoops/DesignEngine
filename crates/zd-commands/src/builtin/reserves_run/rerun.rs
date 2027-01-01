@@ -254,7 +254,8 @@ pub(crate) fn onto_own_copies(project: &zd_core::Project, table: ObjectId, p: &m
 /// Whether a dataflow or parameter table gives what it gave at an earlier revision: the same but for its name and folder,
 /// or a parameter table split since into parts, all still read, that give every column as it did (0157), and a dataflow
 /// the same but for reading those parts.
-fn reads_the_same(project: &zd_core::Project, then: &Object, o: &Object, now: &std::collections::BTreeSet<ObjectId>) -> bool {
+/// `copies` are the table's own copies, each to the original a run before them read.
+fn reads_the_same(project: &zd_core::Project, then: &Object, o: &Object, now: &std::collections::BTreeSet<ObjectId>, copies: &BTreeMap<ObjectId, ObjectId>) -> bool {
     use super::super::parameters_split::{read_differently, split_root, unsplit};
     match (&then.body, &o.body) {
         (Body::ParameterTable(then), Body::ParameterTable(_)) => {
@@ -271,7 +272,10 @@ fn reads_the_same(project: &zd_core::Project, then: &Object, o: &Object, now: &s
             then == now || {
                 let mut was = (**now).clone();
                 was.parameters = unsplit(project, &now.parameters);
-                was == **then
+                was == **then || {
+                    zd_core::recipe::repoint_dataflow(&mut was, copies);
+                    was == **then
+                }
             }
         }
         _ => false,
@@ -297,13 +301,14 @@ pub(crate) fn read_since(project: &zd_core::Project, log: &[crate::LogEntry], re
     };
     let owning = |o: &Object| made_by(o) == Some(super::super::OwnRecipe::NAME);
     let recipe = |o: &Object| matches!(o.body, Body::Dataflow(_) | Body::ParameterTable(_));
+    let originals = zd_core::recipe::copied_from(project, table.id);
     let mut out = Vec::new();
     for input in record.inputs.iter().filter(|i| i.id != table.id) {
         match project.object(input.id) {
             Some(o) if recipe(o) && !now.contains(&o.id) => {}
             Some(o) if o.revision == input.revision => {}
             // Renamed, put in a folder, or split into parts that give what it gave (0157): no number changed.
-            Some(o) if recipe(o) && project.revision(input.id, input.revision).is_some_and(|then| reads_the_same(project, then, o, &now)) => {}
+            Some(o) if recipe(o) && project.revision(input.id, input.revision).is_some_and(|then| reads_the_same(project, then, o, &now, &originals)) => {}
             Some(o) if matches!(o.body, Body::Solid(_)) => out.push(ReadSince::Block(o.name.clone())),
             Some(o) if o.revision == input.revision + 1 && owning(o) => {}
             Some(o) => out.push(ReadSince::Other(o.name.clone())),
@@ -343,7 +348,12 @@ pub(crate) fn read_since(project: &zd_core::Project, log: &[crate::LogEntry], re
             _ => false,
         };
         for o in now.iter().filter(|id| !read.contains(id)).filter_map(|id| project.object(*id)) {
-            if copy_of_read(o) && !owning(o) && since(o) {
+            // Its own copy renamed, put in a folder or split since (0157) gives what the original it was run on gave.
+            let same = || {
+                let input = originals.get(&o.id).and_then(|from| record.inputs.iter().find(|i| i.id == *from));
+                input.and_then(|i| project.revision(i.id, i.revision)).is_some_and(|then| reads_the_same(project, then, o, &now, &originals))
+            };
+            if copy_of_read(o) && !owning(o) && since(o) && !same() {
                 out.push(ReadSince::Other(o.name.clone()));
             }
         }

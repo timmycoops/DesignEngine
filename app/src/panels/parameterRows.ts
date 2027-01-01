@@ -1,14 +1,7 @@
 /**
- * The words and edits behind the narrow set-up sheets (Tim, 8 December, beside the prototype): a parameter table read a
- * row at a time, its values typed and laid back on it. Kept apart from React so the tests run on them.
+ * The words round a parameter's grid (decision 0157): its columns by name, what a picked block takes and from which row,
+ * and the list of parameters in their folders. Kept apart from React so the tests run on them.
  */
-
-type Value = number | string;
-interface Table {
-  filters: string[];
-  columns: { name: string; unit?: string; text?: boolean; note?: string }[];
-  rows: { when?: Record<string, string>; values: Record<string, Value> }[];
-}
 
 /** A parameter's name in words: `roof_loss` reads Roof loss, `ws_strip_ratio` Ws strip ratio. */
 export function paramLabel(name: string): string {
@@ -16,56 +9,49 @@ export function paramLabel(name: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : name;
 }
 
-/** A row of the table named by what it's for: `coal`, `coal · seam U`, or `every row` where it says nothing. */
-export function rowLabel(table: Table, row: Table['rows'][number] | undefined): string {
-  if (!row) return '';
-  const said = table.filters.map((f) => row.when?.[f]).filter((w): w is string => !!w && w !== '*' && w.toLowerCase() !== 'any');
-  return said.length ? said.join(' · ') : 'every row';
+/** Where a picked block's value in a column comes from: the row's range in words, or the other parameter it's read from. */
+export interface From {
+  value: string;
+  /** `Seam L, strips 4-6`, or `Losses, row 3` of a parameter read before this one. */
+  from: string;
+  elsewhere: boolean;
+  /** A row above it fits the block too, and leaves this column blank. */
+  below: boolean;
 }
 
-/** The row a sheet opens on: the one giving the most values, the first of equals. */
-export function valuesRow(table: Table): number {
-  let best = 0;
-  table.rows.forEach((r, i) => {
-    if (Object.keys(r.values).length > Object.keys(table.rows[best].values).length) best = i;
-  });
-  return best;
+/** One row and the values the block takes from it. */
+export interface Taken extends Omit<From, 'value'> {
+  values: { label: string; value: string; unit: string }[];
 }
 
-/** Typed values, keyed `row|column`, that differ from the table's: what Save and run would write. */
-export function changedValues(table: Table, typed: ReadonlyMap<string, string>): string[] {
-  return [...typed.entries()]
-    .filter(([key, text]) => {
-      const [r, column] = split(key);
-      const saved = table.rows[r]?.values[column];
-      return text.trim() !== (saved === undefined ? '' : String(saved));
-    })
-    .map(([key]) => key);
-}
-
-/**
- * The table with the typed values laid on it: a number column takes a number, a blank takes the value out of that row.
- * A word in a number column is refused, its parameter named.
- */
-export function withValues(table: Table, typed: ReadonlyMap<string, string>): Table | string {
-  const rows = table.rows.map((r) => ({ ...r, values: { ...r.values } }));
-  for (const key of changedValues(table, typed)) {
-    const [r, column] = split(key);
-    const text = (typed.get(key) ?? '').trim();
-    const c = table.columns.find((x) => x.name === column);
-    if (!c || !rows[r]) continue;
-    if (text === '') delete rows[r].values[column];
-    else if (c.text) rows[r].values[column] = text;
-    else {
-      const n = Number(text);
-      if (!Number.isFinite(n)) return `${paramLabel(column)} takes a number, not “${text}”`;
-      rows[r].values[column] = n;
+/** What a picked block takes, a row at a time in the columns' order, and the columns nothing gives it. */
+export function takenBy(columns: readonly { name: string; unit: string }[], from: (column: string) => From | null): { taken: Taken[]; none: string[] } {
+  const taken: Taken[] = [];
+  const none: string[] = [];
+  for (const c of columns) {
+    const f = from(c.name);
+    if (!f) {
+      none.push(paramLabel(c.name));
+      continue;
     }
+    let row = taken.find((t) => t.from === f.from && t.elsewhere === f.elsewhere);
+    if (!row) taken.push((row = { from: f.from, elsewhere: f.elsewhere, below: f.below, values: [] }));
+    row.values.push({ label: paramLabel(c.name), value: f.value, unit: c.unit });
   }
-  return { ...table, rows };
+  return { taken, none };
 }
 
-function split(key: string): [number, string] {
-  const bar = key.indexOf('|');
-  return [Number(key.slice(0, bar)), key.slice(bar + 1)];
+/** A list in its folders: those in none first, then each folder by name, the order within as it was. */
+export function inFolders<T extends { folder?: string | null }>(list: readonly T[]): { folder: string; items: T[] }[] {
+  const folders = new Map<string, T[]>();
+  for (const o of list) {
+    const folder = o.folder?.trim() ?? '';
+    const held = folders.get(folder);
+    if (held) held.push(o);
+    else folders.set(folder, [o]);
+  }
+  return [...folders.entries()].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true })).map(([folder, items]) => ({ folder, items }));
 }
+
+/** `3 rows · 1 column`. */
+export const sizeWords = (rows: number, columns: number) => `${rows} row${rows === 1 ? '' : 's'} · ${columns} column${columns === 1 ? '' : 's'}`;

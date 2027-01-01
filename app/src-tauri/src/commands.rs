@@ -311,7 +311,14 @@ pub async fn object_details(id: ObjectId, state: State<'_, AppState>) -> Result<
             attributes: object.attributes.iter().filter(|(name, _)| *name != zd_commands::builtin::TRUCKS_RAN_ATTRIBUTE).map(|(name, value)| (name, value.clone())).collect(),
             bounds: bounds(&object).map(|b| [b.min, b.max]),
             history,
-            measures: measure(&object.body),
+            measures: match &object.body {
+                // Its rows' ranges by name, as they're typed; `parameters.save` puts the ids back.
+                Body::ParameterTable(t) => {
+                    let parameters = zd_commands::builtin::ranges_by_name(project, id, t);
+                    Measures::ParameterTable { csv: parameters.to_csv(), parameters }
+                }
+                body => measure(body),
+            },
         })
     })
     .await?
@@ -2827,6 +2834,8 @@ pub struct ParametersPicked {
     /// The dataflow they're read by, if any.
     dataflow: Option<String>,
     picked: Option<zd_core::Picked>,
+    /// The picked solid's place in words: `Strip 5, block B2, seam L`.
+    place: Option<String>,
 }
 
 /// What reads a parameter table (Table setup plan, decision 4): every dataflow, add-on, reserves table and calculated
@@ -2842,9 +2851,9 @@ pub async fn parameters_read_by(table: ObjectId, state: State<'_, AppState>) -> 
 }
 
 /// The tables read with a parameter table (those of the first dataflow that reads it, in its order, or it alone) and, for
-/// a picked solid, the rows it fits and the row each value comes from.
+/// a picked solid, the rows it fits and the row each value comes from, this table as edited where `content` is given.
 #[tauri::command]
-pub async fn parameters_picked(table: ObjectId, solid: Option<ObjectId>, state: State<'_, AppState>) -> Result<ParametersPicked, String> {
+pub async fn parameters_picked(table: ObjectId, solid: Option<ObjectId>, content: Option<zd_core::ParameterTable>, state: State<'_, AppState>) -> Result<ParametersPicked, String> {
     let app = state.app.clone();
     blocking(move || {
         let app = app.lock();
@@ -2857,18 +2866,45 @@ pub async fn parameters_picked(table: ObjectId, solid: Option<ObjectId>, state: 
             Some((name, ids)) => (Some(name), ids),
             None => (None, vec![table]),
         };
-        let mut tables = Vec::new();
-        let mut bodies = Vec::new();
-        for id in ids {
-            let Some(o) = project.object(id) else { continue };
-            if let zd_core::Body::ParameterTable(t) = &o.body {
-                tables.push((id, o.name.clone()));
-                bodies.push(t.clone());
-            }
-        }
-        let refs: Vec<&zd_core::ParameterTable> = bodies.iter().map(|t| &**t).collect();
-        let picked = solid.and_then(|s| project.object(s)).filter(|s| matches!(s.body, zd_core::Body::Solid(_))).map(|s| zd_core::ParameterTable::picked(&refs, &s.attributes));
-        Ok(ParametersPicked { tables, dataflow, picked })
+        let tables: Vec<(ObjectId, String)> = ids.iter().filter_map(|&id| project.object(id)).filter(|o| matches!(o.body, Body::ParameterTable(_))).map(|o| (o.id, o.name.clone())).collect();
+        let ids: Vec<ObjectId> = tables.iter().map(|(id, _)| *id).collect();
+        let picked = solid.and_then(|s| zd_commands::builtin::parameters_for_solid(project, &ids, content.as_ref().map(|t| (table, t)), s));
+        let place = solid.filter(|_| picked.is_some()).and_then(|s| zd_commands::builtin::solid_in_words(project, &ids, s));
+        Ok(ParametersPicked { tables, dataflow, picked, place })
+    })
+    .await?
+}
+
+/// Each row of a parameter as edited with the blocks it's for, and whether it touches the range typed above it
+/// (decision 0157).
+#[tauri::command]
+pub async fn parameters_rows(table: ObjectId, content: zd_core::ParameterTable, looked: std::collections::BTreeMap<String, String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::ParameterRows, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::parameter_rows(app.session.project(), table, &content, &looked).map_err(named(&app.session))
+    })
+    .await?
+}
+
+/// Picked solids as the ranges a new row of a parameter is for, in words (decision 0157).
+#[tauri::command]
+pub async fn parameters_range_of(table: ObjectId, solids: Vec<ObjectId>, state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::range_of_solids(app.session.project(), table, &solids).map_err(named(&app.session))
+    })
+    .await?
+}
+
+/// How a parameter table could be split into parameters of their own columns (decision 0157).
+#[tauri::command]
+pub async fn parameters_split_suggestion(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::SplitSuggestion, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let app = app.lock();
+        zd_commands::builtin::split_suggestion(app.session.project(), table).map_err(named(&app.session))
     })
     .await?
 }

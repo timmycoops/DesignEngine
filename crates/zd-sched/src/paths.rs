@@ -1401,7 +1401,8 @@ pub fn blocks_in_words(table: &Table, levels: &[String], strip: usize, block: us
 
 /// The filter words that keep exactly the picked leaves, each its words down to the table's last level: a block picked
 /// whole as [`blocks_in_words`] says it, and where only some of a block's horizons are, those named (`strip: 3; block:
-/// B4-B9; horizon: U`), blocks with the same ones picked together. Read back, the words must fit exactly those leaves.
+/// B4-B9; horizon: U`), blocks with the same ones picked together. With more levels below the block, a part picked whole is
+/// said by its own word alone (`seam: U` for its every bench). Read back, the words must fit exactly those leaves.
 pub fn leaves_in_words(table: &Table, levels: &[String], strip: usize, block: usize, picked: &[Vec<String>]) -> Result<Vec<String>, String> {
     let words = table.level_words();
     let lower = |k: &mut dyn Iterator<Item = &str>| k.map(|w| w.trim().to_lowercase()).collect::<Vec<_>>();
@@ -1415,6 +1416,7 @@ pub fn leaves_in_words(table: &Table, levels: &[String], strip: usize, block: us
     // Each block with a leaf picked: its horizons picked, and whether that's all of them, in the table's order.
     let mut at: HashMap<Vec<String>, usize> = HashMap::new();
     let mut blocks: Vec<(Vec<String>, Vec<Vec<String>>, bool)> = Vec::new();
+    let mut under: Vec<Vec<(Vec<String>, bool)>> = Vec::new();
     let mut want = vec![false; table.rows()];
     let keys: Vec<Vec<String>> = (0..table.rows()).map(|r| lower(&mut words.iter().map(|w| w[r].as_str()))).collect();
     let has: BTreeSet<Vec<String>> = wanted.keys().map(|k| k[..=block].to_vec()).collect();
@@ -1424,8 +1426,10 @@ pub fn leaves_in_words(table: &Table, levels: &[String], strip: usize, block: us
         }
         let b = *at.entry(key[..=block].to_vec()).or_insert_with(|| {
             blocks.push(((0..=block).map(|k| words[k][r].clone()).collect(), Vec::new(), true));
+            under.push(Vec::new());
             blocks.len() - 1
         });
+        under[b].push(((block + 1..levels.len()).map(|k| words[k][r].clone()).collect(), wanted.contains_key(key)));
         match wanted.get_mut(key) {
             Some(found) => {
                 (*found, want[r]) = (true, true);
@@ -1439,6 +1443,12 @@ pub fn leaves_in_words(table: &Table, levels: &[String], strip: usize, block: us
     }
     if let Some((k, _)) = wanted.iter().find(|(_, found)| !**found) {
         return Err(format!("it has no {}", k.join(" › ")));
+    }
+    if block + 2 < levels.len() {
+        // Each block's leaves as the fewest words below it, and those with the same words together.
+        for (b, leaves) in blocks.iter_mut().zip(&under) {
+            b.1 = parts_in_words(&levels[block + 1..], &leaves.iter().collect::<Vec<_>>()).into_iter().map(|w| vec![w]).collect();
+        }
     }
     // The blocks picked whole together, but for one whose horizons are those picked of others.
     let some: Vec<Vec<Vec<String>>> = blocks.iter().filter(|b| !b.2).map(|b| b.1.clone()).collect();
@@ -1457,7 +1467,7 @@ pub fn leaves_in_words(table: &Table, levels: &[String], strip: usize, block: us
             match below {
                 None => out.push(range),
                 Some(b) if block + 2 == levels.len() => out.push(format!("{range}; {}: {}", name(block + 1), b.iter().map(|w| w[0].as_str()).collect::<Vec<_>>().join(", "))),
-                Some(b) => out.extend(b.iter().map(|w| format!("{range}; {}", w.iter().enumerate().filter(|(_, w)| !w.is_empty()).map(|(k, w)| format!("{}: {w}", name(block + 1 + k))).collect::<Vec<_>>().join("; ")))),
+                Some(b) => out.extend(b.iter().map(|w| if w[0].is_empty() { range.clone() } else { format!("{range}; {}", w[0]) })),
             }
         }
     }
@@ -1471,6 +1481,38 @@ pub fn leaves_in_words(table: &Table, levels: &[String], strip: usize, block: us
         return Err("the picked horizons can't be said in words that keep only them (two of one name in a block?)".into());
     }
     Ok(out)
+}
+
+/// The picked leaves under a block in the fewest words: nothing more said where all are, else each word of the next level
+/// that holds one, those alike below it listed together.
+fn parts_in_words(levels: &[String], leaves: &[&(Vec<String>, bool)]) -> Vec<String> {
+    if levels.is_empty() || leaves.iter().all(|l| l.1) {
+        return vec![String::new()];
+    }
+    let depth = leaves[0].0.len() - levels.len();
+    let mut children: Vec<(&str, Vec<&(Vec<String>, bool)>)> = Vec::new();
+    for &l in leaves {
+        let word = l.0[depth].as_str();
+        match children.iter_mut().find(|c| c.0.trim().eq_ignore_ascii_case(word.trim())) {
+            Some(c) => c.1.push(l),
+            None => children.push((word, vec![l])),
+        }
+    }
+    let mut alike: Vec<(Vec<String>, Vec<&str>)> = Vec::new();
+    for (word, leaves) in children.into_iter().filter(|c| c.1.iter().any(|l| l.1)) {
+        let below = parts_in_words(&levels[1..], &leaves);
+        // A blank has no word to list: it's left unsaid, and refused when read back if that takes in more.
+        match alike.iter_mut().find(|a| a.0 == below && !word.is_empty() && !a.1[0].is_empty()) {
+            Some(a) => a.1.push(word),
+            None => alike.push((below, vec![word])),
+        }
+    }
+    let mut out = Vec::new();
+    for (below, words) in alike {
+        let said = if words[0].is_empty() { String::new() } else { format!("{}: {}", levels[0].to_lowercase(), words.join(", ")) };
+        out.extend(below.iter().map(|b| [said.as_str(), b.as_str()].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("; ")));
+    }
+    out
 }
 
 /// Picked blocks as one line (decision 0131, 7): the range round them (the picked strips and blocks, each a list in the

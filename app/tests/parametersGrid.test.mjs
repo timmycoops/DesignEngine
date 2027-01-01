@@ -1,13 +1,13 @@
-// The Parameters tab's grid (decision 0075, 5d): a parameter table to a grid and back, what stops a save, edits shown,
-// rows and columns moved, and cells pasted from Excel. Run with `pnpm test`.
+// A parameter's grid (decision 0157): a row a range, its own columns across; to a grid and back, what stops a save, edits
+// shown, rows and columns moved, and cells pasted from Excel. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   addColumn,
+  addRowsFor,
   cellEdited,
   columnEdited,
   copyText,
-  copyTextTurned,
   deleteRows,
   fromGrid,
   gridEdited,
@@ -15,8 +15,9 @@ import {
   moveColumn,
   moveRow,
   paste,
-  pasteTurned,
   parseClipboard,
+  RANGE,
+  rangeWords,
   setCell,
   toGrid,
   newWordName,
@@ -42,10 +43,11 @@ const table = {
 };
 const col = (g, name) => g.columns.find((c) => c.name === name).key;
 
-test('a table reads into a grid and back unchanged', () => {
+test('a parameter reads into rows of ranges and back unchanged', () => {
   const g = toGrid(table);
-  assert.deepEqual(g.columns.map((c) => `${c.kind}:${c.name}`), ['filter:seam', 'filter:strip', 'value:ash_cutoff', 'value:waste_rd', 'value:loader']);
-  assert.equal(g.rows[1].cells[col(g, 'seam')], 'U, M');
+  assert.deepEqual(g.columns.map((c) => `${c.kind}:${c.name}`), ['range:Range', 'value:ash_cutoff', 'value:waste_rd', 'value:loader']);
+  assert.deepEqual(g.rows.map((r) => r.cells[RANGE]), ['seam: U; strip: 1-5', 'seam: U, M', '']);
+  assert.deepEqual(g.rows.map((r) => rangeWords(r.cells[RANGE])), ['Seam U, strips 1-5', 'Seams U, M', 'Everywhere']);
   assert.equal(g.rows[2].cells[col(g, 'waste_rd')], '2.3');
   const back = fromGrid(g);
   assert.deepEqual(back.problems, []);
@@ -53,18 +55,50 @@ test('a table reads into a grid and back unchanged', () => {
   assert.equal(gridEdited(g, 3, g.columns.map((c) => c.key)), false);
 });
 
+test('a range reads in words: one value, a list, a run, a not, a saved range by its name', () => {
+  assert.equal(rangeWords('seam: L; strip: 4-6'), 'Seam L, strips 4-6');
+  assert.equal(rangeWords('block: B04-B09'), 'Blocks B04-B09');
+  assert.equal(rangeWords('material: !waste'), 'Material not waste');
+  assert.equal(rangeWords('range: Fault blocks'), 'Fault blocks');
+  assert.equal(rangeWords('strip: *'), 'Everywhere');
+  assert.equal(rangeWords('seam L'), 'seam L', 'one that does not read stays as typed');
+});
+
+test('a range typed: its filters as the parameter spells them, a new one added to what its rows are chosen by', () => {
+  let g = toGrid(table);
+  g = setCell(g, g.rows[0].key, RANGE, 'Seam: L; range: Fault blocks');
+  const { table: t, problems } = fromGrid(g);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(t.rows[0], { when: { seam: 'L', range: 'Fault blocks' }, values: { ash_cutoff: 30 } });
+  assert.deepEqual(t.filters, ['seam', 'strip', 'range']);
+  assert.deepEqual(table.filters, ['seam', 'strip'], 'the saved one is left as it was');
+  // One that doesn't read stops the save, said at its cell.
+  const bad = fromGrid(setCell(g, g.rows[0].key, RANGE, 'seam L'));
+  assert.equal(bad.problems[0].column, RANGE);
+  assert.match(bad.problems[0].why, /needs an attribute, a colon/);
+});
+
 test('a word in a number column, a column with no name or named twice, stop the save; blank rows are left out', () => {
   let g = toGrid(table);
   g = setCell(g, g.rows[0].key, col(g, 'ash_cutoff'), '3O');
-  g = insertRow(g);
-  g = addColumn(g, 'value');
+  g = insertRow(g, 1);
+  g = addColumn(g);
   g = { ...g, columns: g.columns.map((c) => (c.name === 'value' ? { ...c, name: 'Ash_Cutoff' } : c)) };
-  const { problems, blankRows } = fromGrid(g);
+  const { problems, blankRows, kept } = fromGrid(g);
   assert.deepEqual(problems.map((p) => p.why), ['Ash_Cutoff is named twice', "ash_cutoff holds numbers, not '3O'"]);
   assert.equal(blankRows, 1);
-  // Words are fine in a words column, and a number in one stays a word.
-  const h = setCell(toGrid(table), toGrid(table).rows[0].key, 'x', '');
-  assert.deepEqual(fromGrid(h).problems, []);
+  assert.deepEqual(kept, [g.rows[0].key, g.rows[2].key, g.rows[3].key], 'the rows saved, by key, past the blank one');
+  // A column may be called range: it's the parameter's own, not the rows' ranges.
+  const own = toGrid({ filters: [], columns: [{ name: 'range', unit: 'km' }], rows: [{ values: { range: 2 } }] });
+  assert.deepEqual(fromGrid(own), { table: { filters: [], columns: [{ name: 'range', unit: 'km' }], rows: [{ values: { range: 2 } }] }, problems: [], blankRows: 0, kept: [own.rows[0].key] });
+});
+
+test('a new row goes at the top, so no wider row takes its blocks first, or above the row picked', () => {
+  const g = toGrid(table);
+  const made = addRowsFor(g, ['strip: 4-6; seam: L']);
+  assert.deepEqual(made.grid.rows.map((r) => rangeWords(r.cells[RANGE])), ['Strips 4-6, seam L', 'Seam U, strips 1-5', 'Seams U, M', 'Everywhere']);
+  assert.equal(addRowsFor(g, ['strip: 2'], 2).grid.rows[2].cells[RANGE], 'strip: 2');
+  assert.deepEqual(made.added, [made.grid.rows[0].key]);
 });
 
 test('an edited cell shows as edited wherever its row and column move; a new row or column is all edited', () => {
@@ -74,31 +108,31 @@ test('an edited cell shows as edited wherever its row and column move; a new row
   g = setCell(g, g.rows[2].key, ash, '36');
   g = moveRow(g, g.rows[2].key, -1);
   assert.equal(g.rows[1].saved, 2);
-  assert.ok(cellEdited(g.rows[1], g.columns[2]));
-  assert.ok(!cellEdited(g.rows[2], g.columns[2]), 'a row moved, not edited');
+  assert.ok(cellEdited(g.rows[1], g.columns[1]));
+  assert.ok(!cellEdited(g.rows[2], g.columns[1]), 'a row moved, not edited');
   g = moveColumn(g, col(g, 'loader'), -1);
-  assert.deepEqual(g.columns.map((c) => c.name), ['seam', 'strip', 'ash_cutoff', 'loader', 'waste_rd']);
-  assert.equal(moveColumn(g, col(g, 'ash_cutoff'), -1), g, 'values stay after the filters');
+  assert.deepEqual(g.columns.map((c) => c.name), ['Range', 'ash_cutoff', 'loader', 'waste_rd']);
+  assert.equal(moveColumn(g, col(g, 'ash_cutoff'), -1), g, 'the range stays first');
   g = insertRow(g, 0);
   assert.ok(!cellEdited(g.rows[0], g.columns[0]), 'a blank new cell is nothing to show');
-  g = setCell(g, g.rows[0].key, col(g, 'seam'), 'L');
+  g = setCell(g, g.rows[0].key, RANGE, 'seam: L');
   assert.ok(cellEdited(g.rows[0], g.columns[0]));
-  g = addColumn(g, 'filter');
-  assert.deepEqual(g.columns.map((c) => c.name).slice(0, 3), ['seam', 'strip', 'attribute']);
-  assert.ok(columnEdited(g.columns[2]));
+  g = addColumn(g);
+  assert.equal(g.columns[4].name, 'value');
+  assert.ok(columnEdited(g.columns[4]));
   assert.ok(gridEdited(g, 3, saved));
-  // Its saved table: the new row first, the default row second, as now ordered.
+  // Its saved table: the default row second, as now ordered.
   g = deleteRows(g, new Set([g.rows[0].key]));
-  g = { ...g, columns: g.columns.filter((c) => c.name !== 'attribute') };
+  g = { ...g, columns: g.columns.filter((c) => c.name !== 'value') };
   assert.deepEqual(fromGrid(g).table.rows[1].values, { ash_cutoff: 36, waste_rd: 2.3, loader: 'EX3600' });
 });
 
 test('cells pasted from Excel fill from the cell picked, adding rows; cells past the last column are counted', () => {
-  const block = parseClipboard('M\t6-9\t31\r\n"L, M"\t\t\t2.25\r\n');
-  assert.deepEqual(block, [['M', '6-9', '31'], ['L, M', '', '', '2.25']]);
+  const block = parseClipboard('seam: M; strip: 6-9\t31\r\n"seam: L, M"\t\t2.25\r\n');
+  assert.deepEqual(block, [['seam: M; strip: 6-9', '31'], ['seam: L, M', '', '2.25']]);
   assert.deepEqual(parseClipboard('"a\tb"\t"say ""hi"""\nc'), [['a\tb', 'say "hi"'], ['c']]);
   const g = toGrid(table);
-  const { grid, cut } = paste(g, g.rows[2].key, col(g, 'seam'), block);
+  const { grid, cut } = paste(g, g.rows[2].key, RANGE, block);
   assert.equal(cut, 0);
   assert.equal(grid.rows.length, 4);
   assert.deepEqual(fromGrid(grid).table.rows.slice(2), [
@@ -106,23 +140,7 @@ test('cells pasted from Excel fill from the cell picked, adding rows; cells past
     { when: { seam: 'L, M' }, values: { waste_rd: 2.25 } },
   ]);
   assert.equal(paste(g, g.rows[0].key, col(g, 'loader'), [['a', 'b', 'c']]).cut, 2);
-  assert.equal(copyText(g, new Set([g.rows[1].key])), 'when seam\twhen strip\tash_cutoff (%)\twaste_rd (t/m3)\tloader\nU, M\t\t\t2.4\t');
-});
-
-test('turned, as the tab shows it: a pasted line runs across the rows for one parameter, adding rows; copy runs the same way', () => {
-  const g = toGrid(table);
-  // Pasted at row 3's seam: seam across rows 3 and 4, then strip, then ash_cutoff with a cell left out.
-  const block = parseClipboard('M\tL, M\n6-9\n31\t\n');
-  const { grid, cut } = pasteTurned(g, g.rows[2].key, col(g, 'seam'), block);
-  assert.equal(cut, 0);
-  assert.equal(grid.rows.length, 4);
-  assert.deepEqual(fromGrid(grid).table.rows.slice(2), [
-    { when: { seam: 'M', strip: '6-9' }, values: { ash_cutoff: 31, waste_rd: 2.3, loader: 'EX3600' } },
-    { when: { seam: 'L, M' }, values: {} },
-  ]);
-  // Three lines from loader, the last parameter: two lines past it are left out.
-  assert.equal(pasteTurned(g, g.rows[0].key, col(g, 'loader'), [['a'], ['b'], ['c']]).cut, 2);
-  assert.equal(copyTextTurned(g, new Set([g.rows[1].key, g.rows[2].key])), 'when seam\tU, M\t\nwhen strip\t\t\nash_cutoff (%)\t\t35\nwaste_rd (t/m3)\t2.4\t2.3\nloader\t\tEX3600');
+  assert.equal(copyText(g, new Set([g.rows[1].key])), 'Range\tash_cutoff (%)\twaste_rd (t/m3)\tloader\nseam: U, M\t\t2.4\t');
 });
 
 test('a dataflow field changes where it comes from and how it adds up', () => {

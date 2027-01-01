@@ -21,7 +21,10 @@ Decisions: 0065 to 0075 and 0077 (workflows, reserves dataflow, working sections
 - `ParameterTable`: assumptions any tool reads (reserves settings now; dragline, haulage, equipment later): filter
   columns (the bench rules' syntax) and value columns with units, read top down, each value from the first row that fits
   and holds it, tables read in order so a case's rows go first; CSV in and out; edited as grids, with the dataflow, in the Parameters tab, a picked solid's
-  values traced to their row (`docs/decisions/0075-reserves-in-the-app.md`). `Dataflow`: a reserves dataflow's fields
+  values traced to their row (`docs/decisions/0075-reserves-in-the-app.md`). Each is a small table of its own columns, a row a range of
+  blocks (0157): filter words or a range saved on the table, kept by id under the `range` key, shown and typed by name (`ranges_by_name`,
+  `parameters.save`); whatever reads a row's filters goes through `ParameterRow::fits`, on attributes that carry the thing's ranges
+  (`Ranges::carrying`). `parameters.split` makes a big one into several, every block's values compared first. `Dataflow`: a reserves dataflow's fields
   (with where each value comes from), steps by name and the parameter tables it reads; a step may be a formula step, Starlark run on the units its filter fits after `initialise`, `join_benches`, `working_sections`, `rom_dilution` or `rom`, checked and its known answers run when saved, edited in the Parameters tab's formula panel and run there on a picked block line by line (`docs/decisions/0077-formulas-in-starlark.md`); a block's column opened
   step by step gives each step's units, the settings it read, its workings and what it wrote to the reserves table, a
   folder each, shown in the Reserves case tab (the Dataflow tab's until 0105 workstream 7: `docs/decisions/0084-dataflow-view.md`), run live on the

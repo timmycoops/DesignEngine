@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zd_commands::builtin::parameter_rows::{parameter_rows, parameters_for_solid, range_of_solids};
 use zd_commands::builtin::parameters_split::split_suggestion;
-use zd_commands::builtin::{case_state, rerun_params};
+use zd_commands::builtin::{case_state, changed_since, rerun_params};
 use zd_commands::{Command, CommandError, CommandSpec, Inputs, Outcome, Registry, RunRecord, Session};
 use zd_core::{Attributes, Body, Change, ChangeKind, ColumnValues, ObjectId, ParamValue, ParameterTable, Table};
 
@@ -195,6 +195,25 @@ fn a_split_keeps_every_value_and_the_table_up_to_date() {
     moisture.rows[0].values.insert("mad".into(), ParamValue::Number(3.0));
     save(&mut s, made[1], "Moisture", &moisture).unwrap();
     assert_eq!(why(&s, id), vec!["Moisture changed".to_string()]);
+}
+
+/// The table's first run read the originals, before its recipe was its own: a split of its own copy still changes nothing it
+/// reads, and a value changed in a part after does.
+#[test]
+fn a_split_before_the_table_runs_again_leaves_it_up_to_date() {
+    let mut s = session();
+    let (id, own, _) = case(&mut s);
+    let changed = |s: &Session| changed_since(s.project(), s.log(), id).unwrap();
+    assert!(changed(&s).is_empty(), "{:?}", changed(&s));
+    s.run("parameters.split", json!({ "table": own })).unwrap();
+    assert!(changed(&s).is_empty(), "{:?}", changed(&s));
+    assert_eq!(why(&s, id), Vec::<String>::new());
+    let mut first = parameters(&s, own);
+    let c = first.columns[0].name.clone();
+    first.rows.iter_mut().find(|r| r.values.contains_key(&c)).unwrap().values.insert(c, ParamValue::Number(9.0));
+    let name = s.project().object(own).unwrap().name.clone();
+    save(&mut s, own, &name, &first).unwrap();
+    assert_eq!(changed(&s).others, [name]);
 }
 
 #[test]
