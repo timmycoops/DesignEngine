@@ -34,7 +34,7 @@ pub use table_schema::formula_reads;
 mod validity;
 mod workflow;
 
-pub use analyse::{ChartKind, CheckAgainst, CheckKind, TableChart, TableCheck, TableView, Tolerance, ViewSort};
+pub use analyse::{ByPeriod, ChartKind, CheckAgainst, CheckKind, Every, TableChart, TableCheck, TableView, Tolerance, ViewSort};
 pub use attributes::intern;
 pub use bounds::Aabb;
 pub use colours::{ColourBy, ColourLook, ColourRamp, ColourRule, Colours, DateStep, FieldLegend, HiddenRow, MOST_WORD_COLOURS, Material, NO_VALUE, ReadAs, Rgb, RowKey, RunField, band_of, round_cuts, word_colour};

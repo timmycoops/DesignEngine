@@ -25,6 +25,7 @@ use crate::calc_schedule::Runs;
 pub use crate::calc_lookups::{bound, written_out};
 use crate::reserves_view::add_up_column;
 use crate::row_units;
+use crate::table_periods::Parts;
 
 /// The project's objects a calculated column reads, by id: its parameter tables, the scripts it loads and the tables it
 /// looks up.
@@ -42,6 +43,11 @@ pub trait ReadById {
 
     /// The output of a scenario's last run, by the scenario's id (decision 0152); none where it hasn't been run.
     fn run_of(&self, _scenario: ObjectId) -> Option<Arc<zd_core::Object>> {
+        None
+    }
+
+    /// The project it's all in, for what goes past reading an object: a scenario's setup.
+    fn project(&self) -> Option<&zd_core::Project> {
         None
     }
 
@@ -71,6 +77,10 @@ impl ReadById for zd_core::Project {
         let name = &self.object(scenario)?.name;
         crate::builtin::output_of(self, name).and_then(|(o, _)| self.object(o.id)).cloned()
     }
+
+    fn project(&self) -> Option<&zd_core::Project> {
+        Some(self)
+    }
 }
 
 impl ReadById for crate::Inputs<'_> {
@@ -84,6 +94,10 @@ impl ReadById for crate::Inputs<'_> {
 
     fn run_of(&self, scenario: ObjectId) -> Option<Arc<zd_core::Object>> {
         ReadById::run_of(self.project(), scenario).and_then(|o| self.held(o.id))
+    }
+
+    fn project(&self) -> Option<&zd_core::Project> {
+        Some(crate::Inputs::project(self))
     }
 }
 
@@ -164,7 +178,7 @@ fn joined(problems: &[Problem]) -> String {
 
 /// The formula compiled against the table and the calculated columns it reads: every problem with its line, any one
 /// refusing it.
-fn compile<'a>(table: &Table, calculated: &'a [CalculatedColumn], column: &'a CalculatedColumn, worked: &[usize], runs: &Runs, lookup: ParameterLookup<'_>) -> Result<Calc<'a>, Vec<Problem>> {
+fn compile<'a>(table: &Table, calculated: &'a [CalculatedColumn], column: &'a CalculatedColumn, worked: &[usize], runs: &Runs<'_>, lookup: ParameterLookup<'_>) -> Result<Calc<'a>, Vec<Problem>> {
     let said = |e: String| vec![Problem { message: e, line: None, unit: None }];
     let parameters = parameter_tables(column, lookup).map_err(said)?;
     let worked: Vec<String> = worked.iter().map(|&i| calculated[i].name.clone()).collect();
@@ -234,16 +248,25 @@ impl<'a> Worked<'a> {
     /// The calculated columns of `table` that `wanted` names, worked out on `rows`; `label` names a row where a formula
     /// stops on it. A name a column of values has is left to that column.
     pub fn out(table: &'a Table, wanted: &dyn Fn(&str) -> bool, rows: &[usize], label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>) -> Worked<'a> {
-        Self::out_of(table, &table.calculated, wanted, rows, label, lookup)
+        Self::out_of(table, &table.calculated, wanted, rows, label, lookup, None)
+    }
+
+    /// As [`Worked::out`] on some of the parts of a table's rows (decision 0153), what they read of other rows read from
+    /// `whole`, the table's own.
+    pub(crate) fn on_parts(parts: &'a Parts, wanted: &dyn Fn(&str) -> bool, rows: &[usize], label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>, whole: &Worked<'_>) -> Worked<'a> {
+        Self::out_of(&parts.table, &parts.table.calculated, wanted, rows, label, lookup, Some((parts, whole)))
     }
 
     /// As [`Worked::out`], with the calculated columns given apart from the table: one being edited among its others.
-    fn out_of(table: &'a Table, calculated: &'a [CalculatedColumn], wanted: &dyn Fn(&str) -> bool, rows: &[usize], label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>) -> Worked<'a> {
+    fn out_of(table: &'a Table, calculated: &'a [CalculatedColumn], wanted: &dyn Fn(&str) -> bool, rows: &[usize], label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>, parts: Option<(&Parts, &Worked<'_>)>) -> Worked<'a> {
         let mut order = calc_order::in_order(table, calculated, wanted, lookup);
         let mut out = Worked { table, columns: Vec::with_capacity(order.at.len()), refused: Vec::new(), said: Vec::new(), of_runs: Vec::new(), order: Default::default() };
-        let runs = Runs::default();
-        let every = order.on_every_row();
+        let runs = parts.map_or_else(Runs::default, |(p, whole)| Runs::on_parts(p, whole.table));
+        // Parts read the whole table's other rows, worked out there.
+        let every = if parts.is_some() { vec![false; calculated.len()] } else { order.on_every_row() };
         let all: Vec<usize> = if every.contains(&true) { (0..table.rows()).collect() } else { Vec::new() };
+        // A part that's all of its row has the row's own values: only blocks dug over a period's end are worked out again.
+        let (own, split): (Vec<usize>, Vec<usize>) = rows.iter().partition(|&&i| parts.is_some_and(|(p, _)| p.full[i]));
         for &i in &order.at {
             let c = &calculated[i];
             let reads = &order.reads[i];
@@ -254,8 +277,15 @@ impl<'a> Worked<'a> {
             };
             match made {
                 Ok(mut calc) => {
-                    calc.others = out.other_rows(c, calculated, lookup).or(calc.others);
-                    out.work(calc, if every[i] { &all } else { rows }, label);
+                    let others = match parts {
+                        None => out.other_rows(c, calculated, lookup),
+                        Some((p, whole)) => whole.other_rows(c, calculated, lookup).map(|s| s.for_parts(p.of.clone())),
+                    };
+                    calc.others = others.map(Arc::new).or(calc.others);
+                    out.work(calc, if every[i] { &all } else { &split }, label);
+                    if let Some((p, whole)) = parts {
+                        out.take_from(whole, &p.of, &own);
+                    }
                 }
                 Err(why) => {
                     out.refused.push((c.name.clone(), why.clone()));
@@ -269,7 +299,7 @@ impl<'a> Worked<'a> {
 
     /// The table's rows as a formula reads other rows of them: every one, whatever the screen shows, with the columns it
     /// names and those formulas worked out before it. None where it reads none.
-    fn other_rows(&self, c: &CalculatedColumn, calculated: &[CalculatedColumn], lookup: ParameterLookup<'_>) -> Option<Arc<RowSets>> {
+    fn other_rows(&self, c: &CalculatedColumn, calculated: &[CalculatedColumn], lookup: ParameterLookup<'_>) -> Option<RowSets> {
         let read = calc_order::own_rows_read(c, lookup);
         if read.is_empty() {
             return None;
@@ -282,7 +312,7 @@ impl<'a> Worked<'a> {
         columns.extend(on_every_row.cloned());
         let left_out = self.table.columns.iter().map(|c| &c.name).chain(calculated.iter().map(|c| &c.name)).filter(|n| columns.iter().all(|c| c.name != **n)).cloned().collect();
         let order = self.order.get_or_init(|| self.table.own_order()).clone();
-        Some(Arc::new(RowSets::new(Arc::new(Table { columns, ..Default::default() }), order, worked, left_out)))
+        Some(RowSets::new(Arc::new(Table { columns, ..Default::default() }), order, worked, left_out))
     }
 
     /// Works a column out on `rows` (the rest none): a row its formula stops on (a division by an empty coal, words where
@@ -313,6 +343,16 @@ impl<'a> Worked<'a> {
         self.columns.push(WorkedColumn { calc, values, weighed, every: rows.len() == self.table.rows() });
     }
 
+    /// The column just worked out given another's values on `rows`, each the row `of` names there.
+    fn take_from(&mut self, whole: &Worked<'_>, of: &[u32], rows: &[usize]) {
+        let Some(c) = self.columns.last_mut() else { return };
+        match (&mut c.values.values, whole.column(&c.values.name).map(|w| &w.values)) {
+            (ColumnValues::Number(v), Some(ColumnValues::Number(w))) => rows.iter().for_each(|&i| v[i] = w[of[i] as usize]),
+            (ColumnValues::Text(v), Some(ColumnValues::Text(w))) => rows.iter().for_each(|&i| v[i].clone_from(&w[of[i] as usize])),
+            _ => {}
+        }
+    }
+
     /// A table of the columns a rule totals by, where one is a calculated column: none where they're all the table's own.
     fn weighed(&self, c: &CalculatedColumn) -> Option<Table> {
         let names: Vec<String> = calc_order::weights_of(&c.rule).iter().map(|w| Table::named_beside(&c.name, w)).collect();
@@ -330,6 +370,20 @@ impl<'a> Worked<'a> {
     /// A calculated column's values, on the rows asked for; none for one that can't be worked out, or wasn't asked for.
     pub fn column(&self, name: &str) -> Option<&TableColumn> {
         self.at(name).map(|c| &c.values)
+    }
+
+    /// Whether a formula worked out reads a column of the table: on its row, to match its parameters, or to total by.
+    pub(crate) fn reads(&self, name: &str) -> bool {
+        let lower = name.to_lowercase();
+        self.columns.iter().any(|c| {
+            let calc = &c.calc;
+            calc.numbers.iter().chain(&calc.words).any(|n| n == name) || calc.keys.contains(&lower) || calc_order::weights_of(&calc.column.rule).iter().any(|w| Table::named_beside(&calc.column.name, w) == name)
+        })
+    }
+
+    /// Whether a formula worked out reads what a scenario did.
+    pub(crate) fn reads_a_run(&self) -> bool {
+        self.columns.iter().any(|c| !zd_core::scenarios_in(&c.calc.column.script).is_empty())
     }
 
     /// Why a column can't be worked out.
@@ -486,7 +540,26 @@ fn with_column(table: &Table, column: &CalculatedColumn) -> Vec<CalculatedColumn
 /// how. Nothing is kept.
 pub fn trace(table: &Table, column: &CalculatedColumn, rows: &[usize], label: &str, lookup: ParameterLookup<'_>) -> Result<FormulaTraceView, String> {
     let all = with_column(table, column);
-    let worked = Worked::out_of(table, &all, &|n| n == column.name, rows, &row_label(table), lookup);
+    let worked = Worked::out_of(table, &all, &|n| n == column.name, rows, &row_label(table), lookup, None);
+    traced(&worked, column, rows, label)
+}
+
+/// As [`trace`], on the parts of these rows dug in one period (decision 0153), by its name on the grid.
+pub fn trace_in(table: &Table, column: &CalculatedColumn, rows: &[usize], label: &str, lookup: ParameterLookup<'_>, by: zd_core::ByPeriod, period: &str) -> Result<FormulaTraceView, String> {
+    let all = with_column(table, column);
+    let wanted = |n: &str| n == column.name;
+    let whole = Worked::out_of(table, &all, &wanted, rows, &row_label(table), lookup, None);
+    let periods = crate::table_periods::Periods::of(table, by, lookup)?;
+    let mut parts = periods.parts(rows, &crate::table_periods::needed(table, &whole, &wanted), whole.reads_a_run());
+    parts.table.calculated = all.clone();
+    let Some(ColumnValues::Text(said)) = parts.table.column(&periods.column).map(|c| &c.values) else { return Err("no periods".into()) };
+    let on: Vec<usize> = (0..said.len()).filter(|&i| said[i].as_deref() == Some(period)).collect();
+    let name = row_label(table);
+    let worked = Worked::on_parts(&parts, &wanted, &on, &|i| name(parts.of[i] as usize), lookup, &whole);
+    traced(&worked, column, &on, label)
+}
+
+fn traced(worked: &Worked<'_>, column: &CalculatedColumn, rows: &[usize], label: &str) -> Result<FormulaTraceView, String> {
     let Some(c) = worked.at(&column.name) else {
         return Err(worked.why_not(&column.name).map_or_else(|| format!("{} is a column of the table's values", column.name), String::from));
     };
@@ -661,7 +734,7 @@ fn tried(table: &Table, all: &[CalculatedColumn], column: &CalculatedColumn, loo
     let gives = |words: bool| {
         let mut all = all.to_vec();
         all.last_mut()?.words = words;
-        let worked = Worked::out_of(table, &all, &|n| n == column.name, &rows, &|r| format!("row {}", r + 1), lookup);
+        let worked = Worked::out_of(table, &all, &|n| n == column.name, &rows, &|r| format!("row {}", r + 1), lookup, None);
         let any = match &worked.column(&column.name)?.values {
             ColumnValues::Number(v) => v.iter().any(Option::is_some),
             ColumnValues::Text(v) => v.iter().any(Option::is_some),

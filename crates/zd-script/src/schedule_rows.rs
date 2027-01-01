@@ -44,7 +44,49 @@ pub struct RunTask {
 }
 
 /// What was found at a place, by the processes asked for.
-type Kept = HashMap<(u32, Vec<u32>), Arc<Found>>;
+type Kept = HashMap<(u32, u32, Vec<u32>), Arc<Found>>;
+
+/// A row's part that the run never dug.
+pub const NOT_DUG: u32 = u32::MAX;
+
+/// Rows split into the parts dug in each period (decision 0153): what was done on one is its period's share of each task,
+/// and its dates and diggers are still the whole row's.
+#[derive(Debug)]
+pub struct RunParts {
+    /// The table's row each part is of.
+    pub of: Arc<Vec<u32>>,
+    /// The period each was dug in, or [`NOT_DUG`].
+    pub period: Arc<Vec<u32>>,
+    pub shares: TaskShares,
+}
+
+/// How much of each task is in a part.
+#[derive(Debug)]
+pub enum TaskShares {
+    /// The run the rows were split by: each task's share in each period it ran in.
+    Split(Arc<SplitTasks>),
+    /// Another run: each part has its own share of its row, so what was done still adds back to the whole.
+    OfRow(Arc<Vec<f64>>),
+}
+
+/// Each task's share in each period it ran in, adding to 1.
+#[derive(Debug, Default)]
+pub struct SplitTasks {
+    /// Where each task's shares start in `shares`, and where the last's end.
+    pub from: Vec<u32>,
+    pub shares: Vec<(u32, f64)>,
+}
+
+impl SplitTasks {
+    pub fn of(&self, task: u32) -> &[(u32, f64)] {
+        &self.shares[self.from[task as usize] as usize..self.from[task as usize + 1] as usize]
+    }
+
+    /// A task's share in one period; none of it where it didn't run then.
+    pub fn share(&self, task: u32, period: u32) -> f64 {
+        self.of(task).iter().find(|(k, _)| *k == period).map_or(0.0, |(_, s)| *s)
+    }
+}
 
 /// A scenario's last run as the rows of one table read it.
 #[derive(Debug)]
@@ -63,8 +105,13 @@ pub struct ScheduleRun {
     on: Vec<u32>,
     /// How many of the table's rows each task is on; none where part of it is on no row of the table.
     spread: Vec<Option<u32>>,
+    /// Where its rows are the parts of a table's rows.
+    parts: Option<RunParts>,
     found: Mutex<Kept>,
 }
+
+/// A place asked about: how many of the rows asked for are there, and their shares of their own rows added up.
+type Asked = (u32, u32, f64);
 
 /// What a run did, as its output has it.
 #[derive(Debug, Default)]
@@ -79,7 +126,7 @@ pub struct RunTasks {
 impl ScheduleRun {
     /// A scenario that hasn't been run: every row reads as nothing dug, with no dates.
     pub fn not_run(scenario: &str) -> ScheduleRun {
-        ScheduleRun { scenario: scenario.into(), run: None, processes: Vec::new(), measures: Vec::new(), units: Vec::new(), tasks: Vec::new(), place_of: Vec::new(), from: Vec::new(), on: Vec::new(), spread: Vec::new(), found: Mutex::default() }
+        ScheduleRun { scenario: scenario.into(), run: None, processes: Vec::new(), measures: Vec::new(), units: Vec::new(), tasks: Vec::new(), place_of: Vec::new(), from: Vec::new(), on: Vec::new(), spread: Vec::new(), parts: None, found: Mutex::default() }
     }
 
     /// A run on a table whose rows are at `place_of`, among `places`; `on` says which places each task is on, once each,
@@ -100,7 +147,15 @@ impl ScheduleRun {
                 *n += rows_at[p as usize];
             }
         }
-        ScheduleRun { scenario: scenario.into(), run: Some(run), processes: did.processes, measures: did.measures, units: did.units, tasks: did.tasks, place_of, from, on: tasks, spread, found: Mutex::default() }
+        ScheduleRun { scenario: scenario.into(), run: Some(run), processes: did.processes, measures: did.measures, units: did.units, tasks: did.tasks, place_of, from, on: tasks, spread, parts: None, found: Mutex::default() }
+    }
+
+    /// The same run on the parts of its table's rows.
+    pub fn on_parts(mut self, parts: RunParts) -> ScheduleRun {
+        if self.run.is_some() {
+            self.place_of = parts.of.iter().map(|&r| self.place_of[r as usize]).collect();
+        }
+        ScheduleRun { parts: Some(parts), found: Mutex::default(), ..self }
     }
 
     fn tasks_at(&self, place: u32) -> &[u32] {
@@ -132,46 +187,54 @@ impl ScheduleRun {
     /// What was done on a row, or on a group's rows, each task once however many of its rows are there.
     fn on_rows(&self, here: &Here, processes: Vec<u32>) -> Arc<Found> {
         let place = |r: u32| self.place_of.get(r as usize).copied().filter(|p| *p != NO_PLACE);
+        let period = |r: u32| self.parts.as_ref().map_or(NOT_DUG, |p| p.period[r as usize]);
+        let of_row = |r: u32| match self.parts.as_ref().map(|p| &p.shares) {
+            Some(TaskShares::OfRow(s)) => s[r as usize],
+            _ => 1.0,
+        };
         match here {
             Here::Row(r) => match place(*r) {
                 None => Arc::default(),
-                Some(p) if self.tasks_at(p).len() <= KEPT_OVER => Arc::new(self.add_up(&[(p, 1)], &processes)),
+                Some(p) if self.tasks_at(p).len() <= KEPT_OVER => Arc::new(self.add_up(&[(p, 1, of_row(*r))], period(*r), &processes)),
                 Some(p) => {
-                    let key = (p, processes);
-                    if let Some(f) = self.found.lock().expect("what was found").get(&key) {
-                        return f.clone();
-                    }
-                    let f = Arc::new(self.add_up(&[(p, 1)], &key.1));
-                    self.found.lock().expect("what was found").insert(key, f.clone());
-                    f
+                    let key = (p, period(*r), processes);
+                    let kept = self.found.lock().expect("what was found").get(&key).cloned();
+                    let whole = kept.unwrap_or_else(|| {
+                        let f = Arc::new(self.add_up(&[(p, 1, 1.0)], key.1, &key.2));
+                        self.found.lock().expect("what was found").insert(key, f.clone());
+                        f
+                    });
+                    let s = of_row(*r);
+                    if s == 1.0 { whole } else { Arc::new(Found { done: whole.done * s, hours: whole.hours * s, ..(*whole).clone() }) }
                 }
             },
             Here::Group(rows) => {
-                let mut all: Vec<u32> = rows.iter().filter_map(|&r| place(r)).collect();
-                all.sort_unstable();
-                let mut places: Vec<(u32, u32)> = Vec::new();
-                for p in all {
+                let mut all: Vec<(u32, f64)> = rows.iter().filter_map(|&r| place(r).map(|p| (p, of_row(r)))).collect();
+                all.sort_unstable_by_key(|a| a.0);
+                let mut places: Vec<Asked> = Vec::new();
+                for (p, s) in all {
                     match places.last_mut() {
-                        Some((q, n)) if *q == p => *n += 1,
-                        _ => places.push((p, 1)),
+                        Some((q, n, t)) if *q == p => (*n, *t) = (*n + 1, *t + s),
+                        _ => places.push((p, 1, s)),
                     }
                 }
-                Arc::new(self.add_up(&places, &processes))
+                // A group of parts is all in one period.
+                Arc::new(self.add_up(&places, rows.first().map_or(NOT_DUG, |&r| period(r)), &processes))
             }
         }
     }
 
-    /// The tasks on these places, each with how many of the rows asked for are there.
-    fn add_up(&self, places: &[(u32, u32)], processes: &[u32]) -> Found {
+    /// The tasks on these places, each with how many of the rows asked for are there; of parts, what was done in `period`.
+    fn add_up(&self, places: &[Asked], period: u32, processes: &[u32]) -> Found {
         let wanted = |t: &u32| processes.is_empty() || processes.contains(&self.tasks[*t as usize].process);
         // Each task once, with how many of the rows asked for it's on.
-        let mut on: Vec<(u32, u32)> = places.iter().flat_map(|&(p, n)| self.tasks_at(p).iter().filter(|t| wanted(t)).map(move |&t| (t, n))).collect();
+        let mut on: Vec<Asked> = places.iter().flat_map(|&(p, n, s)| self.tasks_at(p).iter().filter(|t| wanted(t)).map(move |&t| (t, n, s))).collect();
         if places.len() > 1 {
-            on.sort_unstable();
+            on.sort_unstable_by_key(|o| (o.0, o.1));
             on.dedup_by(|b, a| {
                 let same = a.0 == b.0;
                 if same {
-                    a.1 += b.1;
+                    (a.1, a.2) = (a.1 + b.1, a.2 + b.2);
                 }
                 same
             });
@@ -187,8 +250,14 @@ impl ScheduleRun {
                 out.units.push(task(t).unit);
             }
         }
-        for &(t, n) in &on {
-            (out.done, out.hours) = (out.done + task(t).done, out.hours + task(t).hours);
+        let share = |t: u32, n: u32, s: f64| match self.parts.as_ref().map(|p| &p.shares) {
+            None => 1.0,
+            Some(TaskShares::Split(split)) => split.share(t, period),
+            Some(TaskShares::OfRow(_)) => s / f64::from(n),
+        };
+        for &(t, n, s) in &on {
+            let share = share(t, n, s);
+            (out.done, out.hours) = (out.done + task(t).done * share, out.hours + task(t).hours * share);
             if self.spread[t as usize] != Some(n) {
                 out.part = true;
             }
@@ -198,7 +267,7 @@ impl ScheduleRun {
 }
 
 /// What a run did on the rows asked for.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Found {
     /// Whether the rows are anywhere the run could have been: false where they're blank on every level.
     on_a_place: bool,

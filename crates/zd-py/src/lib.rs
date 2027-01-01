@@ -675,7 +675,8 @@ impl PySession {
     }
 
     /// A table as the Grid shows it (Tables and scripts plan, decision 1): `ask` as the app sends it (`when`, `group`,
-    /// `open`, `columns`, `sort`, `limit`), each group added up by every field's own rule.
+    /// `open`, `columns`, `sort`, `limit`), each group added up by every field's own rule. `by` (`{"scenario": id, "every":
+    /// "month"}`, or quarter or year) splits its rows by when that scenario's last run dug them (decision 0153).
     #[pyo3(signature = (table, ask=None))]
     fn table_grid(&self, py: Python<'_>, table: &str, ask: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyAny>> {
         let ask: zd_commands::table_grid::GridAsk = match ask {

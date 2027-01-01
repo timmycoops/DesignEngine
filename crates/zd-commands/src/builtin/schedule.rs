@@ -233,6 +233,51 @@ pub(crate) fn output_table(ready: &zd_sched::Prepared, done: &zd_sched::Sequence
     output
 }
 
+/// What a planner put on a run's output kept on the next one (0153): its formulas, how its columns add up, its ranges,
+/// views, charts and checks. Said of each formula it can't keep: a run is never stopped by one.
+pub(crate) fn keep_put_on(output: &mut Table, earlier: &Table) -> Vec<String> {
+    for c in &mut output.columns {
+        if let Some(old) = earlier.column(&c.name).filter(|o| matches!(o.values, zd_core::ColumnValues::Number(_)) == matches!(c.values, zd_core::ColumnValues::Number(_))) {
+            c.rule = old.rule.clone().or(c.rule.take());
+            c.basis = old.basis.or(c.basis);
+        }
+    }
+    (output.ranges, output.views, output.charts, output.checks) = (earlier.ranges.clone(), earlier.views.clone(), earlier.charts.clone(), earlier.checks.clone());
+    let (mut left, mut said) = (Vec::new(), Vec::new());
+    for c in &earlier.calculated {
+        if output.column(&c.name).is_some() {
+            said.push(format!("The formula {} was taken off the output: the run now writes a column of that name", c.name));
+        } else {
+            left.push(c.clone());
+        }
+    }
+    // One weighted by another goes on after it, whichever order they're in.
+    loop {
+        let before = left.len();
+        left.retain(|c| {
+            output.calculated.push(c.clone());
+            let fits = output.check_rules().is_ok();
+            if !fits {
+                output.calculated.pop();
+            }
+            !fits
+        });
+        if left.len() == before {
+            break;
+        }
+    }
+    for c in left {
+        output.calculated.push(c.clone());
+        let why = output.check_rules().err().unwrap_or_default();
+        output.calculated.pop();
+        said.push(format!("The formula {} was taken off the output: {why}", c.name));
+    }
+    // In the order they were put on.
+    let at = |n: &str| earlier.calculated.iter().position(|c| c.name == n);
+    output.calculated.sort_by_key(|c| at(&c.name));
+    said
+}
+
 /// How a run's dumps filled, written beside its output (0139): `earlier`, the last run's, revised, or gone where this one
 /// has none.
 pub(crate) fn filled_change(ready: &zd_sched::Prepared, done: &zd_sched::Sequenced, name: &str, schedule: Option<ObjectId>, layer: &str, earlier: Option<&Arc<zd_core::Object>>) -> Result<Option<Change>, CommandError> {
@@ -893,7 +938,7 @@ impl Command for RunSchedule {
         let end = events.iter().map(|e| e.finish).fold(0.0, f64::max);
         let ms = started.elapsed().as_secs_f64() * 1000.0;
 
-        let output = output_table(ready, &done);
+        let mut output = output_table(ready, &done);
         output.check().map_err(|e| CommandError::Invalid(format!("the output is out of shape: {e}")))?;
 
         let setup = zd_core::Schedule {
@@ -925,6 +970,10 @@ impl Command for RunSchedule {
             matches!(o.body, Body::Table(_)) && attr_is(&o.attributes, SCHEDULE_ATTRIBUTE, name) && attr_is(&o.attributes, SCHEDULE_TABLE_ATTRIBUTE, what)
         };
         let earlier = inputs.objects().find(|o| mine(o, OUTPUT_TABLE));
+        let kept_said = match earlier.filter(|_| picked.again).map(|o| &o.body) {
+            Some(Body::Table(t)) => keep_put_on(&mut output, t),
+            _ => Vec::new(),
+        };
         let mut changes = vec![match earlier.filter(|_| picked.again) {
             // A schedule run again writes its output's next revision: one undo puts the last run back.
             Some(o) => Change::Revise { id: o.id, base: o.revision, name: None, layer: None, attributes: Some(attributes), body: Some(Body::Table(Arc::new(output))) },
@@ -949,6 +998,7 @@ impl Command for RunSchedule {
         )];
         lines.extend(Some(plan.needed_said().trim().to_string()).filter(|s| !s.is_empty()));
         lines.extend(calc_said);
+        lines.extend(kept_said);
         // A formula that reads a dug date has it from the run before, so a run never goes round in circles (0152).
         for (id, run) in &checked.runs {
             let of = inputs.project().object(*id).map_or("a scenario", |o| o.name.as_str());

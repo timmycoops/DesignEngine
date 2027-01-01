@@ -9,11 +9,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use zd_core::{AttrValue, Body, CalculatedColumn, ColumnValues, Object, ObjectId, Project, Table, runs_in, scenarios_in};
-use zd_script::{NO_PLACE, RunTask, RunTasks, ScheduleRun};
+use zd_script::{NO_PLACE, RunParts, RunTask, RunTasks, ScheduleRun, TaskShares};
 use zd_sched::periods::{level_column_in, level_said};
 
 use crate::builtin::{BLAST_LEAVES_ATTRIBUTE, ran_on};
 use crate::table_calc::ParameterLookup;
+use crate::table_periods::Parts;
 
 /// The scenario a formula reads by name.
 pub(crate) fn scenario_called(project: &Project, name: &str) -> Result<ObjectId, String> {
@@ -33,19 +34,32 @@ pub(crate) fn scenario_called(project: &Project, name: &str) -> Result<ObjectId,
 
 /// The last runs a table's formulas read, each put to its rows once however many of them read it.
 #[derive(Default)]
-pub(crate) struct Runs {
+pub(crate) struct Runs<'p> {
+    /// Where the rows are the parts of a table's rows, those, and the table.
+    parts: Option<(&'p Parts, &'p Table)>,
     read: RefCell<Vec<(ObjectId, Arc<ScheduleRun>)>>,
     /// What's to be said of them, once each: one not run yet, or run on the table as it was before.
     said: RefCell<Vec<String>>,
 }
 
-impl Runs {
+impl<'p> Runs<'p> {
+    /// For formulas worked out on the parts of `whole`'s rows.
+    pub fn on_parts(parts: &'p Parts, whole: &'p Table) -> Runs<'p> {
+        Runs { parts: Some((parts, whole)), ..Default::default() }
+    }
+
     pub fn of(&self, table: &Table, id: ObjectId, scenario: &Object, lookup: ParameterLookup<'_>) -> Result<Arc<ScheduleRun>, String> {
         if let Some((_, r)) = self.read.borrow().iter().find(|(i, _)| *i == id) {
             return Ok(r.clone());
         }
-        let (run, said) = last_run(table, id, scenario, lookup)?;
-        let run = Arc::new(run);
+        let (run, said) = last_run(self.parts.map_or(table, |(_, whole)| whole), id, scenario, lookup)?;
+        let run = Arc::new(match self.parts {
+            None => run,
+            Some((p, _)) => {
+                let shares = if p.scenario == id { TaskShares::Split(p.split.clone()) } else { TaskShares::OfRow(p.share.clone()) };
+                run.on_parts(RunParts { of: p.of.clone(), period: p.period.clone(), shares })
+            }
+        });
         self.read.borrow_mut().push((id, run.clone()));
         self.said.borrow_mut().extend(said);
         Ok(run)
@@ -69,9 +83,31 @@ fn scheduled(output: &Object, scenario: &Object, lookup: ParameterLookup<'_>) ->
 /// A scenario's last run on this table's rows, and what's to be said of it.
 fn last_run(table: &Table, id: ObjectId, scenario: &Object, lookup: ParameterLookup<'_>) -> Result<(ScheduleRun, Option<String>), String> {
     let name = &scenario.name;
-    let Some(output) = lookup.run_of(id) else {
-        return Ok((ScheduleRun::not_run(name), Some(format!("{name} hasn't been run yet, so it has no dates"))));
-    };
+    Ok(match run_on_rows(table, id, scenario, lookup)? {
+        None => (ScheduleRun::not_run(name), Some(format!("{name} hasn't been run yet, so it has no dates"))),
+        Some(r) => (ScheduleRun::new(name, r.revision, r.did, r.place_of, r.places, &r.placed, &r.elsewhere), r.said),
+    })
+}
+
+/// A run's tasks put to a table's rows.
+pub(crate) struct RunOnRows {
+    /// Which run it is.
+    revision: u32,
+    pub did: RunTasks,
+    /// Each row's place, or [`NO_PLACE`], and how many places there are.
+    pub place_of: Vec<u32>,
+    pub places: usize,
+    /// Each place a task is on, by task; and whether a part of each is on no row of the table.
+    pub placed: Vec<(u32, u32)>,
+    pub elsewhere: Vec<bool>,
+    /// That the table has changed since.
+    pub said: Option<String>,
+}
+
+/// A scenario's last run put to this table's rows; none where it hasn't been run.
+pub(crate) fn run_on_rows(table: &Table, id: ObjectId, scenario: &Object, lookup: ParameterLookup<'_>) -> Result<Option<RunOnRows>, String> {
+    let name = &scenario.name;
+    let Some(output) = lookup.run_of(id) else { return Ok(None) };
     let Body::Table(log) = &output.body else { return Err(format!("{}, the last run of {name}, isn't a table", output.name)) };
     let on = scheduled(&output, scenario, lookup);
     let of = on.as_ref().and_then(|o| if let Body::Table(t) = &o.body { Some(t.clone()) } else { None });
@@ -85,7 +121,7 @@ fn last_run(table: &Table, id: ObjectId, scenario: &Object, lookup: ParameterLoo
         now.is_some_and(|t| t.to_string() != ran) || !o.reads_as_at(revision)
     });
     let said = stale.then(|| format!("{} has changed since {name} last ran: run {name} again to match them", on.as_ref().map_or("the table it scheduled", |o| o.name.as_str())));
-    Ok((ScheduleRun::new(name, output.revision, did, place_of, places, &placed, &elsewhere), said))
+    Ok(Some(RunOnRows { revision: output.revision, did, place_of, places, placed, elsewhere, said }))
 }
 
 fn words<'a>(t: &'a Table, name: &str) -> &'a [Option<String>] {
@@ -124,7 +160,7 @@ pub(crate) fn run_processes(log: &Table) -> Vec<String> {
 }
 
 /// A run's tasks, a row of its output each.
-fn tasks_of(log: &Table) -> RunTasks {
+pub(crate) fn tasks_of(log: &Table) -> RunTasks {
     let at = |v: &[Option<f64>], r: usize| v.get(r).copied().flatten().unwrap_or(0.0);
     let said = |v: &[Option<String>], r: usize| v.get(r).cloned().flatten().unwrap_or_default();
     let mut processes = Numbered::default();
@@ -330,6 +366,9 @@ pub struct ScenarioToRead {
     /// Its processes and what each is measured in: its last run's, then any put in its processes table since, by the
     /// field each digs.
     pub processes: Vec<(String, String)>,
+    /// The table it schedules, and its last run's output: what a table is split by first, by month (decision 0153).
+    pub table: Option<ObjectId>,
+    pub output: Option<ObjectId>,
 }
 
 /// Every scenario of the project, for a formula to read the last run of, in the project's order.
@@ -346,7 +385,8 @@ pub fn scenarios_to_read(project: &Project) -> Vec<ScenarioToRead> {
                 processes.push((p, unit));
             }
         }
-        ScenarioToRead { id: o.id, name: o.name.clone(), run: run.map(|o| o.revision), processes }
+        let table = if let Body::Schedule(s) = &o.body { s.table } else { None };
+        ScenarioToRead { id: o.id, name: o.name.clone(), run: run.as_ref().map(|o| o.revision), processes, table, output: run.map(|o| o.id) }
     };
     project.objects().filter(|o| matches!(o.body, Body::Schedule(_))).map(|o| of(o)).collect()
 }

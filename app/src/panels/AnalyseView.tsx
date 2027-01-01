@@ -151,14 +151,14 @@ export function AnalyseChart({ table, levels, node, when, pick, crumbs }: { tabl
   );
 }
 
-/** Analyse › Saved views, a sheet beside the table (decision 10): each opens the Grid with its filter, groups, fields and sort. */
+/** Analyse › Saved views, a sheet beside the table (decision 10): each opens the Grid with its filter, groups, periods, fields and sort. */
 export function SavedViews({ table }: { table: { id: string; name: string } }) {
   const lists = useTableAnalyse(table.id);
   const openView = (name: string) => {
     const v = lists?.views.find((x) => x.name === name);
     if (!v) return;
     // The table opens its Grid on the view itself.
-    askGrid({ table: table.id, when: v.when ?? {}, then: 'open', group: v.group, columns: v.columns, sort: v.sort });
+    askGrid({ table: table.id, when: v.when ?? {}, then: 'open', group: v.group, columns: v.columns, sort: v.sort, by: v.by });
   };
   if (!lists) return <div className="text-muted-foreground">Reading the table…</div>;
   return (

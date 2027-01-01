@@ -44,7 +44,7 @@ pub use handles::{Event, Placed};
 pub use check::did_you_mean;
 pub use lookups::{LookedUp, Lookups, RowsTable};
 pub use other_rows::{Here, RowSets, TableRows};
-pub use schedule_rows::{NO_PLACE, RunTask, RunTasks, ScheduleRun};
+pub use schedule_rows::{NO_PLACE, NOT_DUG, RunParts, RunTask, RunTasks, ScheduleRun, SplitTasks, TaskShares};
 pub use tables::{TableWork, add_up_from_words};
 
 /// How to write a formula, for the formula panel and for an AI asked to write one (decision 0077, 7d and 7e).

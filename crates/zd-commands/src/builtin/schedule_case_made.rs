@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use zd_core::{AttrValue, Body, Change, ColumnValues, ObjectId, ObjectKind, Project, RunId, Schedule, Table, is_owned_part};
 
-use super::schedule::{DUMPS_TABLE, OUTPUT_TABLE, OutputOf, SCHEDULES_LAYER, filled_change, output_attributes, output_table, share_kept};
+use super::schedule::{DUMPS_TABLE, OUTPUT_TABLE, OutputOf, SCHEDULES_LAYER, filled_change, keep_put_on, output_attributes, output_table, share_kept};
 use super::schedule_case_rows::{CaseChange, CaseRows, Trial};
 use super::schedule_case_swaps::kept_parts;
 use super::schedule_cases::{Ran, Tried, rows_of};
@@ -85,8 +85,12 @@ pub(super) fn as_if_run(tried: &Tried, trial: &Trial, ran: &Ran) -> Result<Proje
 
     let of = OutputOf { name, table_object: trial.used.get("table").unwrap_or(tried.table_object), project: &out, setup: &setup, schedule: Some(id) };
     let attributes = output_attributes(&of, &ran.ready, &ran.done, ran.trucks.as_ref());
-    let body = Body::Table(Arc::new(output_table(&ran.ready, &ran.done)));
+    let mut output = output_table(&ran.ready, &ran.done);
     let earlier = result_tables(out.objects(), name).into_iter().find(|r| r.what == OUTPUT_TABLE).and_then(|r| out.object(r.id));
+    if let Some(Body::Table(t)) = earlier.map(|o| &o.body) {
+        keep_put_on(&mut output, t);
+    }
+    let body = Body::Table(Arc::new(output));
     let layer = if was.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { was.layer.clone() };
     let output = match earlier {
         Some(o) => Change::Revise { id: o.id, base: o.revision, name: None, layer: None, attributes: Some(attributes), body: Some(body) },

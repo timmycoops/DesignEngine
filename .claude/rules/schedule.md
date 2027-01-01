@@ -168,3 +168,5 @@ scheduler), 0120 (setup), 0122 (groups, ranged parameters), 0130 (a scenario own
   counts). The live ground and outlines (`schedule_ground_view.rs`) go by the same, but the live ground drops as a
   block's digging starts, as the block itself is drawn being cut down. A solid's floor is taken by `whole_skin` in
   `mined_out.rs`, never by the way its triangles face alone: real floors have slivers, and each becomes a spike.
+- **What's put on a run's output** (0153): formulas, rules, ranges, views, charts and checks go on to the next run's by `keep_put_on`
+  (`builtin/schedule.rs`). Anything new a planner can put on a table goes in there too, or it's lost at the next run.
