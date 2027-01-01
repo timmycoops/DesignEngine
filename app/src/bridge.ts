@@ -3131,8 +3131,10 @@ export interface TableInputView {
   rows: number;
   /** `csv`: read again from its file; `solids`: Take in again; empty: nothing to read again. */
   refresh: string;
-  /** How it fills each of the table's levels (decision 0118); empty for a reserves table. */
+  /** How it fills each of the table's levels (decision 0118); a reserves table's solids, how many have each (0160). */
   levels: LevelFill[];
+  /** What a reserves table's solids have to fill a level with, where that isn't the table's own fields. */
+  columns?: string[];
   /** Whether a column can be picked to fill a level (`table.input_levels`): solids and a CSV read before 0124. */
   picks: boolean;
   /** A CSV read through a mapping (decision 0124): its mapping says how each level is filled. */
@@ -3381,7 +3383,7 @@ export interface LibraryItem {
  * was before it held formulas and scenarios (decision 0158). */
 export const libraryKind = (i: LibraryItem) => (i.body.kind === 'parameter_table' ? 'parameter table' : i.body.kind === 'recipe' ? 'template' : i.body.kind);
 /** A part of a template that can be taken without the others (decision 0158). */
-export type TemplatePart = 'dataflow' | 'formulas' | 'analysis' | 'scenarios';
+export type TemplatePart = 'structure' | 'dataflow' | 'formulas' | 'analysis' | 'scenarios';
 /** What a field a template reads may be matched to on a table: a level or a column. */
 export interface FieldChoice {
   name: string;
@@ -3455,6 +3457,30 @@ export interface OwnObject {
 export const libraryItems = (library: string) => invoke<LibraryItem[]>('library_items', { library });
 /** Add from library previewed; `parts` those of a template to take, all of them where it's empty. */
 export const libraryAddPreview = (table: string, library: string, item: string, map: Record<string, string | null>, parts: TemplatePart[]) => invoke<AddPreview>('library_add_preview', { table, library, item, map, parts });
+/** Something a template reads off a pit's blocks (decision 0160): a level, whether it's coal or its place in the stack, or a
+ * field's attribute; and what gives it here. */
+export interface BlockRead {
+  name: string;
+  level: boolean;
+  default?: string;
+  words: boolean;
+  fields?: string[];
+  from: string | null;
+  /** The seam model gives it as the blocks are interrogated, so none has it yet. */
+  interrogated: boolean;
+  blocks: number;
+}
+/** What a template reads off a pit's blocks, and what those and its seam model have to give. */
+export interface BlockReads {
+  blocks: number;
+  reads: BlockRead[];
+  attributes: string[];
+  variables: string[];
+  interrogates: boolean;
+  wants_model: boolean;
+}
+/** What a library template reads, matched to these solids and this seam model: as `asked`, else by name. */
+export const templateReads = (library: string, item: string, solids: string[], model: string | null, asked: Record<string, string>) => invoke<BlockReads>('template_reads', { library, item, solids, model, asked });
 /** What saving a table as a template would keep, and what it wouldn't; refused where it has nothing to keep. */
 export const templateHolds = (table: string) => invoke<TemplateHolds>('template_holds', { table });
 /** Save to library (decision 7): one of the table's objects, or with none the table as a template; the revision written. */

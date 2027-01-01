@@ -303,6 +303,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   await picture?.('library-10-ran');
   await checkTabs(path, base.id, other.id, show, expect, picture);
   await checkTemplate(show, expect, picture);
+  await checkStructure(base.id, show, expect, picture);
   return { ...results, failures };
 }
 
@@ -485,6 +486,58 @@ async function checkTemplate(show: Show, expect: (what: string, ok: boolean, det
     words.includes('the formula sales changed') && words.includes('the formula dig_cost added') && words.includes('This table changed, kept: the formula ratio') && !words.includes('Also') && Math.abs(Number(now[0]) - 31_680_000) < 1e-3 && now[1] === 5_040_000 && Math.abs(Number(now[2]) - 2.75) < 1e-9,
     { words: words.slice(0, 260), now },
   );
+}
+
+/**
+ * A reserves table's whole structure as a template (decision 0160): Reserves Base saved, and put on a new, empty table from Use a
+ * template…, its blocks matched to what it reads and run: the same total in every number, in the same fields, one undo.
+ */
+async function checkStructure(base: string, show: Show, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
+  const open = async (name: string, id: string) => {
+    (await until(() => row('case', name), 15_000))?.click();
+    await until(() => q('[data-slot="table-bar"]')?.dataset.table === id, 15_000);
+  };
+  const totals = async (table: string) => {
+    const g = await tableGrid({ of: 'table', table }, { group: ['strip', 'seam'], open: [] });
+    return { names: g.columns.map((c) => c.name), rows: g.rows.length, cells: g.rows.map((r) => r.cells) };
+  };
+  await open('Reserves Base', base);
+  await ribbon('share');
+  (await until(() => tablePart(base, '[data-slot="table-save"]'), 10_000))?.click();
+  const holds = (await until(() => q('[data-slot="save-library-holds"]'), 10_000))?.textContent ?? '';
+  await typeIn('Its name in the library: a new name, or one there already for its next revision', 'Demo reserves');
+  q('[data-slot="save-library-make"]')?.click();
+  const saved = await until(() => [...document.querySelectorAll('[data-slot="table-said"]')].map((e) => e.textContent ?? '').find((t) => /Demo reserves saved to .* revision \d+/.test(t)), 15_000);
+  expect('a reserves table is saved as a template with its levels, fields and dataflow', !!saved && /the levels /.test(holds) && /dataflow/.test(holds), holds.slice(0, 300));
+
+  const made = (await runCommand('table.new', { name: 'Next pit' })).record.outputs[0].id;
+  await show(await projectSummary());
+  await open('Next pit', made);
+  const at = (sel: string) => tablePart(made, sel);
+  if (!at('[data-slot="template"]')) (await formButton('setup', 'table-template'))?.click();
+  (await until(() => at('[data-slot="template-card"][data-template="library:Demo reserves"]'), 15_000))?.click();
+  const site = await until(() => at('[data-slot="template-site"]'), 10_000);
+  const layer = await until(() => at('[data-slot="template-layer"]') as HTMLSelectElement | null, 10_000);
+  pick(layer, [...(layer?.options ?? [])].find((o) => o.textContent?.startsWith('9 blocks ('))?.value ?? '');
+  const go = () => at('[data-slot="template-go"]') as HTMLButtonElement | null;
+  await until(() => go()?.disabled === false && document.querySelectorAll('[data-slot="template-reads"] [data-read]').length > 0, 30_000);
+  await wait(500);
+  const reads = [...document.querySelectorAll<HTMLElement>('[data-slot="template-reads"] [data-read]')].map((r) => `${r.dataset.read}=${r.dataset.from}${r.dataset.missing === 'yes' ? ' missing' : ''}`);
+  await picture?.('library-16-use-template');
+  expect('Use a template… lists it beside Reserves and says what these blocks call each thing it reads, only the moistures they never had missing', !!site && reads.length > 10 && reads.filter((r) => r.endsWith('missing')).join() === 'mad= missing,mis= missing', { reads, why: at('[data-slot="template-why"]')?.textContent });
+  const undos = await undoMark();
+  go()?.click();
+  const done = await until(() => {
+    const line = [...document.querySelectorAll('[data-slot="table-said"], [data-slot="template-refused"]')].map((e) => e.textContent ?? '').find((t) => t.includes('Ran Next pit') || t.includes('refused'));
+    return line ?? null;
+  }, 180_000);
+  const was = await totals(base);
+  const now = await totals(made);
+  const same = (a: unknown, b: unknown) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)) : a === b);
+  // Which run, dataflow and parameters made a row are each table's own.
+  const differs = was.names.filter((n, i) => !n.startsWith('Summary\\Audit\\') && was.cells.some((r, k) => !same(r[i], now.cells[k]?.[now.names.indexOf(n)])));
+  expect('added and run, the new table has the same fields and the same number in every strip, one undo', !!done && was.names.length > 5 && was.rows > 1 && was.rows === now.rows && JSON.stringify([...was.names].sort()) === JSON.stringify([...now.names].sort()) && differs.length === 0 && (await undoMark()) === undos + 1, { said: done?.slice(0, 400), fields: [was.names.length, now.names.length], rows: [was.rows, now.rows], differs: differs.slice(0, 8), undos: (await undoMark()) - undos });
+  await picture?.('library-17-built');
 }
 
 /**

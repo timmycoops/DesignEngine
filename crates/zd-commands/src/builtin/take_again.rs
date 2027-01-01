@@ -10,12 +10,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zd_core::{attribute_ci, attribute_word, Attributes, Body, BlockPick, Change, ColumnValues, LayerId, Object, ObjectId, ObjectKind, Project, RunId, Table, TakenFrom};
+use zd_core::{attribute_ci, attribute_word, Attributes, Body, BlockPick, Change, ColumnValues, LayerId, Object, ObjectId, ObjectKind, Project, Table, TakenFrom};
 
+use super::template_structure::filled;
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, LogEntry, Outcome};
 
 /// The runs that take a table's solids in, each reading the design solids it took at their revisions.
-const TAKES: [&str; 3] = [super::TakeIn::NAME, TakeInAgain::NAME, TakeBlocksIn::NAME];
+const TAKES: [&str; 4] = [super::TakeIn::NAME, super::AddInput::NAME, TakeInAgain::NAME, TakeBlocksIn::NAME];
+
+/// The runs that write on a table's solids and leave them the design's still: interrogating them, saying what fills its levels,
+/// copying the table.
+const NOT_EDITS: [&str; 3] = ["solid.interrogate", super::InputLevels::NAME, super::CopyTable::NAME];
 
 fn table_of(project: &Project, table: ObjectId) -> Result<(&Arc<Object>, &Table), CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
@@ -88,13 +93,15 @@ fn volume(o: &Object) -> Option<f64> {
     zd_core::measure(o, "volume")
 }
 
-/// Whether the table's solid is the design's: the same mesh, and every attribute the design's has the same on it.
-fn same_as(own: &Object, design: &Object) -> bool {
+/// Whether the table's solid is the design's: the same mesh, and every attribute the design's has the same on it, as it is or
+/// with what fills the table's levels under their names.
+fn same_as(own: &Object, design: &Object, levels: &BTreeMap<String, String>) -> bool {
     let mesh = match (&own.body, &design.body) {
         (Body::Solid(a), Body::Solid(b)) => Arc::ptr_eq(a.mesh_arc(), b.mesh_arc()) || a.mesh() == b.mesh(),
         _ => false,
     };
-    mesh && design.attributes.iter().all(|(k, v)| own.attributes.get(k) == Some(v))
+    let has = |a: &Attributes| a.iter().all(|(k, v)| own.attributes.get(k) == Some(v));
+    mesh && (has(&design.attributes) || (!levels.is_empty() && has(&filled(&design.attributes, levels))))
 }
 
 /// The revision each design solid was read at by the last run that took it into this table.
@@ -115,18 +122,27 @@ fn revisions_taken(log: &[LogEntry], table: ObjectId) -> BTreeMap<ObjectId, u32>
     out
 }
 
-/// The command of the run that made an object's current revision.
-fn made_by(log: &[LogEntry], run: RunId) -> Option<&str> {
-    log.iter().rev().find_map(|e| match e {
-        LogEntry::Run(r) if r.run == run => Some(r.command.as_str()),
-        _ => None,
-    })
-}
-
-/// Whether the table's solid has been edited on its layer since it was taken in: its current revision made by anything
-/// but taking it in or interrogating it.
-fn edited(log: &[LogEntry], own: &Object) -> bool {
-    made_by(log, own.provenance).is_some_and(|c| !TAKES.contains(&c) && c != "solid.interrogate" && c != super::CopyTable::NAME)
+/// Which of these solids were edited since they were last taken in: written by any run but taking them in or [`NOT_EDITS`],
+/// whatever has written on them since.
+fn edited(log: &[LogEntry], own: &BTreeMap<String, &Arc<Object>>) -> BTreeSet<ObjectId> {
+    let undone = super::case_state::undone(log);
+    let own: BTreeSet<ObjectId> = own.values().map(|o| o.id).collect();
+    let mut out = BTreeSet::new();
+    for e in log {
+        let LogEntry::Run(r) = e else { continue };
+        if undone.contains(&r.run) || NOT_EDITS.contains(&r.command.as_str()) {
+            continue;
+        }
+        let takes = TAKES.contains(&r.command.as_str());
+        for o in r.outputs.iter().filter(|o| own.contains(&o.id)) {
+            if takes {
+                out.remove(&o.id);
+            } else {
+                out.insert(o.id);
+            }
+        }
+    }
+    out
 }
 
 /// The table's own solids set beside the design (decisions 1 and 2), from where it took them in, or `from` in its place.
@@ -152,6 +168,7 @@ pub fn take_in_changes(project: &Project, log: &[LogEntry], table: ObjectId, fro
     }
     let own: BTreeMap<String, &Arc<Object>> = project.objects().filter(|o| o.layer == own_layer && matches!(o.body, Body::Solid(_))).map(|o| (o.name.clone(), o)).collect();
     let taken = revisions_taken(log, table);
+    let edited = edited(log, &own);
     let item = |name: &str, d: Option<&&Arc<Object>>, o: Option<&&Arc<Object>>| TakeItem { name: name.to_string(), design: d.map(|x| x.id), own: o.map(|x| x.id), design_volume: d.and_then(|x| volume(x)), table_volume: o.and_then(|x| volume(x)) };
     let mut out = TakeInChanges {
         table,
@@ -171,14 +188,14 @@ pub fn take_in_changes(project: &Project, log: &[LogEntry], table: ObjectId, fro
             out.added.push(item(name, Some(d), None));
             continue;
         };
-        if same_as(o, d) {
+        if same_as(o, d, &setup.levels) {
             out.same += 1;
             continue;
         }
         // Changed in the design: read at another revision when it was taken in, or a solid it never took (one moved in,
         // the design cut again in its place).
         let design_changed = taken.get(&d.id).is_none_or(|&rev| rev != d.revision);
-        match (design_changed, edited(log, o)) {
+        match (design_changed, edited.contains(&o.id)) {
             (true, true) => out.both.push(item(name, Some(d), Some(o))),
             (true, false) => out.design.push(item(name, Some(d), Some(o))),
             (false, true) => out.table_changed.push(item(name, Some(d), Some(o))),
@@ -270,9 +287,9 @@ impl Command for TakeInAgain {
             let d = design_solid(id)?;
             seen.insert(d.id);
             changes.push(if moved {
-                Change::Revise { id: d.id, base: d.revision, name: None, layer: Some(own_name.clone()), attributes: None, body: None }
+                Change::Revise { id: d.id, base: d.revision, name: None, layer: Some(own_name.clone()), attributes: (!setup.levels.is_empty()).then(|| filled(&d.attributes, &setup.levels)), body: None }
             } else {
-                Change::Create { name: d.name.clone(), layer: own_name.clone(), attributes: d.attributes.clone(), body: d.body.clone() }
+                Change::Create { name: d.name.clone(), layer: own_name.clone(), attributes: filled(&d.attributes, &setup.levels), body: d.body.clone() }
             });
         }
         for &[o_id, d_id] in &p.replace {
@@ -281,7 +298,7 @@ impl Command for TakeInAgain {
                 return Err(CommandError::Invalid(format!("{} is taken in twice", d.name)));
             }
             // The design's attributes, and those only the table's solid has (its interrogated qualities, say).
-            let mut attributes: Attributes = d.attributes.clone();
+            let mut attributes: Attributes = filled(&d.attributes, &setup.levels);
             for (k, v) in o.attributes.iter() {
                 if !attributes.contains_key(k) {
                     attributes.insert(k.to_string(), v.clone());

@@ -15,6 +15,7 @@ use super::schedule::SCHEDULE_TABLE_ATTRIBUTE;
 use super::schedule_named::{part_key, part_words};
 use super::schedule_setup::{owned_by, part_of, set_part};
 use super::template_names::{Names, named_in};
+use super::template_structure as structure;
 use crate::CommandError;
 use crate::setup_numbers::formula_in;
 
@@ -31,7 +32,9 @@ const INPUTS_HELD: [&str; 3] = ["calendars", "downtime", "washability"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplatePart {
-    /// Its dataflow and the parameter tables it reads.
+    /// Its levels and fields, laid down on a table with no rows of its own (decision 0160).
+    Structure,
+    /// Its dataflow and the parameter tables it reads, and the rest of what its run does.
     Dataflow,
     /// Its formulas and measures.
     Formulas,
@@ -181,7 +184,12 @@ fn ids_named(flow: &LibraryFlow) -> Vec<ObjectId> {
 pub(super) fn template_of(project: &Project, o: &Object, t: &Table) -> Result<(Template, Vec<String>), String> {
     let to_names = |when: &BTreeMap<String, String>| zd_core::ranges::to_names(&t.ranges, when);
     let mut g = Gather { project, table: o.id, ranges: &t.ranges, has: BTreeSet::new(), held: Vec::new(), called: BTreeMap::new(), left: Vec::new() };
-    let mut out = Template { levels: t.level_names(), from: Some((o.id, o.name.clone())), ..Template::default() };
+    let mut out = Template { from: Some((o.id, o.name.clone())), ..Template::default() };
+    structure::hold(project, t, &mut out, &mut g.left)?;
+    for r in &out.rows {
+        g.has.extend(ids_named(&r.flow));
+        g.has.extend(r.tables.iter().flatten().filter_map(|x| x.id));
+    }
     if let Some(setup) = t.setup() {
         let flow = flow_of(project, setup.dataflow)?;
         g.has.extend(ids_named(&flow));
@@ -194,10 +202,6 @@ pub(super) fn template_of(project: &Project, o: &Object, t: &Table) -> Result<(T
             }
         }
         out.flow = Some(flow);
-    }
-    let others = t.steps.iter().filter(|s| !matches!(s, RunStep::Reserves(_))).count();
-    if others > 0 {
-        g.left.push(format!("its {} beside its dataflow", plural(others, "other step")));
     }
     let scenarios: Vec<(&Arc<Object>, &zd_core::Schedule)> = project
         .objects()
@@ -265,8 +269,8 @@ pub(super) fn template_of(project: &Project, o: &Object, t: &Table) -> Result<(T
     out.formulas = t.calculated.clone();
     out.needs = needs(t, &out);
     (out.held, out.called) = (g.held, g.called);
-    if out.flow.is_none() && out.formulas.is_empty() && out.scenarios.is_empty() && out.ranges.is_empty() && out.views.is_empty() && out.charts.is_empty() && out.checks.is_empty() {
-        return Err(format!("{} has nothing to keep as a template: it has no dataflow, formulas, scenarios, views, charts or checks", o.name));
+    if out.levels.is_empty() && out.flow.is_none() && out.formulas.is_empty() && out.scenarios.is_empty() && out.ranges.is_empty() && out.views.is_empty() && out.charts.is_empty() && out.checks.is_empty() {
+        return Err(format!("{} has nothing to keep as a template: it has no levels, dataflow, formulas, scenarios, views, charts or checks", o.name));
     }
     Ok((out, g.left))
 }
@@ -343,10 +347,16 @@ pub fn template_holds(project: &Project, table: ObjectId) -> Result<TemplateHold
 /// What a template holds, a line each part.
 pub(super) fn holds(t: &Template) -> Vec<String> {
     let mut out = Vec::new();
+    if !t.levels.is_empty() {
+        let levels = t.levels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(" › ");
+        out.push(if t.fields.is_empty() { format!("the levels {levels}") } else { format!("the levels {levels} and {}", plural(t.fields.len(), "field")) });
+    }
     if let Some(f) = &t.flow {
         let tables = f.tables.len() + t.tables.iter().filter(|x| !x.id.is_some_and(|id| f.names.contains_key(&id))).count();
         out.push(if tables == 0 { format!("the dataflow {}", f.name) } else { format!("the dataflow {} and {}", f.name, plural(tables, "parameter table")) });
     }
+    out.extend((!t.interrogate.is_empty()).then(|| "Interrogate, on the seam model each pit has".to_string()));
+    out.extend(t.rows.iter().map(|r| format!("the row dataflow {}", r.flow.name)));
     let measures = t.formulas.iter().filter(|c| c.measure).count();
     let made: Vec<String> = [(t.formulas.len() - measures, "formula"), (measures, "measure"), (t.ranges.len(), "range"), (t.views.len(), "view"), (t.charts.len(), "chart"), (t.checks.len(), "check")]
         .into_iter()
@@ -411,6 +421,7 @@ pub(super) fn field_matches(t: &Template, choices: &[FieldChoice], map: &BTreeMa
 /// The parts a template has to give, of those asked for (all of them where none is).
 pub(super) fn parts_of(t: &Template, asked: &[TemplatePart]) -> Vec<TemplatePart> {
     [
+        (TemplatePart::Structure, !t.levels.is_empty()),
         (TemplatePart::Dataflow, t.flow.is_some()),
         (TemplatePart::Formulas, !t.formulas.is_empty()),
         (TemplatePart::Analysis, !(t.views.is_empty() && t.charts.is_empty() && t.checks.is_empty() && t.ranges.is_empty())),
@@ -487,6 +498,10 @@ pub(super) struct Ask<'a> {
     pub map: BTreeMap<String, Option<String>>,
     pub parts: &'a [TemplatePart],
     pub made: BTreeMap<ObjectId, ObjectId>,
+    /// The seam model its blocks are interrogated on and stacked by, where the table takes its steps.
+    pub model: Option<ObjectId>,
+    /// What this pit calls each attribute its dataflow reads, where that's another name.
+    pub reads: BTreeMap<String, String>,
 }
 
 fn left_out(name: &str, left: &[String]) -> Option<String> {
@@ -498,9 +513,19 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
     let map = &ask.map;
     let mut parts = parts_of(t, ask.parts);
     let (mut said, mut changes, mut added) = (Vec::new(), Vec::new(), Vec::new());
-    if parts.contains(&TemplatePart::Dataflow) && table.reserves_step().is_none() {
+    let mut free = Free { project, given: BTreeSet::new() };
+    let mut chosen = BTreeSet::new();
+    if parts.contains(&TemplatePart::Structure) && !structure::takes_structure(table, t) {
+        parts.retain(|p| *p != TemplatePart::Structure);
+        if ask.parts.contains(&TemplatePart::Structure) {
+            let why = structure::has_its_own(&object.name, table).unwrap_or_else(|| format!("{} has rows of its own", object.name));
+            return Err(CommandError::Invalid(format!("the template's levels and fields go on a table with none: {why}")));
+        }
+    }
+    // A table with no reserves step is given one, where its rows are to come from solids.
+    let new_step = parts.contains(&TemplatePart::Dataflow) && table.reserves_step().is_none();
+    if new_step && let Some(why) = structure::has_its_own(&object.name, table) {
         parts.retain(|p| *p != TemplatePart::Dataflow);
-        let why = format!("{} has no setup to add to: run it from a dataflow first", object.name);
         if parts.is_empty() {
             return Err(CommandError::Invalid(why));
         }
@@ -510,10 +535,25 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
         return Err(CommandError::Invalid(format!("{} has none of the parts asked for", item.name)));
     }
     let takes = |p: TemplatePart| parts.contains(&p);
+    let new_step = new_step && takes(TemplatePart::Dataflow);
+    // Its levels and fields first, so all that's read below is matched to the table as it becomes.
+    let (row_names, row_fields) = if new_step { structure::row_names(project, t, &mut chosen) } else { Default::default() };
+    let laid;
+    let table = if takes(TemplatePart::Structure) {
+        laid = structure::built(table, t, &row_fields).map_err(CommandError::Invalid)?;
+        let fields = laid.columns.len().saturating_sub(laid.levels.len());
+        added.push(format!("the levels {} and {}", laid.level_names().join(" › "), plural(fields, "field")));
+        &laid
+    } else {
+        table
+    };
+    let mut asked = map.clone();
+    asked.extend(row_fields.iter().filter(|(was, _)| !map.keys().any(|k| k.eq_ignore_ascii_case(was))).map(|(was, now)| (was.clone(), Some(now.clone()))));
+    let map = &asked;
     let matches = field_matches(t, &field_choices(table), map, takes(TemplatePart::Dataflow));
     // One map for what rows are keyed by and what's read: as asked, then each field where it was found.
     let mut map = map.clone();
-    map.retain(|k, _| matches.iter().any(|m| m.field.name.eq_ignore_ascii_case(k)) || !t.needs.iter().any(|f| f.name.eq_ignore_ascii_case(k)));
+    map.retain(|k, _| row_fields.contains_key(k) || matches.iter().any(|m| m.field.name.eq_ignore_ascii_case(k)) || !t.needs.iter().any(|f| f.name.eq_ignore_ascii_case(k)));
     for m in &matches {
         if let Some(to) = &m.to
             && !map.keys().any(|k| k.eq_ignore_ascii_case(&m.field.name))
@@ -529,8 +569,6 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
         a.insert(LIBRARY_REVISION.into(), AttrValue::Number(item.revision as f64));
     };
     let mut next = table.clone();
-    let mut free = Free { project, given: BTreeSet::new() };
-    let mut chosen = BTreeSet::new();
     // The ids it has for things, each to what stands for it here, and the names that changed.
     let mut ids: BTreeMap<ObjectId, ObjectId> = ask.made.iter().filter(|(_, here)| project.object(**here).is_some()).map(|(a, b)| (*a, *b)).collect();
     ids.extend(t.from.iter().map(|(id, _)| (*id, object.id)));
@@ -600,6 +638,48 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
             let made = own_table(project, object.id, &x.name, &x.table, map, &theirs, &mark, &mut chosen, &mut changes, &mut said);
             ids.extend(x.id.map(|old| (old, made)));
             list.push(made);
+        }
+        if new_step {
+            let (sources, interrogate) = structure::read_by_their_names(t, &ask.reads).map_err(CommandError::Invalid)?;
+            let model = ask.model.or_else(|| next.steps.iter().find_map(|s| if let RunStep::Interrogate(i) = s { Some(i.model) } else { None }));
+            if !next.steps.iter().any(|s| matches!(s, RunStep::Interrogate(_))) {
+                match model {
+                    Some(model) => next.steps.extend(interrogate.into_iter().map(|i| RunStep::Interrogate(zd_core::InterrogateStep { model, ..i }))),
+                    None if !interrogate.is_empty() => said.push("its Interrogate step wasn't added: no seam model was named".into()),
+                    None => {}
+                }
+            }
+            let parameters = t.reserves.parameters.as_ref().map(|x| placed_rows("its own parameter rows", x, map, &theirs, &mut said));
+            let stack = if model.is_some() { Vec::new() } else { t.reserves.stack.clone() };
+            next.steps.push(RunStep::Reserves(zd_core::ReservesStep { dataflow: id, add_ons: None, tables: None, model, stack, parameters, sources }));
+            for (r, name) in t.rows.iter().zip(&row_names) {
+                let (flow, _) = flow_changes(project, &r.flow, object.id, item, map, &theirs, &mut chosen, &mut changes, &mut said, &mut ids);
+                for c in &mut changes {
+                    if let Change::CreateAs { id, name: made, .. } = c
+                        && *id == flow
+                    {
+                        *made = name.clone();
+                    }
+                }
+                let tables = r.tables.as_ref().map(|list| {
+                    list.iter()
+                        .map(|x| match x.id.and_then(|old| ids.get(&old)) {
+                            Some(made) => *made,
+                            None => {
+                                let made = own_table(project, object.id, &x.name, &x.table, map, &theirs, &mark, &mut chosen, &mut changes, &mut said);
+                                ids.extend(x.id.map(|old| (old, made)));
+                                made
+                            }
+                        })
+                        .collect()
+                });
+                let (range, left) = map_words(&theirs, &r.range, map);
+                said.extend(left.into_iter().map(|l| format!("{name}: {l}")));
+                next.steps.push(RunStep::Rows(zd_core::RowDataflow { dataflow: flow, tables, range }));
+                added.push(format!("the row dataflow {name}"));
+            }
+        } else if !t.rows.is_empty() {
+            said.push(format!("its {} {} left out: the table has steps of its own", plural(t.rows.len(), "row dataflow"), if t.rows.len() == 1 { "is" } else { "are" }));
         }
         let s = next.reserves_step_mut().expect("a reserves step");
         s.dataflow = id;
@@ -740,6 +820,23 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
         }
         changes.push(Change::CreateAs { id, name, layer: "tables".into(), attributes, body: Body::Table(Arc::new(x)) });
     }
+    // A row dataflow that reads another's fields, where that one goes by another name here.
+    if new_step && !row_fields.is_empty() {
+        let rows: BTreeSet<ObjectId> = next.steps.iter().filter_map(|s| if let RunStep::Rows(r) = s { Some(r.dataflow) } else { None }).collect();
+        for c in &mut changes {
+            if let Change::CreateAs { id, body: Body::Dataflow(d), .. } = c
+                && rows.contains(id)
+            {
+                let mut spelled = (**d).clone();
+                for f in spelled.steps.iter_mut().filter_map(|s| s.formula.as_mut()) {
+                    if let Some(s) = zd_core::respelled(&f.script, &names.to) {
+                        f.script = s;
+                    }
+                }
+                *d = Arc::new(spelled);
+            }
+        }
+    }
     if takes(TemplatePart::Formulas) {
         add_formulas(&mut next, t, &names, &ids, &mut added, &mut said);
     }
@@ -785,8 +882,8 @@ pub(super) fn place(project: &Project, object: &Object, table: &Table, item: &Li
     }
     let have = table.level_names();
     // Said as it's first put on, not again as its next revision is.
-    if ask.made.is_empty() && !t.levels.is_empty() && !t.levels.iter().all(|l| have.iter().any(|h| h.eq_ignore_ascii_case(&column(l).unwrap_or_else(|| l.clone())))) {
-        said.push(format!("the template expects levels {} and this table has {}", t.levels.join(" › "), have.join(" › ")));
+    if ask.made.is_empty() && !t.levels.is_empty() && !t.levels.iter().all(|l| have.iter().any(|h| h.eq_ignore_ascii_case(&column(&l.name).unwrap_or_else(|| l.name.clone())))) {
+        said.push(format!("the template expects levels {} and this table has {}", t.levels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(" › "), have.join(" › ")));
     }
     Ok(Placed { table: next, changes, added, said, map: map.clone(), ids, scenarios: here_before })
 }
@@ -1007,11 +1104,11 @@ pub(super) fn newer(project: &Project, object: &Object, table: &Table, on: &Temp
     bare.calculated.retain(|c| !named(&c.name));
     (bare.views, bare.charts, bare.checks, bare.ranges) = Default::default();
     let asked: Vec<TemplatePart> = if on.parts.is_empty() { vec![TemplatePart::Formulas, TemplatePart::Analysis, TemplatePart::Scenarios] } else { on.parts.clone() };
-    let asked: Vec<TemplatePart> = asked.into_iter().filter(|p| *p != TemplatePart::Dataflow).collect();
+    let asked: Vec<TemplatePart> = asked.into_iter().filter(|p| !matches!(p, TemplatePart::Dataflow | TemplatePart::Structure)).collect();
     let none = |t: &Template| asked.is_empty() || parts_of(t, &asked).is_empty();
     let blank = || Placed { table: bare.clone(), changes: Vec::new(), added: Vec::new(), said: Vec::new(), map: on.map.clone(), ids: made.clone(), scenarios: Vec::new() };
     let put = |item: &LibraryItem, t: &Template, map: &BTreeMap<String, Option<String>>, made: &BTreeMap<ObjectId, ObjectId>| {
-        if none(t) { Ok(blank()) } else { place(project, object, &bare, item, t, &Ask { map: map.clone(), parts: &asked, made: made.clone() }) }
+        if none(t) { Ok(blank()) } else { place(project, object, &bare, item, t, &Ask { map: map.clone(), parts: &asked, made: made.clone(), ..Ask::default() }) }
     };
     let b = put(was, base, &on.map, &made)?;
     let l = put(item, latest, &on.map, &made)?;
@@ -1111,6 +1208,16 @@ pub(super) fn newer(project: &Project, object: &Object, table: &Table, on: &Temp
         let flow = |t: &Template| t.flow.as_ref().map(|f| f.dataflow.clone());
         if flow(base) != flow(latest) {
             said.push("its dataflow changed in the library too: add the template's dataflow on its own to take it, which puts it in place of this table's".into());
+        }
+    }
+    if on.parts.is_empty() || on.parts.contains(&TemplatePart::Structure) {
+        let levels = |t: &Template| t.levels.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
+        if levels(base) != levels(latest) {
+            said.push(format!("its levels are {} in the library now: this table's are kept", levels(latest).join(" › ")));
+        }
+        let new: Vec<&str> = latest.fields.iter().map(|f| f.name.as_str()).filter(|n| !base.fields.iter().any(|f| f.name.eq_ignore_ascii_case(n)) && !table.columns.iter().any(|c| c.name.eq_ignore_ascii_case(n))).collect();
+        if !base.fields.is_empty() && !new.is_empty() {
+            said.push(format!("it has {} this table hasn't: {}", plural(new.len(), "new field"), new.join(", ")));
         }
     }
     next.check_rules().map_err(CommandError::Invalid)?;

@@ -96,7 +96,7 @@ fn formulas_and_measures_give_the_same_on_a_table_with_other_names() {
         s.run("table.calculate", json!({ "table": a, "column": { "name": name, "script": script, "rule": { "by": "from_inputs" }, "measure": true } })).unwrap();
     }
     let holds = template_holds(s.project(), a).unwrap();
-    assert_eq!(holds.holds, ["6 formulas, 2 measures", "2 tables and scripts they read: Prices, Costs"]);
+    assert_eq!(holds.holds, ["the levels strip › block and 4 fields", "6 formulas, 2 measures", "2 tables and scripts they read: Prices, Costs"]);
     assert!(holds.left.is_empty(), "{:?}", holds.left);
     assert_eq!(library_save(s.project(), &lib.path(), a, None, "Margin", "what it earns").unwrap(), 1);
     let t = lib.template("Margin");
@@ -302,7 +302,9 @@ fn a_part_comes_without_the_others() {
 fn what_isn_t_kept_is_said_before_it_s_saved() {
     let mut s = session();
     let a = put(&mut s, "Blocks", &pit());
-    assert!(template_holds(s.project(), a).unwrap_err().contains("nothing to keep as a template"));
+    assert_eq!(template_holds(s.project(), a).unwrap().holds, ["the levels strip › block and 4 fields"], "its structure alone (0160)");
+    let empty = put(&mut s, "Empty", &Table::default());
+    assert!(template_holds(s.project(), empty).unwrap_err().contains("nothing to keep as a template"));
     let big = Table { columns: vec![TableColumn::text("id", (0..5_001).map(|i| Some(i.to_string())).collect()), TableColumn::number("x", "", vec![Some(1.0); 5_001])], ..Default::default() };
     put(&mut s, "Assays", &big);
     s.run("table.calculate", json!({ "table": a, "column": { "name": "x", "script": r#"lookup("Assays", "x", id=row.block)"#, "rule": { "by": "same", "total": "last" } } })).unwrap();

@@ -251,6 +251,16 @@ impl PySession {
         to_py(py, &serde_json::to_value(preview).map_err(|e| CommandError::new_err(e.to_string()))?)
     }
 
+    /// What a library template reads off a pit's blocks (0160): each level and attribute, what of these solids, and of
+    /// the seam model that interrogates them, gives it, and how many have it. `asked` is what to read for each in place of its own name.
+    #[pyo3(signature = (library, item, solids, model=None, asked=None))]
+    fn template_reads(&self, py: Python<'_>, library: &str, item: &str, solids: Vec<String>, model: Option<&str>, asked: Option<std::collections::BTreeMap<String, String>>) -> PyResult<Py<PyAny>> {
+        let lib = zd_commands::builtin::read_library(library).map_err(|e| ProjectError::new_err(e.to_string()))?;
+        let solids = solids.iter().map(|s| object_id(s)).collect::<PyResult<Vec<_>>>()?;
+        let reads = zd_commands::builtin::template_reads(self.inner.project(), &lib, item, &solids, model.map(object_id).transpose()?, &asked.unwrap_or_default()).map_err(CommandError::new_err)?;
+        to_py(py, &serde_json::to_value(reads).map_err(|e| CommandError::new_err(e.to_string()))?)
+    }
+
     /// What Update from library would do to one of a table's parameter tables (decision 6), or to a template put on a table (0158;
     /// `item` where it has several): the library's changes since the revision it came from, the table's own, and what both changed.
     #[pyo3(signature = (object, library, item=None))]

@@ -169,12 +169,12 @@ export function Inputs({ table, build, model, onSaid, bare, opening = null }: { 
                       <Select
                         className="h-5 w-32"
                         aria-label={`The column that fills ${f.level}`}
-                        value={f.from && pickable.includes(f.from) ? f.from : ''}
+                        value={f.from && (input.columns ? f.from !== f.level : pickable.includes(f.from)) ? f.from : ''}
                         onChange={(e) => void pick(at, f.level, e.target.value)}
                         data-slot="build-input-pick"
                       >
                         <option value="">{f.from ? 'by its name' : 'pick a column…'}</option>
-                        {pickable.map((n) => (
+                        {(input.columns ?? pickable).map((n) => (
                           <option key={n} value={n}>
                             {n}
                           </option>

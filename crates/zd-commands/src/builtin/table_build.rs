@@ -532,9 +532,12 @@ pub struct TableInputView {
     pub rows: usize,
     /// `csv` (read again from its file), `solids` (Take in again), or empty.
     pub refresh: String,
-    /// How it fills each of the table's levels, its rows with a word there and without (decision 0118); empty for a
-    /// reserves table, whose dataflow names the levels.
+    /// How it fills each of the table's levels, its rows with a word there and without (decision 0118). A reserves table's own
+    /// solids: how many have each, as its dataflow will read them (decision 0160).
     pub levels: Vec<super::LevelFill>,
+    /// What a reserves table's solids have to fill a level with, where that isn't the table's own fields.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
     /// Whether a column can be picked to fill a level (solids and a CSV read before 0124).
     pub picks: bool,
     /// Whether it's a CSV read through a mapping (decision 0124), which Its mapping… opens: its mapping says how each
@@ -588,6 +591,22 @@ fn input_fills(t: &zd_core::Table, input: &TableIn, label: &str, labels: Option<
         .collect()
 }
 
+/// How a reserves table's own solids fill its levels (decision 0160), and whether they say what's coal: how many have each under
+/// its own name, and what was picked to fill it. A level none has that the run gave words to (benches, say) is the run's.
+fn solids_fill(project: &zd_core::Project, t: &zd_core::Table, s: &zd_core::SolidsIn) -> (Vec<super::LevelFill>, Vec<String>) {
+    let Some(own) = s.own_layer else { return Default::default() };
+    let solids: Vec<&zd_core::Object> = project.objects().filter(|o| o.layer == own && matches!(o.body, Body::Solid(_))).map(|o| o.as_ref()).collect();
+    let columns: std::collections::BTreeSet<&str> = solids.iter().flat_map(|o| o.attributes.iter().map(|(k, _)| k)).collect();
+    let worked = |level: &str| t.column(level).is_some_and(|c| matches!(&c.values, zd_core::ColumnValues::Text(v) if v.iter().flatten().any(|w| !w.trim().is_empty())));
+    let words = super::template_structure::BLOCK_WORDS.into_iter().filter(|w| !t.is_level(w)).filter(|w| *w == "material" || s.levels.contains_key(*w));
+    let fills = t.levels.iter().map(|l| l.name.as_str()).chain(words).filter_map(|level| {
+        let filled = solids.iter().filter(|o| zd_core::attribute_ci(&o.attributes, level).is_some()).count();
+        let from = s.levels.get(level).cloned().or_else(|| (filled > 0).then(|| level.to_string()));
+        (from.is_some() || !worked(level)).then(|| super::LevelFill { level: level.to_string(), from, filled, without: solids.len() - filled })
+    });
+    (fills.collect(), columns.into_iter().map(str::to_string).collect())
+}
+
 /// A table's Build tab: its inputs with the rows each gave, and its steps, each in words.
 pub fn table_build_view(project: &zd_core::Project, log: &[crate::LogEntry], table: ObjectId) -> Result<BuildView, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
@@ -634,10 +653,14 @@ pub fn table_build_view(project: &zd_core::Project, log: &[crate::LogEntry], tab
                 TableIn::Csv(c) => (c.file.clone(), "csv"),
                 TableIn::ByHand => ("typed in".to_string(), ""),
             };
-            let levels = if reserves { Vec::new() } else { input_fills(t, input, &label, labels.as_deref(), i == 0) };
+            let (levels, columns) = match input {
+                TableIn::Solids(s) if reserves => solids_fill(project, t, s),
+                _ if reserves => Default::default(),
+                _ => (input_fills(t, input, &label, labels.as_deref(), i == 0), Vec::new()),
+            };
             let mapped = matches!(input, TableIn::Csv(c) if c.mapping.is_some());
             let mappable = matches!(input, TableIn::Csv(c) if !c.file.is_empty());
-            TableInputView { kind: input.kind_words().to_string(), label, detail, rows, refresh: refresh.to_string(), levels, picks: input.level_picks().is_some() && !mapped, mapped, mappable }
+            TableInputView { kind: input.kind_words().to_string(), label, detail, rows, refresh: refresh.to_string(), levels, columns, picks: input.level_picks().is_some() && !mapped, mapped, mappable }
         })
         .collect();
     let steps = t

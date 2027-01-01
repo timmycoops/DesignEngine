@@ -63,7 +63,9 @@ Decisions: 0065 to 0075 and 0077 (workflows, reserves dataflow, working sections
 - A table saved whole to the library is a template (0158, `zd_core::recipe::Template`, `zd-commands`' `template.rs`): its dataflow, formulas
   and measures, ranges, views, charts and checks, the tables and scripts those look up, and its scenarios with their own tables. Anything new a
   table or a scenario holds that names a field, a table or a scenario must go through `template_names.rs`, or a template carries the
-  old name to a table that hasn't it.
+  old name to a table that hasn't it. It holds the table's structure too (0160, `template_structure.rs`): levels, fields, how its solids are
+  interrogated and read. A table with no rows of its own is built from it under the template's names, and a pit's blocks are matched to those
+  (`template_reads`, `table.add_input`'s `levels`); anything new that makes up a table's structure goes in it.
 
 ## Reserves conventions
 

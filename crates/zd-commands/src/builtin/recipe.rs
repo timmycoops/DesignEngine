@@ -296,10 +296,16 @@ pub struct LibraryAddParams {
     /// not in this table. A key not named keeps its name; a field not named goes to the table's own of that name.
     #[serde(default)]
     pub map: BTreeMap<String, Option<String>>,
-    /// The parts of a template to take: `dataflow`, `formulas`, `analysis` (its views, charts and checks), `scenarios`. All of them
+    /// The parts of a template to take: `structure` (its levels and fields, for a table with no rows), `dataflow`, `formulas`, `analysis` (its views, charts and checks), `scenarios`. All of them
     /// where none is named.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<TemplatePart>,
+    /// The seam model a template's blocks are interrogated on and stacked by, where the table is built from it (decision 0160).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ObjectId>,
+    /// What this pit's blocks or seam model call each attribute a template's dataflow reads, where that's another name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reads: BTreeMap<String, String>,
 }
 
 impl Command for LibraryAdd {
@@ -315,7 +321,9 @@ impl Command for LibraryAdd {
                 Field::new("library", FieldType::Text, "The library file"),
                 Field::new("item", FieldType::Text, "The item's name"),
                 Field::new("map", FieldType::Text, "Each key, and each field a template reads, to the table's level or field, or null when it isn't in this table"),
-                Field::new("parts", FieldType::Text, "The parts of a template to take: dataflow, formulas, analysis, scenarios; all where none is named"),
+                Field::new("parts", FieldType::Text, "The parts of a template to take: structure, dataflow, formulas, analysis, scenarios; all where none is named"),
+                Field::object("model", ObjectKind::SeamModel, "The seam model its blocks are interrogated on and stacked by, where the table is built from it"),
+                Field::new("reads", FieldType::Text, "{attribute: what this pit calls it}, for each the template's dataflow reads off a block by another name"),
             ],
             outputs: vec![Field::object("table", ObjectKind::Table, "The table, the item its own")],
         }
@@ -362,7 +370,7 @@ impl Command for LibraryAdd {
                 "as its dataflow".to_string()
             }
             LibraryBody::Recipe(t) => {
-                let placed = place(project, object, table, item, t, &Ask { map: p.map.clone(), parts: &p.parts, made: BTreeMap::new() })?;
+                let placed = place(project, object, table, item, t, &Ask { map: p.map.clone(), parts: &p.parts, model: p.model, reads: p.reads.clone(), ..Ask::default() })?;
                 noted = Some(TemplateAdded { item: item.name.clone(), revision: item.revision, map: placed.map, parts: p.parts.clone(), made: placed.ids });
                 next = placed.table;
                 changes = placed.changes;
@@ -1018,6 +1026,16 @@ pub fn library_add_preview(project: &Project, table: ObjectId, library: &Library
     let o = project.object(table).ok_or("no such table")?;
     let Body::Table(t) = &o.body else { return Err(format!("{} isn't a table", o.name)) };
     let it = library.item(item, revision).ok_or_else(|| format!("the library has no {item}"))?;
+    // A table it's built on is matched as it becomes, with the template's levels and fields.
+    let lays = matches!(&it.body, LibraryBody::Recipe(x) if super::template_structure::takes_structure(t, x));
+    let built;
+    let t = match &it.body {
+        LibraryBody::Recipe(x) if lays && (parts.is_empty() || parts.contains(&TemplatePart::Structure)) => {
+            built = super::template_structure::built(t, x, &BTreeMap::new())?;
+            &built
+        }
+        _ => t,
+    };
     let choices = key_choices(t);
     let mut keys: Vec<KeyMap> = Vec::new();
     for (_, pt) in named_tables(it) {
@@ -1054,9 +1072,11 @@ pub fn library_add_preview(project: &Project, table: ObjectId, library: &Library
     let mut out = AddPreview { item: it.name.clone(), revision: it.revision, kind: it.kind().to_string(), note: it.note.clone(), keys, choices, rows_in, rows_left, ..AddPreview::default() };
     if let LibraryBody::Recipe(template) = &it.body {
         let mut has = parts_of(template, &[]);
-        if t.reserves_step().is_none() {
-            has.retain(|p| *p != TemplatePart::Dataflow);
-        }
+        has.retain(|p| match p {
+            TemplatePart::Structure => lays,
+            TemplatePart::Dataflow => t.reserves_step().is_some() || super::template_structure::has_its_own("", t).is_none(),
+            _ => true,
+        });
         let with_flow = has.contains(&TemplatePart::Dataflow) && (parts.is_empty() || parts.contains(&TemplatePart::Dataflow));
         out.holds = holds(template);
         out.field_choices = field_choices(t);
@@ -1064,6 +1084,14 @@ pub fn library_add_preview(project: &Project, table: ObjectId, library: &Library
         out.parts = has;
     }
     Ok(out)
+}
+
+/// What a library template reads off a pit's blocks, matched to these solids and this seam model: as `asked`, else by name
+/// (decision 0160).
+pub fn template_reads(project: &Project, library: &Library, item: &str, solids: &[ObjectId], model: Option<ObjectId>, asked: &BTreeMap<String, String>) -> Result<super::BlockReads, String> {
+    let it = library.item(item, None).ok_or_else(|| format!("the library has no {item}"))?;
+    let LibraryBody::Recipe(t) = &it.body else { return Err(format!("{item} isn't a template")) };
+    super::template_structure::block_reads(project, t, solids, model, asked)
 }
 
 /// One of a table's own recipe objects, for its Recipe and Parameters (decision 1): where it came from in the library,
