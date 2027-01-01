@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { SetupTableView } from '@/bridge';
 import { CellInput, PanelButton, Select, TextButton } from '@/design-system/kit';
 import { cn } from 'cn';
@@ -41,7 +41,7 @@ export const monthOf = (w: string) => {
   const m = w.trim().match(/^(\d{4})-(\d{2})/);
   return m ? Number(m[1]) * 12 + Number(m[2]) - 1 : null;
 };
-const show = (v: string | number) => (typeof v === 'number' ? fmt(v, 1) : v);
+const show = (v: ReactNode) => (typeof v === 'number' ? fmt(v, 1) : v);
 
 /**
  * What `table.set_rows` takes to write a table's rows as `next` makes them. Columns it hasn't yet (`more`) go after its
@@ -59,7 +59,7 @@ export function rowsWritten(now: SetupTableView, next: (rows: string[][]) => str
 /** A column worked out beside a table's own, from its row. */
 export interface Extra {
   name: string;
-  value: (row: string[], t: SetupTableView) => string | number;
+  value: (row: string[], t: SetupTableView) => ReactNode;
 }
 
 export const operatingDay = {
@@ -189,6 +189,38 @@ export function SetupGrid({
       ) : (
         <div className="mt-1 text-muted-foreground">{t.name}'s rows come from its run or its solids: edit them in its own tab.</div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Some of one row's cells, a line each, for the card beside a table that shows only the columns with something in them (0149).
+ * A column the table hasn't yet is given to it as it's first typed in.
+ */
+export function RowSettings({ t, row, columns, edit, suggest = {} }: { t: SetupTableView; row: number; columns: readonly string[]; edit: Pick<PathEdit, 'write'>; suggest?: Record<string, string[]> }) {
+  const listId = useMemo(() => `setting-${Math.random().toString(36).slice(2)}`, []);
+  const set = (column: string, value: string) => {
+    const has = colIndex(t, column);
+    const at = has >= 0 ? has : t.columns.length;
+    void edit.write(t, (rows) => rows.map((r, k) => (k === row ? Array.from({ length: Math.max(r.length, at + 1) }, (_, j) => (j === at ? value : (r[j] ?? ''))) : r)), has >= 0 ? [] : [column]);
+  };
+  return (
+    <div className="grid grid-cols-[5.5rem_1fr] items-center gap-x-2 gap-y-1" data-slot="row-settings" data-row={row}>
+      {columns.map((c) => (
+        <Fragment key={c}>
+          <span className="text-muted-foreground">{c}</span>
+          <span className="min-w-0">
+            <SetupCell value={cellOf(t, row, c)} label={`${c} of row ${row + 1}`} placeholder="not set" list={suggest[c] ? listId + c : undefined} onCommit={(w) => set(c, w)} />
+            {suggest[c] && (
+              <datalist id={listId + c}>
+                {suggest[c].map((w) => (
+                  <option key={w} value={w} />
+                ))}
+              </datalist>
+            )}
+          </span>
+        </Fragment>
+      ))}
     </div>
   );
 }

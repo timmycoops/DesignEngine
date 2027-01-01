@@ -17,7 +17,7 @@ import { setCasesLook } from '@/workspace/casesSheet';
 import { BlendPage, BlendRibbon, type BlendHeld, type BlendLook, NEW_BLEND_LOOK, useBlend, WashabilityPage } from './ScheduleBlend';
 import { startingSurfaces } from './minedOut';
 import { CalendarsCard, DowntimeCard } from './Calendars';
-import { allRows, cellIn, cellOf, colIndex, lastRowOf, lower, namesOf, operatingDay, rowOf, rowsWhere, rowsWritten, same, SetupCell, SetupGrid as PlainGrid } from './SetupGrid';
+import { allRows, cellIn, cellOf, colIndex, lastRowOf, lower, namesOf, operatingDay, rowOf, rowsWhere, rowsWritten, same, RowSettings, SetupCell, SetupGrid as PlainGrid } from './SetupGrid';
 import { besideRun, ranOf } from './scheduleRan';
 import { DumpsPage, useDumps } from './ScheduleDumps';
 import { CostsPage, useCosts } from './ScheduleCosts';
@@ -25,6 +25,7 @@ import { HaulsPage, useHauls } from './ScheduleHauls';
 import { TrucksPage, useTrucks, Words } from './ScheduleTrucks';
 import { scenarioLead, stops, usedParts } from './scenarioSums';
 import { type Said as SaidWords, wordsOf } from './truckSums';
+import { emptyColumns, readsOf, rulesLead } from './ruleSums';
 import { doesLead, hereLead, neverRead, pathLead, placeAt, processesLead, rowsFor } from './unitSums';
 import { CasesPage, useCases } from './ScheduleCases';
 import { ReportSheet } from './ReportSheet';
@@ -1632,7 +1633,7 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
     name: 'links',
     value: (row: string[], tt: SetupTableView) => {
       const r = ruleOf(tt.rows.indexOf(row));
-      return r ? counted(r) : '';
+      return r ? (counted(r) === '0' ? <span className="text-destructive">0</span> : counted(r)) : '';
     },
   };
   const rows = rulesOfKind(t.rows.map((r) => cellIn(t, r, 'rule')), kind);
@@ -1653,6 +1654,8 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
   const ruleRow = picked === null ? 0 : picked + 1;
   const shown = !!reach?.asked?.ruleRow && reach.asked.ruleRow === ruleRow;
   const canShow = picking !== undefined && picking !== null && view.ready;
+  const suggest = { processes: processNames, group: [...groupingsOf(view), ...fields], within: ['order', 'any', ...groupingsOf(view)], horizon: fields, order: ['1 to n', 'n to 1'], lag: ['12 h', '1 day', '2 days', '50 %', ...paramColumns(view.params, true)], until: paramColumns(view.params, false) };
+  const reads = picked === null ? [] : readsOf(cellIn(t, t.rows[picked], 'rule'));
   const words = picked === null ? '' : (RULES.find(([r]) => same(r, cellIn(t, t.rows[picked], 'rule')))?.[1] ?? '');
   return (
     <>
@@ -1711,6 +1714,7 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
         )}
       <PageSplit
         title="Dependencies"
+        lead={rulesLead(view.rules, view.tasks, view.check)}
         line="The rules that release a task: a row a rule, each switched on or off; every link a rule makes carries its name, so a task's why says which rule held it. Processes empty is the rule's own; where filters the leaves (strip: 1-5; seam: U). A lag is 12 h, 2 days or 50 % (a share of the task before), or a parameter's column."
         main={
           <SetupGrid
@@ -1720,8 +1724,9 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
             picked={picked}
             onPick={setPick}
             choices={{ rule: ['', ...RULES.map(([r]) => r)], on: ['', 'yes', 'no'] }}
-            suggest={{ processes: processNames, group: [...groupingsOf(view), ...fields], within: ['order', 'any', ...groupingsOf(view)], horizon: fields, order: ['1 to n', 'n to 1'], lag: ['12 h', '1 day', '2 days', '50 %', ...paramColumns(view.params, true)], until: paramColumns(view.params, false) }}
-            fresh={() => ({ rule: kind === 'all' ? '' : kind })}
+            suggest={suggest}
+            hide={emptyColumns(t.columns, rows.map((r) => t.rows[r]), ['rule', 'on'])}
+            onAdd={() => void add(kind === 'all' ? '' : kind)}
             addLabel="+ Rule"
             extra={links}
             empty={kind === 'all' ? undefined : `No ${kind} rule: New rule… makes one.`}
@@ -1733,12 +1738,13 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
               <SideCard
                 title={
                   <>
-                    {picking?.name ?? (cellIn(t, t.rows[picked], 'rule') || `Row ${picked + 1}`)} <small className="font-normal text-muted-foreground">{picking ? (picking.on ? `${counted(picking)} links` : 'off') : 'not read yet'}</small>
+                    {picking?.name ?? (cellIn(t, t.rows[picked], 'rule') || `Row ${picked + 1}`)} <small className="font-normal text-muted-foreground">{picking ? (picking.on ? `${counted(picking)} links` : 'off') : 'not read yet'}</small>{' '}
+                    {words && <span className="ml-2 inline-flex align-text-bottom"><Tip words={`${capital(words)}.`} /></span>}
                   </>
                 }
                 slot="rule-picked"
               >
-                {words && <p>{words}.</p>}
+                {reads.length > 0 && t.own_rows && picked !== null && <RowSettings t={t} row={picked} columns={reads} edit={edit} suggest={suggest} />}
                 {picking && picking.on && picking.needed < picking.links && !['hold', 'blast unit'].includes(picking.rule) && (
                   <p data-slot="rule-covered">
                     {picking.needed === 0 ? 'It adds nothing: every link it makes is' : `${(picking.links - picking.needed).toLocaleString('en-AU')} of its links are`} covered by {picking.by.join(', ')}, so a run leaves {picking.needed === 0 ? 'them' : 'those'} out and no task moves.
@@ -1749,27 +1755,15 @@ function DependenciesPage({ view, edit, ribbonSlot }: { view: ScheduleSetupView;
                     {words}.
                   </p>
                 ))}
-                <p className="text-muted-foreground">Row {picked + 1}. Each link it makes carries its name, so a task held by it says so in its why.</p>
-                {picking && (
+                                {picking && (
                   <TextButton tone={shown ? 'primary' : 'plain'} className={cn('self-start', shown && 'font-semibold')} disabled={!canShow && !shown} onClick={() => reach?.ask(shown ? null : { ruleRow })} data-slot="rule-show" data-on={shown ? 'yes' : 'no'}>
                     <Eye className="size-3" /> {shown ? 'Shown on the pit' : 'Show on the pit'}
                   </TextButton>
                 )}
               </SideCard>
             ) : (
-              <Empty words="Pick a rule to see what it does and show it on the pit." />
+              <Empty words="Pick a rule for the rest of its settings, and to show it on the pit." />
             )}
-            <CheckSays view={view} part="dependencies" />
-            <SideCard title="The rules" slot="schedule-rule-words">
-              <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-muted-foreground">
-                {RULES.map(([r, w]) => [
-                  <span key={`${r}-n`} className="font-medium text-foreground">
-                    {r}
-                  </span>,
-                  <span key={`${r}-w`}>{w}</span>,
-                ])}
-              </div>
-            </SideCard>
           </>
         }
       />

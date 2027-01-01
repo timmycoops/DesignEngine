@@ -326,7 +326,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   // The ribbon's tabs (0132): a tab a part, Scenario open; its page fills the side, no view on it; the tree only the
   // scenarios and the inputs. Under Inputs the reserves it digs from and the site calendar and downtime, each read by
   // Base; the check's marks on the tabs, some to fix.
-  const tabIds = await until(() => (document.querySelectorAll('[data-slot="scenario-tab"]:not([disabled])').length === 15 ? [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-tab"]')].map((p) => p.dataset.part) : null));
+  const tabIds = await until(() => (document.querySelectorAll('[data-slot="scenario-tab"]:not([disabled])').length === 14 ? [...document.querySelectorAll<HTMLElement>('[data-slot="scenario-tab"]')].map((p) => p.dataset.part) : null));
   const crumb = q<HTMLElement>('[data-slot="schedule-crumb"]');
   expect('the row: a page a part, Scenario open, its page the whole side with no view; the tree without parts', tabIds?.join(',') === 'scenario,processes,equipment,dependencies,groups,dumps,hauls,trucks,play,output,costs,blend,cases,reporting' && q('[data-slot="schedule-tabs"]')?.getAttribute('data-on') === 'scenario' && crumb?.dataset.show === 'settings' && /Base › Scenario/.test(crumb?.textContent ?? '') && !q('[data-slot="schedule-stage"]') && q('[data-tool-panel="schedule-side"]')?.getAttribute('data-page') === 'part' && !q('[data-slot="scenario-part"]') && !q('[data-slot="scenario-fold"]'), { tabIds, on: q('[data-slot="schedule-tabs"]')?.getAttribute('data-on'), crumb: crumb?.textContent, stage: !!q('[data-slot="schedule-stage"]') });
   const groupsNow = () => [...document.querySelectorAll<HTMLElement>('[data-slot="schedule-ribbon"] [data-slot$="-group"]')].map((g) => g.dataset.slot);
@@ -482,6 +482,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   const linksOf = () => [...(grid('dependencies')?.querySelectorAll<HTMLElement>('[data-slot="setup-row"]') ?? [])].map((r) => r.children[r.children.length - 2]?.textContent?.trim() ?? '');
   const three = await until(() => linksOf().join(',') === '48,24,0');
   expect('Dependencies: the three rules, 48, 24 and 0 links', !!three, { links: linksOf(), said: saidNow() });
+  const ties = () => q<HTMLElement>('[data-slot="page-opens"]')?.dataset.lead ?? '';
+  expect('it opens with the 72 links that tie the 96 tasks, no loop, and the rule that links nothing', /^Three rules tie the (96 )?tasks with 72 links.*, and there's no loop\. Along the strip links nothing\.$/.test(ties()), ties());
   choose(await until(() => selectIn('dependencies', 'on of row 2')), 'no');
   const off = await until(() => linksOf()[1] === 'off');
   choose(await until(() => selectIn('dependencies', 'on of row 2')), '');
@@ -492,16 +494,21 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   choose(await until(() => selectIn('dependencies', 'rule of row 4')), 'link');
   await until(() => selectIn('dependencies', 'rule of row 4')?.value === 'link' && !/nothing changed/.test(saidNow() ?? ''));
   await wait(300);
-  await type(await until(() => boxIn('dependencies', 'from of row 4')), 'seam: L');
-  await until(() => boxIn('dependencies', 'from of row 4')?.value === 'seam: L' && !boxIn('dependencies', 'from of row 4')?.classList.contains('text-edited'));
+  // The table shows only the columns with something in them; the picked rule gives the rest of its own (0149).
+  const setting = (column: string) => q<HTMLInputElement>(`[data-slot="rule-picked"] input[aria-label="${column} of row 4"]`);
+  const fewer = !boxIn('dependencies', 'from of row 4') && !boxIn('dependencies', 'lag of row 1');
+  await type(await until(() => setting('from')), 'seam: L');
+  const fromShown = await until(() => (boxIn('dependencies', 'from of row 4')?.value === 'seam: L' ? true : null));
+  expect('the table shows only the columns with something in them, and from once the picked rule has it', fewer && !!fromShown);
   await wait(300);
-  await type(await until(() => boxIn('dependencies', 'to of row 4')), 'seam: U');
+  await type(await until(() => setting('to')), 'seam: U');
   const depLine = () => q<HTMLElement>('[data-slot="schedule-check-line"][data-part="dependencies"]');
   const loop = await until(() => depLine()?.dataset.ok === 'no' && /make a loop/.test(depLine()?.textContent ?? '') && depLine());
   expect('a link from L back to U: the loop named in the check, Run off', !!loop && /down the stack/.test(loop?.textContent ?? '') && !!q<HTMLButtonElement>('[data-slot="schedule-run"]')?.disabled, { line: depLine()?.textContent?.slice(0, 160), said: saidNow() });
   q<HTMLButtonElement>('[data-slot="rules-find-loops"]')?.click();
   const loopSaid = await until(() => (/make a loop/.test(saidNow()) ? true : null), 5000);
   expect('Find loops on the ribbon says the loop, naming its rules', !!loopSaid && /down the stack/.test(saidNow()), saidNow().slice(0, 200));
+  expect('the page opens with the loop', /^The rules make a loop, so none of its tasks could start/.test(ties()), ties());
   await picture?.('schedule-5a-dependencies-loop');
   grid('dependencies')?.querySelectorAll<HTMLButtonElement>('[data-slot="setup-row-remove"]')[3]?.click();
   const fixed = await until(() => rowsIn('dependencies') === 3 && depLine()?.dataset.ok === 'yes');
@@ -584,7 +591,8 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
   await picture?.('schedule-5e-input-deposit');
   showDependenciesSheet('table');
   showCard('Dependencies');
-  const lagOffered = await until(() => [...(grid('dependencies')?.querySelectorAll('datalist option') ?? [])].some((o) => (o as HTMLOptionElement).value === 'Area settings › lag_days'));
+  (await until(() => grid('dependencies')?.querySelector<HTMLElement>('[data-slot="setup-row"][data-row="1"]')))?.click();
+  const lagOffered = await until(() => [...(q('[data-slot="rule-picked"]')?.querySelectorAll('datalist option') ?? [])].some((o) => (o as HTMLOptionElement).value === 'Area settings › lag_days'));
   expect("the dependencies' lag offers Area settings › lag_days", !!lagOffered);
 
   // The check passes, with capacity; Run schedule; its output on Results (0130, S3), opened.
@@ -1265,7 +1273,7 @@ export async function checkSchedule(path: string, log: (line: string) => void, s
     if (box) box.style.width = '';
   }
   expect('New line on the row at 1,600 px, not in More', innerWidth < 1590 || newLineOut, { innerWidth, equipment: ribbonFits[`equipment at ${innerWidth}`] });
-  expect('no page has a tool or a group cut off, at this window or 1,280 px', scrolls.length === 0 && Object.keys(ribbonFits).length === 30, { scrolls, ribbonFits });
+  expect('no page has a tool or a group cut off, at this window or 1,280 px', scrolls.length === 0 && Object.keys(ribbonFits).length === 28, { scrolls, ribbonFits });
 
   expect('every page is in the four text sizes', offIt.sizes.length === 0, offIt.sizes);
   expect('every page writes a date as 31 May 2027', offIt.dates.length === 0, offIt.dates);
