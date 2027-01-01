@@ -204,6 +204,18 @@ fn a_chart_told_apart_by_seam_has_the_seams_own_colours() {
 }
 
 #[test]
+fn a_report_says_a_table_is_ready_without_naming_a_material() {
+    let mut s = session();
+    let id = charted(&mut s);
+    let mut r = s.table_report(id, 600).unwrap();
+    r.ready.ready = true;
+    r.ready.schedule_fields.clear();
+    let html = page(&r);
+    assert!(html.contains("Ready: a schedule can map it. It has no Scheduled fields."));
+    assert!(!html.contains("coal and waste"), "a model's materials are its own");
+}
+
+#[test]
 fn the_page_fetches_nothing() {
     let mut s = session();
     let id = charted(&mut s);

@@ -2598,7 +2598,7 @@ export const tableChecks = (table: string) => invoke<CheckResult[]>('table_check
 
 /** One of the lines a schedule asks of a table (0117, workstream 5). */
 export interface ReadyCheck {
-  line: 'levels' | 'nodes' | 'positions' | 'coal_and_waste' | 'qualities';
+  line: 'levels' | 'nodes' | 'positions' | 'quantities' | 'qualities';
   title: string;
   ok: boolean;
   said: string;

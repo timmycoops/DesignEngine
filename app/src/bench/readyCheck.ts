@@ -75,16 +75,16 @@ export async function checkReady(path: string, log: (line: string) => void, show
   expect('the Tables list ticks Base and 50m as ready', baseCell?.dataset.tone === 'ok' && cell(other.id)?.dataset.tone === 'ok', { base: baseCell?.textContent, other: cell(other.id)?.textContent });
   await picture?.('ready-1-tables-list');
 
-  // Base's Ready for a schedule, from its header: its five lines met (levels, nodes, positions, coal and waste,
-  // qualities), its Scheduled fields named.
+  // Base's Ready for a schedule, from its header: its five lines met (levels, nodes, positions, quantities,
+  // qualities), its Scheduled fields counted.
   openItem('case', base.id);
   readySheet(base.id);
   const head = await until(() => q('[data-slot="build-ready-head"]'), 20_000);
   q('[data-slot="build-ready"]')?.scrollIntoView();
   const met = lines().map((l) => `${l.dataset.line}:${l.dataset.ok}`);
-  expect('Ready for a schedule: five lines met, no buttons', head?.dataset.ready === 'true' && met.length === 5 && met.every((m) => m.endsWith(':true')) && !q('[data-slot="build-ready-fix"]'), { head: head?.textContent, met });
+  expect('Ready for a schedule: five lines met, no buttons', head?.dataset.ready === 'true' && met.length === 5 && met.every((m) => m.endsWith(':true')) && /It can dig .*Coal by tonnes \(in situ\) or volume/.test(head?.textContent ?? '') && /Waste by tonnes \(in situ\) or volume/.test(head?.textContent ?? '') && !q('[data-slot="build-ready-fix"]'), { head: head?.textContent, met });
   const scheduled = q('[data-slot="build-ready-scheduled"]')?.textContent ?? '';
-  expect('its Scheduled fields are named under the lines', /^Scheduled fields: Scheduled\\/.test(scheduled), { count: scheduled.split(',').length });
+  expect('its Scheduled fields are counted by material under the lines', /^Scheduled: \d+ fields of Coal, \d+ of Waste\.$/.test(scheduled), scheduled);
   await picture?.('ready-2-build');
   await checkLook(base.id, expect, picture);
 
@@ -108,6 +108,9 @@ export async function checkReady(path: string, log: (line: string) => void, show
   readySheet(typed);
   const levelsFix = await until(() => fixOf('levels'), 15_000);
   const nodesFix = fixOf('nodes');
+  const needs = q('[data-slot="build-ready-head"]')?.dataset.lead ?? '';
+  const narrow = [...(q('[data-slot="build-ready-lines"]')?.children ?? [])].map((l) => l as HTMLElement).filter((l) => [...l.children].some((c) => c.getBoundingClientRect().right > l.getBoundingClientRect().right + 1) || l.getBoundingClientRect().width < 0.8 * (q('[data-slot="build-ready"]')?.getBoundingClientRect().width ?? 0)).length;
+  expect('it opens with how many things it needs, each the width of the sheet', /^This table can't be scheduled yet\. It needs (two|three) things\./.test(needs) && narrow === 0, { needs, narrow });
   expect('its levels line has Levels… and its names line Show them', levelsFix?.textContent === 'Levels…' && nodesFix?.textContent === 'Show them', {
     head: q('[data-slot="build-ready-head"]')?.textContent,
     met: lines().map((l) => `${l.dataset.line}:${l.dataset.ok}`),
@@ -133,11 +136,11 @@ export async function checkReady(path: string, log: (line: string) => void, show
   // Its in situ coal tonnes' basis taken off: Fields… on the coal field.
   readySheet(base.id);
   await show((await runCommand('table.fields', { table: base.id, fields: [{ name: coal, no_basis: true }] })).summary);
-  const coalFix = await until(() => fixOf('coal_and_waste'), 15_000);
-  expect('without a basis on its coal tonnes, the coal and waste line has Fields…', coalFix?.textContent === 'Fields…', { said: line('coal_and_waste')?.textContent });
+  const coalFix = await until(() => fixOf('quantities'), 15_000);
+  expect('without a basis on its coal tonnes, the quantities line has Fields…', coalFix?.textContent === 'Fields…', { said: line('quantities')?.textContent });
   // Its lines are read again as the table changes: the button is taken once they have settled.
   await wait(800);
-  fixOf('coal_and_waste')?.click();
+  fixOf('quantities')?.click();
   const fieldRow = await until(() => q(`[data-slot="table-sheet"] [data-slot="fields-list"] [data-field="${CSS.escape(coal)}"]`), 10_000);
   expect('Fields… opens the Fields sheet on the coal tonnes field', !!fieldRow && sheetOpen() === 'fields', { shown: document.querySelectorAll('[data-slot="fields-list"] [data-field]').length });
   await picture?.('ready-6-fields');

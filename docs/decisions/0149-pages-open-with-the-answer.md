@@ -56,6 +56,12 @@ no ratio. The table under it is as it was: leaves across and the total on the ri
 
 `--ready` holds the sentence to the tree's own coal, and to the strip picked.
 
+## Ready for a schedule
+
+The sheet says whether a schedule can map the table and how many things it needs, each with its button under it. What can be dug is any field in
+t or m³ that adds up, called what the table calls it, so a model needs nothing named coal or waste. This takes the place of 0117's coal and
+waste line and of `ready for coal and waste only`. The stages material goes through (`Loss`, `Summary` and the like) aren't things to dig.
+
 ## Cases
 
 The sentence says which case comes first by the measure picked, when or by how much, and which comes last. The scenario itself is named where

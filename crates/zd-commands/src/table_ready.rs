@@ -20,8 +20,8 @@ pub enum ReadyLine {
     Nodes,
     /// Every row's word for a Fixed level on its list (0119): the record names a schedule keeps to.
     Positions,
-    /// Coal tonnes with a basis and waste BCM, each adding up.
-    CoalAndWaste,
+    /// Something to dig: a field in tonnes, with a basis, or a volume, adding up. Whatever the table calls it (0149).
+    Quantities,
     /// Every quality weighted by tonnes (a density by volume).
     Qualities,
 }
@@ -33,7 +33,7 @@ impl ReadyLine {
             ReadyLine::Levels => ("Levels a schedule can follow", "levels"),
             ReadyLine::Nodes => ("Every node named once", "names"),
             ReadyLine::Positions => ("Every row on its levels' lists", "positions"),
-            ReadyLine::CoalAndWaste => ("Coal tonnes and waste BCM, each with its basis", "coal and waste"),
+            ReadyLine::Quantities => ("Quantities to dig, tonnes with a basis", "quantities"),
             ReadyLine::Qualities => ("Qualities carried by tonnes", "qualities"),
         }
     }
@@ -47,7 +47,7 @@ pub struct ReadyCheck {
     pub ok: bool,
     /// What it found, or what's missing, in a planner's words.
     pub said: String,
-    /// The fields behind it: the coal and waste fields used, or the qualities named.
+    /// The fields behind it: the quantities a process can take down, or the qualities named.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
     /// The rows behind it, counted from 0: the first repeated or blank rows.
@@ -70,7 +70,7 @@ pub struct ScheduleReady {
     pub schedule_fields: Vec<String>,
     /// How many of its own checks fail now: said beside it, never stopping it (question 1).
     pub checks_failing: usize,
-    /// The whole in a few words: `ready`, `ready for coal and waste only`, `2 missing: levels, coal and waste`, with
+    /// The whole in a few words: `ready`, `ready, with no Scheduled fields`, `2 missing: levels, quantities`, with
     /// `; 1 check fails` after.
     pub said: String,
 }
@@ -89,14 +89,14 @@ pub fn schedule_ready(project: &Project, table: ObjectId) -> Result<ScheduleRead
 
 /// The five lines on a table, with how many of its checks fail.
 pub fn table_ready(t: &Table, checks_failing: usize) -> ScheduleReady {
-    let lines = vec![levels_line(t), nodes_line(t), positions_line(t), coal_and_waste_line(t), qualities_line(t)];
+    let lines = vec![levels_line(t), nodes_line(t), positions_line(t), quantities_line(t), qualities_line(t)];
     let missing: Vec<String> = lines.iter().filter(|l| !l.ok).map(|l| l.line.words().1.to_string()).collect();
     let schedule_fields = scheduled_fields(t);
     let ready = missing.is_empty();
     let mut said = if !ready {
         format!("{} missing: {}", missing.len(), missing.join(", "))
     } else if schedule_fields.is_empty() {
-        "ready for coal and waste only".to_string()
+        "ready, with no Scheduled fields".to_string()
     } else {
         "ready".to_string()
     };
@@ -229,60 +229,81 @@ fn parts(name: &str) -> Vec<String> {
     name.split('\\').map(|p| p.trim().to_ascii_lowercase()).collect()
 }
 
-/// Whether a field's name says it's of a material: a folder or a word of its name.
-fn is_of(name: &str, material: &str) -> bool {
-    parts(name).iter().any(|p| p == material || p.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == material))
-}
-
 fn is_volume_unit(unit: &str) -> bool {
     matches!(unit, "m3" | "m³" | "bcm" | "BCM")
 }
 
-/// How well a field fits as the coal tonnes or waste BCM: a reserves table's own name first (in situ), then any stage's,
-/// then any field of the material in that unit.
-fn rank(name: &str, last: &str) -> u8 {
-    let p = parts(name);
-    let first = p.first().map(String::as_str).unwrap_or("");
-    match (p.len(), p.last().map(String::as_str) == Some(last), first) {
-        (3, true, "insitu" | "in situ") => 0,
-        (3, true, _) => 1,
-        _ => 2,
+/// The stages a reserves run takes material through, first to last. What it writes of the losses and its summaries is an account
+/// of them, never something to dig.
+const STAGES: [&str; 5] = ["imported", "insitu", "rom", "final", "scheduled"];
+
+/// What a reserves table's own field is of: `<stage>\<material>\tonnes` or `\volume`, its material as the table writes it,
+/// whether it's the tonnes, and its stage's place for a schedule, in situ first.
+fn stage_field(name: &str) -> Option<(&str, bool, usize)> {
+    let p: Vec<&str> = name.split('\\').map(str::trim).collect();
+    let [stage, material, last] = p[..] else { return None };
+    let at = STAGES.iter().position(|s| stage.eq_ignore_ascii_case(s))?;
+    let tonnes = last.eq_ignore_ascii_case("tonnes");
+    let place = if STAGES[at] == "insitu" { 0 } else { at + 1 };
+    (tonnes || last.eq_ignore_ascii_case("volume")).then_some((material, tonnes, place))
+}
+
+/// Something there is to dig, with its tonnes and its volume, whichever it has, each from the first stage that has it.
+struct Dug<'a> {
+    name: String,
+    tonnes: Option<(usize, &'a zd_core::TableColumn)>,
+    volume: Option<(usize, &'a zd_core::TableColumn)>,
+}
+
+impl Dug<'_> {
+    fn words(&self) -> String {
+        let basis = |c: &zd_core::TableColumn| c.basis.map(|b| format!(" ({})", b.words())).unwrap_or_default();
+        match (&self.tonnes, &self.volume) {
+            // A field on its own is called what it is.
+            (Some((_, c)), None) if c.name == self.name => format!("{}{}", self.name, basis(c)),
+            (None, Some((_, c))) if c.name == self.name => self.name.clone(),
+            (Some((_, c)), None) => format!("{} by tonnes{}", self.name, basis(c)),
+            (Some((_, c)), Some(_)) => format!("{} by tonnes{} or volume", self.name, basis(c)),
+            _ => format!("{} by volume", self.name),
+        }
     }
 }
 
-/// Coal tonnes with a basis and waste BCM, each a field of numbers that adds up (0117 decision 9). Found by name: a
-/// reserves table's `<stage>\Coal\tonnes` and `<stage>\Waste\volume` first, else any field in t or m³ whose name says
-/// coal or waste. Picking which field is which stays the scheduler's mapping (question 3).
-fn coal_and_waste_line(t: &Table) -> ReadyCheck {
-    let adds = |c: &&zd_core::TableColumn| matches!(c.values, ColumnValues::Number(_)) && c.rule == Some(FieldRule::AddsUp);
-    let mut coal: Vec<&zd_core::TableColumn> = t.columns.iter().filter(adds).filter(|c| c.unit == "t" && is_of(&c.name, "coal")).collect();
-    coal.sort_by_key(|c| rank(&c.name, "tonnes"));
-    let mut waste: Vec<&zd_core::TableColumn> = t.columns.iter().filter(adds).filter(|c| is_volume_unit(&c.unit) && is_of(&c.name, "waste")).collect();
-    waste.sort_by_key(|c| rank(&c.name, "volume"));
-    let mut missing = Vec::new();
-    let mut found = Vec::new();
-    let mut fields = Vec::new();
-    // The coal a schedule maps is the first found (in situ first): it carries its own basis, never another stage's.
-    match coal.first() {
-        None => missing.push("no coal tonnes: a field in t that adds up, coal in its name (Insitu\\Coal\\tonnes)".to_string()),
-        Some(c) => {
-            match c.basis {
-                None => missing.push(format!("{} has no basis: set it on Build's Fields… (in situ, air dried or as received)", c.name)),
-                Some(b) => found.push(format!("coal {} ({})", c.name, b.words())),
-            }
-            fields.push(c.name.clone());
+/// Something a process can take down: fields of numbers in t or m³ that add up (0117 decision 9), called what the table calls
+/// them, as a model's materials are its own (0149). A reserves table's are its materials, each by the first stage that has it,
+/// in situ first; any other table's are its fields as they're named. Tonnes need a basis, and that stage carries its own, never
+/// another's. Which process takes which field is the scheduler's mapping (question 3).
+fn quantities_line(t: &Table) -> ReadyCheck {
+    let adds: Vec<&zd_core::TableColumn> = t.columns.iter().filter(|c| matches!(c.values, ColumnValues::Number(_)) && c.rule == Some(FieldRule::AddsUp) && (c.unit == "t" || is_volume_unit(&c.unit))).collect();
+    let mut dug: Vec<Dug> = Vec::new();
+    for c in &adds {
+        let Some((material, tonnes, place)) = stage_field(&c.name).filter(|(_, tonnes, _)| *tonnes == (c.unit == "t")) else { continue };
+        let at = dug.iter().position(|d| d.name.eq_ignore_ascii_case(material)).unwrap_or_else(|| {
+            dug.push(Dug { name: material.to_string(), tonnes: None, volume: None });
+            dug.len() - 1
+        });
+        let kept = if tonnes { &mut dug[at].tonnes } else { &mut dug[at].volume };
+        if kept.is_none_or(|(p, _)| place < p) {
+            *kept = Some((place, c));
         }
     }
-    match waste.first() {
-        None => missing.push("no waste BCM: a field in m³ that adds up, waste in its name (Insitu\\Waste\\volume)".to_string()),
-        Some(c) => {
-            found.push(format!("waste {}", c.name));
-            fields.push(c.name.clone());
-        }
+    if dug.is_empty() {
+        dug = adds.iter().map(|c| { let (own, t) = (Some((0, *c)), c.unit == "t"); Dug { name: c.name.clone(), tonnes: own.filter(|_| t), volume: own.filter(|_| !t) } }).collect();
     }
-    let ok = missing.is_empty();
-    let mut l = line(ReadyLine::CoalAndWaste, ok, if ok { found.join(", ") } else { missing.join("; ") });
-    l.fields = fields;
+    if dug.is_empty() {
+        return line(ReadyLine::Quantities, false, "nothing to dig: add a field in t or m³ that adds up, for each material a process takes down".into());
+    }
+    let (bare, based): (Vec<&zd_core::TableColumn>, Vec<&zd_core::TableColumn>) =
+        dug.iter().flat_map(|d| [d.tonnes, d.volume]).flatten().map(|(_, c)| c).partition(|c| c.unit == "t" && c.basis.is_none());
+    let said = if bare.is_empty() {
+        format!("{}{}", dug.iter().take(LISTED).map(Dug::words).collect::<Vec<_>>().join(", "), more(dug.len()))
+    } else {
+        let names: Vec<&str> = bare.iter().take(LISTED).map(|c| c.name.as_str()).collect();
+        format!("{}{} {} no basis: set it on Fields… (in situ, air dried or as received)", names.join(", "), more(bare.len()), if bare.len() == 1 { "has" } else { "have" })
+    };
+    let mut l = line(ReadyLine::Quantities, bare.is_empty(), said);
+    // Those to be put right first, as Fields… opens on the first.
+    l.fields = bare.iter().chain(&based).map(|c| c.name.clone()).collect();
     l
 }
 
