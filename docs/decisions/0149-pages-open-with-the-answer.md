@@ -113,3 +113,9 @@ never read is said.
 
 Each tab of a unit opens with its answer: what its path comes to against its first year, what it does and how fast, or when it's here. Processes
 opens with what they take down and in what order, and says where none is marked as digging, as the dependencies then link nothing.
+
+## Dependencies
+
+The Table sheet says how many links the rules make between how many tasks, whether there's a loop, and which rules link nothing. The table shows
+only the columns with something in them. The picked rule's card has the rest of the settings that rule reads, typed there. What a rule does is a
+tip on its name. Lines and Release logic are as they were.
