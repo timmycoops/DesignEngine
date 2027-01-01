@@ -9,9 +9,10 @@ import { FrameTools, FrameTop } from '@/workspace/Frame';
 import { onSideChange, sideNow } from '@/workspace/sideNow';
 import { useLook } from '@/workspace/useLook';
 import { OnTables } from '@/workspace/WhileShown';
-import { closeTab, forgetPick, homeNow, isLibraryItem, itemNow, lastRunWords, LIBRARY_PREFIX, libraryRows, type ListRow, madeFromWords, nameOnOpen, onItem, openHome, openHomeTab, openItem, popBack, popOut, poppedNow, setTabs, tabsNow, tableViewOf } from '@/workspace/tablesSide';
+import { closeTab, forgetPick, homeNow, isLibraryItem, itemNow, lastRunWords, LIBRARY_PREFIX, libraryRows, type ListRow, madeFromWords, nameOnOpen, onItem, openHome, openHomeTab, openItem, popBack, popOut, poppedNow, setTabs, tablesLead, tabsNow, tableViewOf } from '@/workspace/tablesSide';
 import { PortalRoot } from '@/design-system/portalRoot';
 import { useCases } from './CasesBar';
+import { bigWords, fmt } from './format';
 import { useGoneNames } from './goneNames';
 import { Parameters } from './ParametersPanel';
 import { ReservesCasePanel } from './ReservesCasePanel';
@@ -21,7 +22,9 @@ import { RibbonButton, RibbonGroup } from './TableRibbon';
 import { LibraryFileLine, LibraryItemView, TableForms, TableName, useLibraryItems } from './TableItem';
 import { listedChecksWords } from './checks';
 import { listedScheduleWords } from './scheduleReady';
+import { Words } from './ScheduleTrucks';
 import { HOME_TAB, setTablesDock, tabOf, tableOfTab } from './tableTabs';
+import { wordsOf } from './truckSums';
 import { looksFrom, looksReading, looksToKeep, onLook } from './tableLook';
 import { revisionsOf } from './objectsOnce';
 
@@ -417,9 +420,19 @@ function useTablesList(): { tables: TableListed[] | null; error: string | null }
  * makes an empty table and opens it with its name ready to type over (decision 1); Use a template… on its bar makes it a
  * reserves table (workstream 2c). The library is a page of its own (question 1).
  */
+const AMOUNTS = [
+  { key: 'rom_coal', label: 'ROM coal', unit: 't' },
+  { key: 'rom_waste', label: 'ROM waste', unit: 'BCM' },
+  { key: 'strip_ratio', label: 'Strip ratio', unit: '' },
+] as const;
 function TablesHome() {
   const { runRecord } = useWorkspace();
   const { tables, error } = useTablesList();
+  const { heads } = useCases();
+  const held = new Map(heads.map((h) => [h.table, h]));
+  // The three columns of what's in them, where any table has it: a calendar, or a table typed in, has none.
+  const amounts = (tables ?? []).some((t) => AMOUNTS.some(({ key }) => held.get(t.id)?.[key] != null));
+  const lead = tables?.length ? tablesLead(tables) : [];
   const [said, setSaid] = useState<Said | null>(null);
   const [busy, setBusy] = useState(false);
   const newTable = async () => {
@@ -463,18 +476,27 @@ function TablesHome() {
       )}
       {tables && tables.length > 0 && (
         <div className="min-h-0 flex-1 overflow-auto">
+          <p className="max-w-[82ch] px-3 py-3 text-base" data-slot="tables-lead" data-lead={wordsOf(lead)}>
+            <Words said={lead} />
+          </p>
           <table className="w-full border-collapse" data-slot="tables-rows">
             <thead className="sticky top-0 bg-card text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-3 py-1 font-semibold">Table</th>
-                <th className="px-2 py-1 font-semibold">Levels</th>
+                {amounts &&
+                  AMOUNTS.map((a) => (
+                    <th key={a.key} className="px-2 py-1 text-right font-semibold whitespace-nowrap">
+                      {a.label}
+                    </th>
+                  ))}
+                <th className="px-2 py-1 pl-5 font-semibold">Levels</th>
                 <th className="px-2 py-1 text-right font-semibold">Rows</th>
                 <th className="px-2 py-1 font-semibold">Made from</th>
                 <th className="px-2 py-1 font-semibold">Last run</th>
                 <th className="px-2 py-1 font-semibold" title="Its checks, worked out now: a cross where one fails">
                   Checks
                 </th>
-                <th className="px-2 py-1 font-semibold" title="Whether a schedule can map it: levels it can follow, every node named once, coal tonnes and waste BCM, qualities carried by tonnes. Build's last part says each line">
+                <th className="px-2 py-1 font-semibold" title="Whether a schedule can map it: levels it can follow, every node named once, something to dig in t or m³, qualities carried by tonnes. Its Ready for a schedule sheet says each">
                   Schedule
                 </th>
               </tr>
@@ -483,7 +505,16 @@ function TablesHome() {
               {tables.map((t) => (
                 <tr key={t.id} className="cursor-pointer border-t border-border hover:bg-accent" onClick={() => openItem('case', t.id)} data-slot="tables-row" data-id={t.id} data-name={t.name} data-rows={t.rows} title={`Open ${t.name}`}>
                   <td className="px-3 py-1 font-semibold text-primary">{t.name}</td>
-                  <td className="px-2 py-1 text-muted-foreground">{t.levels.length ? t.levels.join(' › ') : '–'}</td>
+                  {amounts &&
+                    AMOUNTS.map(({ key, unit }) => {
+                      const v = held.get(t.id)?.[key] ?? null;
+                      return (
+                        <td key={key} className="px-2 py-1 text-right whitespace-nowrap tabular-nums" data-amount={key} data-value={v ?? ''}>
+                          {v === null ? '–' : unit ? bigWords(v, unit) : fmt(v, 2)}
+                        </td>
+                      );
+                    })}
+                  <td className="px-2 py-1 pl-5 text-muted-foreground">{t.levels.length ? t.levels.join(' › ') : '–'}</td>
                   <td className="px-2 py-1 text-right tabular-nums">{t.rows.toLocaleString('en-AU')}</td>
                   <td className="px-2 py-1 text-muted-foreground">{madeFromWords(t)}</td>
                   <td className="px-2 py-1 text-muted-foreground">{lastRunWords(t.last_run_unix_ms)}</td>

@@ -73,6 +73,10 @@ export async function checkReady(path: string, log: (line: string) => void, show
   openHome();
   const baseCell = await until(() => cell(base.id), 15_000);
   expect('the Tables list ticks Base and 50m as ready', baseCell?.dataset.tone === 'ok' && cell(other.id)?.dataset.tone === 'ok', { base: baseCell?.textContent, other: cell(other.id)?.textContent });
+  // It opens with how many are ready (0149), and each has its coal, waste and strip ratio.
+  const opening = q('[data-slot="tables-lead"]')?.dataset.lead ?? '';
+  const held = await until(() => [...(q(`[data-slot="tables-row"][data-id="${base.id}"]`)?.querySelectorAll<HTMLElement>('[data-amount]') ?? [])].map((c) => Number(c.dataset.value || Number.NaN)).filter((v, _, all) => all.every(Number.isFinite) && v > 0), 15_000);
+  expect('the list opens with how many are ready, and has what each holds', /^\d+ tables, (both|all|two) ready for a schedule/.test(opening) && held?.length === 3 && Math.abs(held[1] / held[0] - held[2]) < 0.005, { opening, held });
   await picture?.('ready-1-tables-list');
 
   // Base's Ready for a schedule, from its header: its five lines met (levels, nodes, positions, quantities,

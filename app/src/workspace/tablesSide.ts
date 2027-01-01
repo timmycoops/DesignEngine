@@ -1,6 +1,8 @@
 import { openSheet } from '../panels/tableLook.ts';
 import { openSchedule } from './scheduleSide.ts';
-import { doneWords } from '../panels/format.ts';
+import { capital, counted, doneWords, listed, numbered } from '../panels/format.ts';
+import type { TableListed } from '../bridge.ts';
+import type { Said } from '../panels/truckSums.ts';
 
 /**
  * The Tables side (decision 0108; decision 0117, decisions 3 and 4): a Tables tab (the front screen, the library, the
@@ -22,7 +24,7 @@ export type Section = 'home' | 'inputs' | 'case' | 'dataflows' | 'params' | 'res
 
 /**
  * What a table's tab shows (decision 0121): `table`, the table itself (its view kept in its look: Breakdown, Grid,
- * Balance, Pivot table or Chart, its sheets beside it); or in its place its reserves dataflow a step at a time (`recipe`).
+ * Balance or Chart, its sheets beside it); or in its place its reserves dataflow a step at a time (`recipe`).
  */
 export type TableView = 'table' | 'recipe';
 
@@ -90,6 +92,31 @@ export function madeFromWords(t: { inputs: readonly string[]; steps: readonly st
   if (!steps.length) return join(t.inputs);
   if (!t.inputs.length) return `no inputs; ${join(steps)}`;
   return `${join(t.inputs)}, then ${join(steps)}`;
+}
+
+/**
+ * What the list opens with (0149): how many tables there are, whether each is ready for a schedule, when they were last run
+ * and whose checks fail. A calendars or downtime table is counted apart, as a schedule reads it and never digs from it.
+ */
+export function tablesLead(all: readonly Pick<TableListed, 'name' | 'rows' | 'plain' | 'schedule_ready' | 'last_run_unix_ms' | 'checks_failing'>[], now: Date = new Date()): Said {
+  const tables = all.filter((t) => !t.plain);
+  const plain = all.length - tables.length;
+  const more = plain ? ` ${capital(counted(plain))} more ${plain === 1 ? 'holds' : 'hold'} calendars or downtime.` : '';
+  if (!tables.length) return [{ words: numbered(plain, 'table'), strong: true }, { words: `, ${plain === 1 ? 'holding' : 'each holding'} calendars or downtime. None to dig from yet.` }];
+  const n = tables.length;
+  const not = tables.filter((t) => !t.schedule_ready || t.rows === 0).map((t) => t.name);
+  const few = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : listed(names));
+  const ready = !not.length ? `${n === 1 ? '' : n === 2 ? 'both ' : 'all '}ready for a schedule` : not.length === n ? (n === 1 ? 'not ready for a schedule yet' : 'none ready for a schedule yet') : `${counted(n - not.length)} ready for a schedule`;
+  const runs = tables.map((t) => lastRunWords(t.last_run_unix_ms, now).replace(/ .*$/, (w, _, whole) => (whole.startsWith('today') ? '' : w)));
+  const same = runs.every((r) => r === runs[0]);
+  const last = tables.filter((t) => t.last_run_unix_ms !== null).sort((a, b) => (b.last_run_unix_ms as number) - (a.last_run_unix_ms as number))[0];
+  const on = (r: string) => (r === 'today' ? 'today' : `on ${r}`);
+  const ran = !last ? '. None has been run' : same ? ` and last run ${on(runs[0])}` : `. ${last.name} was run last, ${on(runs[tables.indexOf(last)])}`;
+  const out: Said = [{ words: numbered(n, 'table'), strong: true }, { words: `, ${ready}${n === 1 && !last ? '. It hasn\'t been run' : ran}.` }];
+  if (not.length && not.length < n) out.push({ words: ` ${few(not)} ${not.length === 1 ? "isn't" : "aren't"} yet.` });
+  const failing = tables.filter((t) => t.checks_failing.length).map((t) => t.name);
+  if (failing.length) out.push({ words: ' ' }, { words: few(failing), strong: true }, { words: ` ${failing.length === 1 ? 'has' : 'have'} checks that fail.` });
+  return more ? [...out, { words: more }] : out;
 }
 
 /** When a table was last run, in words: `never`, `today 14:05`, `3 Dec`. */

@@ -2,7 +2,7 @@
 // rows, what each object opens as, and the table the top row runs following what's opened. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { caseOpen, itemNow, lastRunWords, libraryRows, madeFromWords, nameOnOpen, OBJECTS, onItem, openHome, openItem, openObject, paramNow, resetItems, sectionOf, tableViewNow, takeNaming } from '../src/workspace/tablesSide.ts';
+import { caseOpen, itemNow, lastRunWords, libraryRows, madeFromWords, nameOnOpen, OBJECTS, onItem, openHome, openItem, openObject, paramNow, resetItems, sectionOf, tablesLead, tableViewNow, takeNaming } from '../src/workspace/tablesSide.ts';
 import { lookOf } from '../src/panels/tableLook.ts';
 import { isItem, PANELS } from '../src/workspace/panels.ts';
 import { TOOLS } from '../src/tools.ts';
@@ -143,4 +143,19 @@ test("Make a table's page is gone: it is the Reserves template on a table's bar 
   assert.ok(!TOOLS.some((t) => t.key === 'make'), 'no tool of its own');
   const solids = TOOLS.find((t) => t.key === 'solids.make_table');
   assert.equal(solids?.label, 'New table from these blocks', "Design's Solids row makes a new table with the blocks as its input");
+});
+
+test('the list opens with how many are ready, when they were run and whose checks fail', () => {
+  const now = new Date(2027, 0, 1, 9);
+  const ran = new Date(2026, 11, 31, 14, 5).getTime();
+  const t = (name, more = {}) => ({ name, rows: 10, plain: null, schedule_ready: true, last_run_unix_ms: ran, checks_failing: [], ...more });
+  const said = (...all) => tablesLead(all, now).map((s) => s.words).join('');
+  assert.equal(said(t('Base'), t('50m')), '2 tables, both ready for a schedule and last run on 31 Dec 2026.');
+  assert.equal(said(t('Base')), '1 table, ready for a schedule and last run on 31 Dec 2026.');
+  assert.equal(said(t('Base'), t('50m'), t('Typed', { schedule_ready: false, last_run_unix_ms: null })), '3 tables, two ready for a schedule. Base was run last, on 31 Dec 2026. Typed isn\'t yet.');
+  assert.equal(said(t('Base', { last_run_unix_ms: new Date(2027, 0, 1, 7).getTime() }), t('Site', { plain: 'calendars' })), '1 table, ready for a schedule and last run today. One more holds calendars or downtime.');
+  assert.equal(said(t('New', { rows: 0, last_run_unix_ms: null })), "1 table, not ready for a schedule yet. It hasn't been run.");
+  assert.equal(said(t('A', { schedule_ready: false, last_run_unix_ms: null }), t('B', { schedule_ready: false, last_run_unix_ms: null })), '2 tables, none ready for a schedule yet. None has been run.');
+  assert.match(said(t('Base', { checks_failing: ['coal mined'] }), t('50m')), / Base has checks that fail\.$/);
+  assert.equal(said(t('Site', { plain: 'calendars' })), '1 table, holding calendars or downtime. None to dig from yet.');
 });
