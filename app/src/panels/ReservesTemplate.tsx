@@ -3,24 +3,24 @@ import { type CaseHeadline, caseHeadlines, dataflowStarter, joinRuns, libraryKin
 import { Check, ok, PanelButton, refused, type Said, SaidLine, Select } from '@/design-system/kit';
 import { cn } from 'cn';
 import { useWorkspace } from '@/workspace/context';
-import { fileName, useLibraryFile } from '@/workspace/libraryFile';
+import { fileName } from '@/workspace/libraryFile';
 import { setTableView } from '@/workspace/tablesSide';
 import { openSheet } from './tableLook';
 import { STARTER_CHECK } from './checks';
 import { useTableChecks } from './ChecksView';
 import { runTableSteps } from './tableRun';
 import { SiteTemplate } from './SiteTemplate';
-import { useLibraryItems } from './libraryItems';
+import { useLibrary, useLibraryItems } from './libraryItems';
 import { BlocksQuestion, ProgressLines, Question, useBlocksAsked } from './templateParts';
 import { answered, interrogates, plainRefusal, progressLines, type Recipe, type TemplateAnswers, whatHappens, whyNot } from './templateAsk';
 
 /**
- * Use a template… on a table's bar (decision 0117, decision 1; 0160): one list, Reserves and the templates the site has saved to
- * its library. Each asks which blocks, which geology and what it needs of its own, and is added and run if asked, one undo for
+ * Use a template… on a table's bar (decision 0117, decision 1; 0160, 0161): one list, Reserves, the templates that come with the
+ * app and those the site has saved to its library. Each asks which blocks, which geology and what it needs of its own, and is added and run if asked, one undo for
  * all of it. What it will add is said before it does.
  */
 export function UseTemplate({ table, onDone }: { table: { id: string; name: string }; onDone: (s: Said) => void }) {
-  const library = useLibraryFile();
+  const library = useLibrary();
   const { items } = useLibraryItems();
   const templates = items.filter((i) => libraryKind(i) === 'template');
   const [picked, setPicked] = useState<string | null>(null);
@@ -31,11 +31,11 @@ export function UseTemplate({ table, onDone }: { table: { id: string; name: stri
         <span className="w-24 text-muted-foreground">Template</span>
         <TemplateCard lit={!item} name="Reserves" template="reserves" words="Tonnes and qualities for every block, seam and bench, from block solids" onClick={() => setPicked(null)} />
         {templates.map((t) => (
-          <TemplateCard key={t.name} lit={item?.name === t.name} name={t.name} template={`library:${t.name}`} words={t.note || `From ${fileName(library ?? '')}, revision ${t.revision}`} onClick={() => setPicked(t.name)} />
+          <TemplateCard key={t.name} lit={item?.name === t.name} name={t.name} template={`library:${t.name}`} words={t.note || `From ${fileName(library)}, revision ${t.revision}`} onClick={() => setPicked(t.name)} />
         ))}
         <span className="text-xs text-muted-foreground">Fills in what the table hasn't got. Everything it adds is the table's own, changed or taken out there.</span>
       </div>
-      {item && library ? <SiteTemplate key={item.name} table={table} library={library} item={item} onDone={onDone} /> : <ReservesTemplate table={table} onDone={onDone} />}
+      {item ? <SiteTemplate key={item.name} table={table} library={library} item={item} onDone={onDone} /> : <ReservesTemplate table={table} onDone={onDone} />}
     </div>
   );
 }

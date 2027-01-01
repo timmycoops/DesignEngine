@@ -20,7 +20,7 @@ const TAKES: [&str; 4] = [super::TakeIn::NAME, super::AddInput::NAME, TakeInAgai
 
 /// The runs that write on a table's solids and leave them the design's still: interrogating them, saying what fills its levels,
 /// copying the table.
-const NOT_EDITS: [&str; 3] = ["solid.interrogate", super::InputLevels::NAME, super::CopyTable::NAME];
+const NOT_EDITS: [&str; 4] = ["solid.interrogate", "solid.measure", super::InputLevels::NAME, super::CopyTable::NAME];
 
 fn table_of(project: &Project, table: ObjectId) -> Result<(&Arc<Object>, &Table), CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
@@ -297,10 +297,13 @@ impl Command for TakeInAgain {
             if !seen.insert(d.id) {
                 return Err(CommandError::Invalid(format!("{} is taken in twice", d.name)));
             }
-            // The design's attributes, and those only the table's solid has (its interrogated qualities, say).
+            // The design's attributes, and those only the table's solid has (its interrogated qualities, say), but never what was
+            // measured off a shape it no longer has: the next run measures it again (0161).
+            let recut = !matches!((&o.body, &d.body), (Body::Solid(a), Body::Solid(b)) if Arc::ptr_eq(a.mesh_arc(), b.mesh_arc()) || a.mesh() == b.mesh());
             let mut attributes: Attributes = filled(&d.attributes, &setup.levels);
             for (k, v) in o.attributes.iter() {
-                if !attributes.contains_key(k) {
+                let stale = recut && super::MEASURES.iter().any(|m| m.eq_ignore_ascii_case(k));
+                if !attributes.contains_key(k) && !stale {
                     attributes.insert(k.to_string(), v.clone());
                 }
             }

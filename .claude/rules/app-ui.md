@@ -69,6 +69,7 @@ changes the map here first, in its own decision.
   a template (0158) is saved, put on with its fields matched, and brought up to date there, never beside the table's own parameters.
   Use a template… is the one way to build a table from one (0160): Reserves and the library's own in one list (`ReservesTemplate.tsx`,
   `SiteTemplate.tsx`), their shared questions in `templateParts.tsx`.
+  The app's own templates (0161) are in every library list, library file or not: read them with `useLibrary`; `useLibraryFile` is for saving into the file or naming it.
   A calendars or downtime table opens as its rows alone (0147, `PlainTable.tsx`; the engine's `plain_table` says which are), in the
   grids Schedule edits them in (`Calendars.tsx`, `SetupGrid.tsx`), with none of a reserves table's buttons; All table tools
   opens the full page. A table that needs only its rows edited goes the same way.

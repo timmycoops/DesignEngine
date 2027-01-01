@@ -10,7 +10,7 @@ import { BlocksQuestion, ProgressLines, Question, useBlocksAsked } from './templ
 import { levelPicks, plainRefusal, readPicks, readUse, readWords, type SiteAnswers, siteLines, whySiteNot } from './templateAsk';
 
 /**
- * A template the site saved, put on a table with no rows of its own (decision 0160): which blocks, which geology, and what
+ * A template the site saved, or one that comes with the app (decision 0161), put on a table with no rows of its own (decision 0160): which blocks, which geology, and what
  * these blocks call each thing the template reads. The table keeps the template's own names, so its dataflow, formulas and
  * scenarios read them as written. One without a dataflow has nothing to ask: it gives its levels, fields and formulas.
  */
@@ -144,6 +144,11 @@ export function SiteTemplate({ table, library, item, onDone }: { table: { id: st
       <aside className="space-y-2 lg:self-start">
         <div className="rounded border border-border bg-card p-3" data-slot="template-what">
           <div className="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">What it will add</div>
+          {item.note && (
+            <p className="mb-2" data-slot="template-note">
+              {item.note}
+            </p>
+          )}
           <ul className="mb-2 space-y-0.5" data-slot="template-holds">
             {(preview?.holds ?? []).map((h) => (
               <li key={h}>{h}</li>

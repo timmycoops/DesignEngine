@@ -216,7 +216,7 @@ fn add_from_library_maps_keys_and_lists_the_rows_it_cannot_map() {
     let dir = temp("add");
     let lib_path = dir.join("site.zdlib");
     let mut lib = Library::default();
-    lib.add(LibraryItem { name: "Site mining factors".into(), note: "the site's".into(), revision: 0, saved: String::new(), body: LibraryBody::ParameterTable { table: (**t).clone() } });
+    lib.add(LibraryItem { name: "Site mining factors".into(), note: "the site's".into(), revision: 0, saved: String::new(), shipped: false, body: LibraryBody::ParameterTable { table: (**t).clone() } });
     zd_io::write_library(&lib_path, &lib).unwrap();
 
     // Previewed first (the app's Add from library, 0112): strip and seam found by name, ply mapped to nothing, its two
@@ -261,7 +261,7 @@ fn update_from_library_takes_the_library_rows_and_keeps_the_table_s_own() {
     let saved = created(&s.run("parameters.save", json!({ "name": "factors", "csv": rev1 })).unwrap())[0];
     let Body::ParameterTable(t1) = s.project().object(saved).unwrap().body.clone() else { panic!() };
     let mut lib = Library::default();
-    let item = |t: &ParameterTable| LibraryItem { name: "Mining factors".into(), note: String::new(), revision: 0, saved: String::new(), body: LibraryBody::ParameterTable { table: t.clone() } };
+    let item = |t: &ParameterTable| LibraryItem { name: "Mining factors".into(), note: String::new(), revision: 0, saved: String::new(), shipped: false, body: LibraryBody::ParameterTable { table: t.clone() } };
     lib.add(item(&t1));
     zd_io::write_library(&lib_path, &lib).unwrap();
     s.run("library.add", json!({ "table": a, "library": lib_path, "item": "Mining factors" })).unwrap();

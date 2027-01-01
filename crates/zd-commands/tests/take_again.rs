@@ -361,3 +361,48 @@ fn a_table_s_own_coal_solid_says_its_rom_tonnes_only_when_they_are_its_own() {
     s.run("test.tag", json!({ "object": waste, "attributes": { "material": "coal" } })).unwrap();
     assert_eq!((rom(&s, coal), rom(&s, waste)), (None, None), "two coal solids on the leaf");
 }
+
+/// Blocks nobody measured run all the same (decision 0161): the table's run measures its own solids first, only those with no
+/// volume, and one cut again in the design is measured again, never read by its old shape.
+#[test]
+fn a_run_measures_the_blocks_with_no_volume_and_one_cut_again_afresh() {
+    let mut s = session();
+    blocks(&mut s, None);
+    let flow = dataflow(&mut s);
+    let Body::Dataflow(d) = &s.project().object(flow).unwrap().body else { panic!("a dataflow") };
+    let mut d = (**d).clone();
+    for (field, attribute) in [("volume", "volume"), ("thickness", "true_thickness")] {
+        d.fields.iter_mut().find(|f| f.field.name == field).unwrap().source = zd_core::FieldSource::Attribute { attribute: attribute.into() };
+    }
+    s.run("dataflow.save", json!({ "dataflow": flow, "name": "Reserves", "content": serde_json::to_value(d).unwrap() })).unwrap();
+    let id = take_in(&mut s, flow, "Strip 3", "copy");
+    let (design, own) = (layer(&s, "blocks"), layer(&s, "Strip 3 solids"));
+    let commands = |r: &[RunRecord]| r.iter().map(|r| r.command.clone()).collect::<Vec<_>>();
+    let measured = |r: &[RunRecord]| r.iter().find(|r| r.command == "solid.measure").map_or(0, |r| r.outputs.len());
+
+    let before = s.undo_steps();
+    let ran = s.run_table(id, &[]).unwrap();
+    assert_eq!((commands(&ran), measured(&ran)), (vec!["solid.measure".to_string(), "reserves.run".to_string()], 8));
+    assert_eq!(s.undo_steps(), before + 1, "one undo");
+    assert_in_situ(&table(&s, id), COAL, WASTE);
+    assert!(s.project().object(by_name(&s, design, "3_B1_OB")).unwrap().attributes.get("volume").is_none(), "the design's own solids are left as they are");
+    let c = take_in_changes(s.project(), s.log(), id, None).unwrap();
+    assert_eq!((c.same, groups(&c)), (8, [vec![], vec![], vec![], vec![], vec![]]), "measuring isn't an edit");
+    let again = s.run_table(id, &[]).unwrap();
+    assert_eq!(commands(&again), vec!["reserves.run".to_string()], "every block has its volume: none measured twice");
+
+    // B1's overburden cut again 10 m higher, 100,000 m³ not 50,000: taken in, and measured by its new shape.
+    let ob = by_name(&s, design, "3_B1_OB");
+    s.run("object.delete", json!({ "object": ob })).unwrap();
+    let ob = box_solid(&mut s, "3_B1_OB", 0.0, (20.0, 40.0), json!({ "strip": 3.0, "block": "B1", "horizon": "OB", "material": "waste", "seam": "U" }));
+    s.run("table.take_in_again", json!({ "table": id, "replace": [[by_name(&s, own, "3_B1_OB"), ob]] })).unwrap();
+    let ran = s.run_table(id, &[]).unwrap();
+    assert_eq!(measured(&ran), 1, "{:?}", commands(&ran));
+    assert_in_situ(&table(&s, id), COAL, WASTE + 50_000.0);
+
+    // A volume someone wrote is theirs: left as it is.
+    let u = by_name(&s, own, "3_B2_U");
+    s.run("test.tag", json!({ "object": u, "attributes": { "volume": 19_000.0 } })).unwrap();
+    assert_eq!(measured(&s.run_table(id, &[]).unwrap()), 0);
+    assert_in_situ(&table(&s, id), COAL - 1_000.0, WASTE + 50_000.0);
+}

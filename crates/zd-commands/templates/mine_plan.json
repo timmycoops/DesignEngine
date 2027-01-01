@@ -1,0 +1,5299 @@
+{
+ "version": 4,
+ "items": [
+  {
+   "body": {
+    "called": {
+     "01a2d3986bac39e000000000000001b9": "Reserves assumptions",
+     "01a2d3986bea39e00000000000000258": "Product yield",
+     "01a2d3986bea39e0000000000000025a": "Unit costs",
+     "01a2d3986bea39e0000000000000025c": "Prices",
+     "01a2d3986bea39e0000000000000025e": "Processes",
+     "01a2d3986bea39e00000000000000260": "Rates",
+     "01a2d3986bea39e00000000000000262": "Equipment",
+     "01a2d3986bea39e00000000000000264": "Calendars",
+     "01a2d3986bea39e00000000000000266": "Base plan",
+     "01a2d3986bea39e00000000000000267": "Base plan paths",
+     "01a2d3986bea39e00000000000000268": "Site downtime",
+     "01a2d3986bea39e00000000000000269": "Base plan dependencies",
+     "01a2d3986bea39e0000000000000026a": "Base plan sets",
+     "01a2d3986bea39e0000000000000026b": "Base plan names",
+     "01a2d3986bea39e0000000000000026c": "Base plan groups",
+     "01a2d3986bea39e0000000000000026d": "Base plan sorts",
+     "01a2d3986bea39e0000000000000026e": "Base plan periods",
+     "01a2d3986bea39e0000000000000026f": "Base plan fields"
+    },
+    "charts": [
+     {
+      "fields": [
+       "Scheduled\\Waste\\volume"
+      ],
+      "id": "01a2d3986c4b39e00000000000000280",
+      "kind": "bars",
+      "name": "Waste by month",
+      "period": {
+       "every": "month",
+       "scenario": "01a2d3986bea39e00000000000000266"
+      }
+     },
+     {
+      "fields": [
+       "Product coal"
+      ],
+      "id": "01a2d3986c4b39e00000000000000282",
+      "kind": "bars",
+      "name": "Product coal by month",
+      "period": {
+       "every": "month",
+       "scenario": "01a2d3986bea39e00000000000000266"
+      }
+     },
+     {
+      "fields": [
+       "Strip ratio"
+      ],
+      "id": "01a2d3986c4b39e00000000000000284",
+      "kind": "line",
+      "name": "Strip ratio by month",
+      "period": {
+       "every": "month",
+       "scenario": "01a2d3986bea39e00000000000000266"
+      }
+     },
+     {
+      "fields": [
+       "Margin"
+      ],
+      "id": "01a2d3986c4c39e00000000000000286",
+      "kind": "bars",
+      "name": "Margin by month",
+      "period": {
+       "every": "month",
+       "scenario": "01a2d3986bea39e00000000000000266"
+      }
+     }
+    ],
+    "checks": [
+     {
+      "id": "01a2d3986bb439e00000000000000253",
+      "kind": "balances",
+      "name": "Every block balances"
+     }
+    ],
+    "fields": [
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Waste\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Waste\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Waste\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Waste\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Waste\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Waste\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Waste\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Waste\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Waste\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\mad",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "made": "source",
+      "name": "Imported\\Coal\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Waste\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Waste\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Waste\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Waste\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Waste\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Waste\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Waste\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Waste\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Waste\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Insitu\\Waste\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Insitu\\Waste\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Insitu\\Waste\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Insitu\\Waste\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Insitu\\Waste\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Insitu\\Waste\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Insitu\\Waste\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Coal\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Coal\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Coal\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Coal\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Coal\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Coal\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Coal\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Coal\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Insitu\\Coal\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Insitu\\Coal\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Insitu\\Coal\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Insitu\\Coal\\mad",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Insitu\\Coal\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Insitu\\Coal\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Insitu\\Coal\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Insitu\\Coal\\mis",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_is"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Insitu\\Coal\\mrom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_rom"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Insitu\\Coal\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Insitu\\Coal\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Insitu\\Coal\\ash_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "Insitu\\Coal\\rd_is"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Working section\\Coal\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Working section\\Coal\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Working section\\Coal\\mad",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Working section\\Coal\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Working section\\Coal\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Working section\\Coal\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Working section\\Coal\\mis",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_is"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Working section\\Coal\\mrom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_rom"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\discarded",
+      "rule": {
+       "by": "same",
+       "total": "largest"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Working section\\Coal\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Working section\\Coal\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Working section\\Coal\\ash_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "Working section\\Coal\\rd_is"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Roof\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Roof\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Roof\\mad",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Loss\\Roof\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Roof\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Loss\\Roof\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Loss\\Roof\\mis",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_is"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Loss\\Roof\\mrom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_rom"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\discarded",
+      "rule": {
+       "by": "same",
+       "total": "largest"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Roof\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Roof\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Loss\\Roof\\ash_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "Loss\\Roof\\rd_is"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Other\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Other\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Other\\mad",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Loss\\Other\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Other\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Loss\\Other\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Loss\\Other\\mis",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_is"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Loss\\Other\\mrom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_rom"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\discarded",
+      "rule": {
+       "by": "same",
+       "total": "largest"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Other\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Other\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Loss\\Other\\ash_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "Loss\\Other\\rd_is"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Floor\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Floor\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Floor\\mad",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Loss\\Floor\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Floor\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Loss\\Floor\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Loss\\Floor\\mis",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_is"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Loss\\Floor\\mrom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_rom"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\discarded",
+      "rule": {
+       "by": "same",
+       "total": "largest"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Loss\\Floor\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Loss\\Floor\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Loss\\Floor\\ash_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "Loss\\Floor\\rd_is"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Roof\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Roof\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Roof\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Roof\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Roof\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Roof\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Roof\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Roof\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Roof\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Dilution\\Roof\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Dilution\\Roof\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Dilution\\Roof\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Dilution\\Roof\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Dilution\\Roof\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Roof\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Dilution\\Roof\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Floor\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Floor\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Floor\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Floor\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Floor\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Floor\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Floor\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Floor\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Floor\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Dilution\\Floor\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Dilution\\Floor\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Dilution\\Floor\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Dilution\\Floor\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Dilution\\Floor\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Dilution\\Floor\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Dilution\\Floor\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Coal\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Coal\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Coal\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Coal\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Coal\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Coal\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Coal\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Coal\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Coal\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Coal\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Coal\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Coal\\mad",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "ROM\\Coal\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Coal\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "ROM\\Coal\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "ROM\\Coal\\mis",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_is"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "ROM\\Coal\\mrom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_rom"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "ROM\\Coal\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Coal\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "ROM\\Coal\\ash_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "ROM\\Coal\\rd_rom"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Coal\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Coal\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Coal\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Coal\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Coal\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Coal\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Coal\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Coal\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Coal\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Scheduled\\Coal\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Scheduled\\Coal\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Scheduled\\Coal\\mad",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Scheduled\\Coal\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Scheduled\\Coal\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Scheduled\\Coal\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Scheduled\\Coal\\mis",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_is"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Scheduled\\Coal\\mrom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_rom"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Coal\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Scheduled\\Coal\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Scheduled\\Coal\\ash_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "Scheduled\\Coal\\rd_rom"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Clean coal\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Clean coal\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Clean coal\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Clean coal\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Clean coal\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Clean coal\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Clean coal\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Clean coal\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Clean coal\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\mad",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\mis",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_is"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\mrom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_rom"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Clean coal\\discarded",
+      "rule": {
+       "by": "same",
+       "total": "largest"
+      },
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "ROM\\Clean coal\\ash_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "ROM\\Clean coal\\rd_rom"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Out of model\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Out of model\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Out of model\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Out of model\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Summary\\Out of model\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Summary\\Out of model\\ash",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Summary\\Out of model\\mad",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "tonnes_ad_per_m3"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Summary\\Out of model\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Summary\\Out of model\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Summary\\Out of model\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Summary\\Out of model\\mis",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_is"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Summary\\Out of model\\mrom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "rd_rom"
+      },
+      "unit": "%",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Out of model\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Summary\\Out of model\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Summary\\Out of model\\ash_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume",
+       "times": "Summary\\Out of model\\rd_is"
+      },
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Waste\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Waste\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Waste\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Waste\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Waste\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Waste\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Waste\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Waste\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "ROM\\Waste\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Waste\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "ROM\\Waste\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Waste\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "ROM\\Waste\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "ROM\\Waste\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "ROM\\Waste\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Waste\\volume",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Waste\\thickness",
+      "rule": {
+       "by": "block",
+       "total": "stacked"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Waste\\area",
+      "rule": {
+       "by": "block",
+       "total": "footprint"
+      },
+      "unit": "m2",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Waste\\length",
+      "rule": {
+       "by": "block",
+       "total": "own"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Waste\\width",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Waste\\dip",
+      "rule": {
+       "by": "block",
+       "total": "by_area"
+      },
+      "unit": "deg",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Waste\\centroid_x",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Waste\\centroid_y",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Waste\\centroid_z",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "m",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Scheduled\\Waste\\rd",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "in_situ",
+      "kind": "number",
+      "name": "Scheduled\\Waste\\rd_is",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Scheduled\\Waste\\tonnes_ad_per_m3",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "basis": "as_received",
+      "kind": "number",
+      "name": "Scheduled\\Waste\\rd_rom",
+      "rule": {
+       "by": "weighted_by",
+       "field": "volume"
+      },
+      "unit": "t/m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Scheduled\\Waste\\tonnes",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "basis": "air_dried",
+      "kind": "number",
+      "name": "Scheduled\\Waste\\tonnes_ad",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "kind": "text",
+      "name": "Working section\\id",
+      "values": []
+     },
+     {
+      "kind": "text",
+      "name": "Working section\\name",
+      "values": []
+     },
+     {
+      "kind": "text",
+      "name": "ROM\\section",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Coal\\imported",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Coal\\insitu",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Coal\\to_waste",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Coal\\to_coal",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Coal\\from_outside",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Coal\\rom",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Coal\\scheduled",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Coal\\unaccounted_insitu",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Coal\\unaccounted_rom",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Coal\\unaccounted_scheduled",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Waste\\imported",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Waste\\insitu",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Waste\\to_waste",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Waste\\to_coal",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Waste\\rom",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Waste\\scheduled",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Waste\\unaccounted_insitu",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Waste\\unaccounted_rom",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Waste\\unaccounted_scheduled",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Total\\imported",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Total\\insitu",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Total\\from_outside",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Total\\rom",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Total\\scheduled",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Total\\unaccounted_insitu",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Total\\unaccounted_rom",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Balance\\Total\\unaccounted_scheduled",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Ratios\\rom_waste",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Ratios\\rom_coal",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Ratios\\strip_ratio",
+      "rule": {
+       "by": "ratio",
+       "of": "rom_waste",
+       "per": "rom_coal"
+      },
+      "unit": "bcm/t",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Ratios\\insitu_waste",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "m3",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Ratios\\insitu_coal",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Ratios\\insitu_strip_ratio",
+      "rule": {
+       "by": "ratio",
+       "of": "insitu_waste",
+       "per": "insitu_coal"
+      },
+      "unit": "bcm/t",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Ratios\\clean_coal",
+      "rule": {
+       "by": "sum"
+      },
+      "unit": "t",
+      "values": []
+     },
+     {
+      "kind": "number",
+      "name": "Summary\\Ratios\\clean_coal_yield",
+      "rule": {
+       "by": "ratio",
+       "of": "clean_coal",
+       "per": "rom_coal"
+      },
+      "unit": "t/t",
+      "values": []
+     },
+     {
+      "kind": "text",
+      "name": "Summary\\Audit\\run",
+      "values": []
+     },
+     {
+      "kind": "text",
+      "name": "Summary\\Audit\\dataflow",
+      "values": []
+     },
+     {
+      "kind": "text",
+      "name": "Summary\\Audit\\parameters",
+      "values": []
+     }
+    ],
+    "flow": {
+     "add_ons": [],
+     "dataflow": {
+      "fields": [
+       {
+        "attribute": "volume",
+        "from": "attribute",
+        "kind": "volume",
+        "name": "volume",
+        "rule": {
+         "by": "sum"
+        }
+       },
+       {
+        "attribute": "true_thickness",
+        "from": "attribute",
+        "kind": "thickness",
+        "name": "thickness",
+        "rule": {
+         "by": "block",
+         "total": "stacked"
+        }
+       },
+       {
+        "attribute": "plan_area",
+        "from": "attribute",
+        "kind": "area",
+        "name": "area",
+        "rule": {
+         "by": "block",
+         "total": "footprint"
+        }
+       },
+       {
+        "attribute": "length",
+        "from": "attribute",
+        "kind": "length",
+        "name": "length",
+        "rule": {
+         "by": "block",
+         "total": "own"
+        }
+       },
+       {
+        "attribute": "width",
+        "from": "attribute",
+        "kind": "length",
+        "name": "width",
+        "rule": {
+         "by": "block",
+         "total": "by_area"
+        }
+       },
+       {
+        "attribute": "dip",
+        "from": "attribute",
+        "kind": "other",
+        "name": "dip",
+        "rule": {
+         "by": "block",
+         "total": "by_area"
+        }
+       },
+       {
+        "attribute": "centroid_x",
+        "from": "attribute",
+        "kind": "other",
+        "name": "centroid_x",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume"
+        }
+       },
+       {
+        "attribute": "centroid_y",
+        "from": "attribute",
+        "kind": "other",
+        "name": "centroid_y",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume"
+        }
+       },
+       {
+        "attribute": "centroid_z",
+        "from": "attribute",
+        "kind": "other",
+        "name": "centroid_z",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume"
+        }
+       },
+       {
+        "attribute": "rd",
+        "from": "attribute",
+        "kind": "density",
+        "name": "rd",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume"
+        }
+       },
+       {
+        "attribute": "ash",
+        "from": "attribute",
+        "kind": "quality",
+        "name": "ash",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume",
+         "times": "tonnes_ad_per_m3"
+        }
+       },
+       {
+        "attribute": "mad",
+        "from": "attribute",
+        "kind": "moisture",
+        "name": "mad",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume",
+         "times": "tonnes_ad_per_m3"
+        }
+       },
+       {
+        "from": "worked",
+        "kind": "density",
+        "name": "rd_is",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume"
+        }
+       },
+       {
+        "attribute": "rd",
+        "from": "attribute",
+        "kind": "density",
+        "name": "tonnes_ad_per_m3",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume"
+        }
+       },
+       {
+        "from": "worked",
+        "kind": "density",
+        "name": "rd_rom",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume"
+        }
+       },
+       {
+        "attribute": "mis",
+        "from": "attribute",
+        "kind": "moisture",
+        "name": "mis",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume",
+         "times": "rd_is"
+        }
+       },
+       {
+        "column": "mrom",
+        "from": "parameter",
+        "kind": "moisture",
+        "name": "mrom",
+        "rule": {
+         "by": "weighted_by",
+         "field": "volume",
+         "times": "rd_rom"
+        }
+       },
+       {
+        "from": "worked",
+        "kind": "other",
+        "name": "discarded",
+        "rule": {
+         "by": "same",
+         "total": "largest"
+        }
+       }
+      ],
+      "levels": [
+       {
+        "attribute": "pit",
+        "default": "Pit"
+       },
+       {
+        "attribute": "strip"
+       },
+       {
+        "attribute": "block"
+       },
+       {
+        "attribute": "seam"
+       },
+       {
+        "attribute": "bench"
+       }
+      ],
+      "parameters": [
+       "01a2d3986bac39e000000000000001b9"
+      ],
+      "steps": [
+       {
+        "allocation": {
+         "script": "# A starter step (decision 0115): edit it as the site's own. The settings name parameter columns and fields.\nMIN_VOLUME = \"min_volume\"\n\ndef coal(u):\n    return u.material.lower() == \"coal\"\n\ndef number(u, name):\n    v = getattr(u.p, name, None)\n    if type(v) == \"string\":\n        return float(v.strip())\n    return v\n\ndef largest(units, name):\n    most = 0.0\n    for u in units:\n        v = number(u, name)\n        if v == None:\n            fail(\"%s has no %s (no parameter row gives it)\" % (u.block_name, name))\n        most = max(most, v)\n    return most\n\ndef yes(u, name):\n    v = getattr(u.p, name, None)\n    if v == None:\n        return False\n    if type(v) == \"string\":\n        return v.strip().lower() in (\"yes\", \"y\", \"true\", \"1\")\n    return v == 1\n\ndef volume(units):\n    total = 0.0\n    for u in units:\n        total += u.volume\n    return total\n\ndef without(units, taken):\n    return [u for u in units if u not in taken]\n\ndef allocate(column, p):\n    for u in column.units:\n        if u.became in (\"loss\", \"thin_loss\", \"high_ash_loss\", \"small_volume\"):\n            continue\n        least = number(u, MIN_VOLUME)\n        if least != None and u.volume < least:\n            column.move(u, \"small_volume\", all=True)\n"
+        },
+        "step": "set_aside_small_volumes"
+       },
+       {
+        "step": "initialise"
+       },
+       {
+        "formula": {
+         "script": "# Size filled in, as Spry's Initialise does. A measured value is never changed: only one that's missing.\n# - no thickness: the volume over the plan area;\n# - no area: the volume over the thickness;\n# - no RD but air-dried tonnes on the block (a `tonnes_ad` field): the tonnes over the volume.\ndef formula(unit):\n    if unit.thickness == None and unit.area:\n        unit.thickness = unit.volume / unit.area\n        print(\"thickness filled in from volume over area\")\n    elif unit.area == None and unit.thickness:\n        unit.area = unit.volume / unit.thickness\n        print(\"area filled in from volume over thickness\")\n    tonnes = getattr(unit, \"tonnes_ad\", None)\n    if unit.rd == None and tonnes != None and unit.volume:\n        unit.rd = tonnes / unit.volume\n        print(\"rd worked back from tonnes_ad over volume\")\n",
+         "tests": [
+          {
+           "expect": {
+            "thickness": 4.0
+           },
+           "name": "no thickness: 20,000 m3 over 5,000 m2",
+           "unit": {
+            "area": 5000.0,
+            "rd": 1.4,
+            "volume": 20000.0
+           }
+          },
+          {
+           "expect": {
+            "area": 5000.0
+           },
+           "name": "no area: 15,000 m3 over 3 m",
+           "unit": {
+            "rd": 1.5,
+            "thickness": 3.0,
+            "volume": 15000.0
+           }
+          },
+          {
+           "expect": {
+            "area": 400.0,
+            "thickness": 2.0
+           },
+           "name": "both measured: left alone",
+           "unit": {
+            "area": 400.0,
+            "rd": 1.5,
+            "thickness": 2.0,
+            "volume": 1000.0
+           }
+          }
+         ]
+        },
+        "step": "fill_size"
+       },
+       {
+        "formula": {
+         "script": "# Limits and defaults (decisions 0073, point 3, and 0074), as Spry's Initialise sets them. For each field with a\n# `<field>_default` parameter for this unit:\n# - coal, and any unit's size: the default where it has no value, where it's outside `<field>_min` to `<field>_max`\n#   (inclusive), or always where the minimum equals the maximum;\n# - waste's grades (qualities, densities, moistures): the default outright, as waste has no grids.\n# So an odd value is put right in the parameters, never on the block.\nSKIP = [\"volume\"]\nSIZE = [\"thickness\", \"area\", \"length\", \"width\"]\n\ndef formula(unit, p):\n    if unit.became != None:\n        return\n    coal = unit.material.lower() == \"coal\"\n    for name in dir(p):\n        if not name.endswith(\"_default\"):\n            continue\n        field = name[:-len(\"_default\")]\n        if field in SKIP or not hasattr(unit, field):\n            continue\n        value = unit[field]\n        low = getattr(p, field + \"_min\", None)\n        high = getattr(p, field + \"_max\", None)\n        forced = low != None and low == high\n        if coal or field in SIZE:\n            if forced:\n                why = \"forced to its default\"\n            elif value == None:\n                why = \"with none given its default\"\n            elif (low != None and value < low) or (high != None and value > high):\n                why = \"outside its limits given its default\"\n            else:\n                continue\n            why = (\"coal \" if coal else \"waste \") + why\n        else:\n            why = \"waste given its default\"\n        unit[field] = getattr(p, name)\n        print(field + \": \" + why)\n",
+         "tests": [
+          {
+           "expect": {
+            "ash": 12.0
+           },
+           "name": "coal outside its limits: 20 % takes 12",
+           "parameters": {
+            "ash_default": 12.0,
+            "ash_max": 10.0,
+            "ash_min": 5.0
+           },
+           "unit": {
+            "ash": 20.0,
+            "material": "coal"
+           }
+          },
+          {
+           "expect": {
+            "ash": 10.0
+           },
+           "name": "coal on its limit: 10 % kept",
+           "parameters": {
+            "ash_default": 12.0,
+            "ash_max": 10.0,
+            "ash_min": 5.0
+           },
+           "unit": {
+            "ash": 10.0,
+            "material": "coal"
+           }
+          },
+          {
+           "expect": {
+            "ash": 12.0
+           },
+           "name": "waste takes its default outright",
+           "parameters": {
+            "ash_default": 12.0,
+            "ash_max": 10.0,
+            "ash_min": 5.0
+           },
+           "unit": {
+            "ash": 3.0,
+            "material": "waste"
+           }
+          }
+         ]
+        },
+        "step": "limits"
+       },
+       {
+        "formula": {
+         "script": "# In situ, ROM and air-dried densities (decision 0073, point 5), Spry's way (0077, point 5):\n# - coal: in situ density by Preston and Sanders from its RD, Mad and Mis, which it must have;\n# - waste: its RD over the air-dried-to-in-situ moisture factor where it has both moistures, else its RD;\n# - ROM: the in situ density x (100 - Mis) / (100 - Mrom) where it has an Mrom (coal has none without one);\n# - air-dried tonnes a cubic metre: the in situ density x (100 - Mis) / (100 - Mad), what qualities are weighed by.\ndef formula(unit):\n    if unit.became != None:\n        return\n    coal = unit.material.lower() == \"coal\"\n    if coal:\n        missing = [name for name in [\"rd\", \"mad\", \"mis\"] if unit[name] == None]\n        if missing:\n            fail(\"coal with no \" + \" or \".join(missing))\n        rd_is = in_situ_rd(unit.rd, unit.mad, unit.mis)\n    elif unit.rd == None:\n        return\n    elif unit.mad != None and unit.mis != None:\n        rd_is = unit.rd / moisture_factor(unit.mad, unit.mis)\n    else:\n        rd_is = unit.rd\n    unit.rd_is = rd_is\n    if unit.mis != None and unit.mrom != None:\n        unit.rd_rom = rd_is * (100 - unit.mis) / (100 - unit.mrom)\n    elif coal:\n        unit.rd_rom = None\n    else:\n        unit.rd_rom = rd_is\n    if unit.mad != None and unit.mis != None:\n        unit.tonnes_ad_per_m3 = rd_is * (100 - unit.mis) / (100 - unit.mad)\n    else:\n        unit.tonnes_ad_per_m3 = rd_is\n",
+         "tests": [
+          {
+           "name": "coal with no Mis stops its block",
+           "stops": "coal with no mis",
+           "unit": {
+            "mad": 3.0,
+            "material": "coal",
+            "rd": 1.4
+           }
+          },
+          {
+           "expect": {
+            "rd_is": 1.371717171717172,
+            "rd_rom": null
+           },
+           "name": "coal with no Mrom has no ROM density",
+           "unit": {
+            "mad": 3.0,
+            "material": "coal",
+            "mis": 8.0,
+            "rd": 1.4
+           }
+          },
+          {
+           "expect": {
+            "rd_is": 1.371717171717172,
+            "rd_rom": 1.402199775533109,
+            "tonnes_ad_per_m3": 1.3010101010101012
+           },
+           "name": "coal by Preston and Sanders",
+           "unit": {
+            "mad": 3.0,
+            "material": "coal",
+            "mis": 8.0,
+            "mrom": 10.0,
+            "rd": 1.4
+           }
+          },
+          {
+           "expect": {
+            "rd_is": 2.3978723404255318,
+            "tonnes_ad_per_m3": 2.3
+           },
+           "name": "waste over its moisture factor",
+           "unit": {
+            "mad": 2.0,
+            "material": "waste",
+            "mis": 6.0,
+            "rd": 2.3
+           }
+          },
+          {
+           "expect": {
+            "rd_is": 2.3,
+            "tonnes_ad_per_m3": 2.3
+           },
+           "name": "waste with no moistures: its RD",
+           "unit": {
+            "material": "waste",
+            "rd": 2.3
+           }
+          }
+         ]
+        },
+        "step": "densities"
+       },
+       {
+        "step": "in_situ"
+       },
+       {
+        "step": "join_benches"
+       },
+       {
+        "formula": {
+         "script": "# Discarded coal (Spry's Working Section discard), each seam whole, before the working sections form. A mark the\n# working sections read: discarded coal is carried as waste, and always breaks a section.\n# - 1: by hand, where its parameter row says `discard` yes;\n# - 2: its ash over `insitu_ash_cutoff`;\n# - 0: kept.\ndef formula(unit, p):\n    if unit.material.lower() != \"coal\" or unit.became != None:\n        return\n    by_hand = str(getattr(p, \"discard\", \"\")).strip().lower() in [\"yes\", \"y\", \"true\", \"1\"]\n    cutoff = getattr(p, \"insitu_ash_cutoff\", None)\n    if by_hand:\n        unit.discarded = 1\n    elif cutoff != None and unit.ash != None and unit.ash > cutoff:\n        unit.discarded = 2\n    else:\n        unit.discarded = 0\n",
+         "tests": [
+          {
+           "expect": {
+            "discarded": 1.0
+           },
+           "name": "by hand",
+           "parameters": {
+            "discard": "Yes",
+            "insitu_ash_cutoff": 30.0
+           },
+           "unit": {
+            "ash": 12.0,
+            "material": "coal"
+           }
+          },
+          {
+           "expect": {
+            "discarded": 2.0
+           },
+           "name": "ash 40 % over a 30 % cut-off",
+           "parameters": {
+            "insitu_ash_cutoff": 30.0
+           },
+           "unit": {
+            "ash": 40.0,
+            "material": "coal"
+           }
+          },
+          {
+           "expect": {
+            "discarded": 0.0
+           },
+           "name": "ash 12 % kept",
+           "parameters": {
+            "insitu_ash_cutoff": 30.0
+           },
+           "unit": {
+            "ash": 12.0,
+            "material": "coal"
+           }
+          },
+          {
+           "expect": {
+            "discarded": 0.0
+           },
+           "name": "no cut-off: kept",
+           "unit": {
+            "ash": 40.0,
+            "material": "coal"
+           }
+          }
+         ]
+        },
+        "step": "discard"
+       },
+       {
+        "settings": {
+         "ash": "ash"
+        },
+        "step": "working_sections"
+       },
+       {
+        "allocation": {
+         "script": "# A starter step (decision 0115): edit it as the site's own. The settings name parameter columns and fields.\nROOF_LOSS = \"roof_loss\"\nFLOOR_LOSS = \"floor_loss\"\nEDGE_LOSS = \"edge_loss\"\nOTHER_LOSS = \"other_loss\"\nLOSS_BETWEEN_COAL = \"loss_between_coal\"\nLENGTH = \"length\"\n\ndef coal(u):\n    return u.material.lower() == \"coal\"\n\ndef number(u, name):\n    v = getattr(u.p, name, None)\n    if type(v) == \"string\":\n        return float(v.strip())\n    return v\n\ndef largest(units, name):\n    most = 0.0\n    for u in units:\n        v = number(u, name)\n        if v == None:\n            fail(\"%s has no %s (no parameter row gives it)\" % (u.block_name, name))\n        most = max(most, v)\n    return most\n\ndef yes(u, name):\n    v = getattr(u.p, name, None)\n    if v == None:\n        return False\n    if type(v) == \"string\":\n        return v.strip().lower() in (\"yes\", \"y\", \"true\", \"1\")\n    return v == 1\n\ndef volume(units):\n    total = 0.0\n    for u in units:\n        total += u.volume\n    return total\n\ndef without(units, taken):\n    return [u for u in units if u not in taken]\n\ndef length_of(u):\n    v = getattr(u, LENGTH, None)\n    if v == None:\n        fail(\"%s has no %s: measure the blocks (solid.measure) or give one in a parameter row\" % (u.block_name, LENGTH))\n    return v\n\ndef thin(column, s, sections, k, why):\n    # A section too thin for its loss: its coal thin loss and its partings waste again, all of it into the nearest\n    # waste, above, else below.\n    to = None\n    for j in reversed(range(k)):\n        if not sections[j].coal:\n            to = sections[j]\n            break\n    if to == None:\n        for j in range(k + 1, len(sections)):\n            if not sections[j].coal:\n                to = sections[j]\n                break\n    for u in s.units:\n        if coal(u):\n            column.move(u, \"thin_loss\", kind=why, all=True)\n        else:\n            column.move(u, \"ground\", all=True)\n        if to != None:\n            column.regroup([u], into=to)\n\ndef allocate(column, p):\n    sections = column.sections()\n    for k in range(len(sections)):\n        s = sections[k]\n        if not s.coal:\n            continue\n        plies = [u for u in s.units if coal(u)]\n        roof = largest(plies, ROOF_LOSS)\n        floor = largest(plies, FLOOR_LOSS)\n        edge = largest(plies, EDGE_LOSS)\n        other = largest(plies, OTHER_LOSS)\n        between = len(plies) > 0 and yes(plies[0], LOSS_BETWEEN_COAL)\n        above = None\n        if k > 0 and (not sections[k - 1].coal or between):\n            above = sections[k - 1]\n        below = None\n        if k + 1 < len(sections) and (not sections[k + 1].coal or between):\n            below = sections[k + 1]\n        roof_v = roof * s.area if above != None else 0.0\n        floor_v = floor * s.area\n        if floor_v > 0.0 and below == None and k + 1 >= len(sections):\n            fail(\"working section %d (%s) has no waste below it for its floor loss: the column ends in coal with no underburden\" % (s.id, s.name))\n        # Too thin for its roof and floor loss: thin loss, all of it.\n        if volume(s.units) <= roof_v + floor_v:\n            thin(column, s, sections, k, \"short of its roof and floor loss\")\n            continue\n        # Edge and other loss come from each ply as it stood before roof and floor loss.\n        asked = []\n        for u in plies:\n            length = length_of(u) if edge > 0.0 else 0.0\n            asked.append((u, edge * length * u.thickness, other / 100.0 * u.volume))\n        rest = list(s.units)\n        if above != None and roof_v > 0.0:\n            rest = without(rest, column.move(rest, \"loss\", kind=\"roof\", into=above, bcm=roof_v))\n        if below != None and floor_v > 0.0:\n            rest = without(rest, column.move(rest, \"loss\", kind=\"floor\", into=below, bcm=floor_v, end=\"bottom\"))\n        waste_above = None\n        for j in reversed(range(k)):\n            if not sections[j].coal:\n                waste_above = sections[j]\n                break\n        if waste_above == None:\n            continue\n        wanted = 0.0\n        for a in asked:\n            wanted += a[1] + a[2]\n        if volume(rest) <= wanted:\n            thin(column, s, sections, k, \"short of its edge and other loss\")\n            continue\n        for a in asked:\n            ply = a[0]\n            if ply not in rest:\n                continue\n            for amount, kind in ((a[1], \"edge\"), (a[2], \"other\")):\n                if amount > 0.0:\n                    # A ply thinner than its own edge and other loss gives what it has.\n                    column.move(ply, \"loss\", kind=kind, into=waste_above, bcm=min(amount, ply.volume))\n"
+        },
+        "step": "loss"
+       },
+       {
+        "allocation": {
+         "script": "# A starter step (decision 0115): edit it as the site's own. The settings name parameter columns and fields.\nROOF_DILUTION = \"roof_dilution\"\nFLOOR_DILUTION = \"floor_dilution\"\nEDGE_DILUTION = \"edge_dilution\"\nOTHER_DILUTION = \"other_dilution\"\nLENGTH = \"length\"\n\ndef coal(u):\n    return u.material.lower() == \"coal\"\n\ndef number(u, name):\n    v = getattr(u.p, name, None)\n    if type(v) == \"string\":\n        return float(v.strip())\n    return v\n\ndef largest(units, name):\n    most = 0.0\n    for u in units:\n        v = number(u, name)\n        if v == None:\n            fail(\"%s has no %s (no parameter row gives it)\" % (u.block_name, name))\n        most = max(most, v)\n    return most\n\ndef yes(u, name):\n    v = getattr(u.p, name, None)\n    if v == None:\n        return False\n    if type(v) == \"string\":\n        return v.strip().lower() in (\"yes\", \"y\", \"true\", \"1\")\n    return v == 1\n\ndef volume(units):\n    total = 0.0\n    for u in units:\n        total += u.volume\n    return total\n\ndef without(units, taken):\n    return [u for u in units if u not in taken]\n\ndef length_of(u):\n    v = getattr(u, LENGTH, None)\n    if v == None:\n        fail(\"%s has no %s: measure the blocks (solid.measure) or give one in a parameter row\" % (u.block_name, LENGTH))\n    return v\n\ndef largest_left(s, name):\n    plies = [u for u in s.units if coal(u) and u.became == None]\n    return largest(plies, name)\n\ndef allocate(column, p):\n    sections = column.sections()\n    for k in range(len(sections)):\n        w = sections[k]\n        if w.coal:\n            continue\n        above = sections[k - 1] if k > 0 and sections[k - 1].coal else None\n        below = []\n        for j in range(k + 1, len(sections)):\n            if not sections[j].coal:\n                break\n            below.append(sections[j])\n        asks = []\n        if above != None:\n            asks.append([\"floor\", largest_left(above, FLOOR_DILUTION) * above.area, above])\n        if below:\n            asks.append([\"roof\", largest_left(below[0], ROOF_DILUTION) * below[0].area, below[0]])\n        for b in below:\n            edge = largest_left(b, EDGE_DILUTION)\n            other = largest_left(b, OTHER_DILUTION)\n            e = 0.0\n            o = 0.0\n            for u in b.units:\n                if not coal(u) or u.became != None:\n                    continue\n                if edge > 0.0:\n                    e += edge * length_of(u) * u.thickness\n                o += other / 100.0 * u.volume\n            asks.append([\"edge\", e, b])\n            asks.append([\"other\", o, b])\n        asks = [a for a in asks if a[1] > 0.0]\n        total = 0.0\n        for a in asks:\n            total += a[1]\n        if total <= 0.0:\n            continue\n        held = volume(w.units)\n        if held < total * (1.0 - 1e-12):\n            # Too thin: all of it given, shared out by what each asked; the losses sent into it go back to their coal.\n            scale = held / total\n            for a in asks:\n                a[1] = a[1] * scale\n            for u in column.units:\n                if u.became == \"loss\" and u.rom_id == w.id:\n                    column.move(u, \"ground\", all=True)\n            column.say(\"short of their dilution (dilution shared out, losses sent there returned)\", \"%s (%s of %s m3 asked)\" % (w.units[0].block_name, fixed(held, 1), fixed(total, 1)))\n        # Floor dilution off the top; the rest off the bottom, roof first. What's left gives what it has.\n        rest = list(w.units)\n        for a in asks:\n            if a[0] == \"floor\":\n                rest = without(rest, column.move(rest, \"dilution\", kind=\"floor\", into=a[2], bcm=min(a[1], volume(rest))))\n        for a in asks:\n            if a[0] != \"floor\":\n                rest = without(rest, column.move(rest, \"dilution\", kind=a[0], into=a[2], bcm=min(a[1], volume(rest)), end=\"bottom\"))\n"
+        },
+        "step": "dilution"
+       },
+       {
+        "allocation": {
+         "script": "# A starter step (decision 0115): edit it as the site's own. The settings name parameter columns and fields.\nASH = \"ash\"\nROM_ASH_CUTOFF = \"rom_ash_cutoff\"\n\ndef coal(u):\n    return u.material.lower() == \"coal\"\n\ndef number(u, name):\n    v = getattr(u.p, name, None)\n    if type(v) == \"string\":\n        return float(v.strip())\n    return v\n\ndef largest(units, name):\n    most = 0.0\n    for u in units:\n        v = number(u, name)\n        if v == None:\n            fail(\"%s has no %s (no parameter row gives it)\" % (u.block_name, name))\n        most = max(most, v)\n    return most\n\ndef yes(u, name):\n    v = getattr(u.p, name, None)\n    if v == None:\n        return False\n    if type(v) == \"string\":\n        return v.strip().lower() in (\"yes\", \"y\", \"true\", \"1\")\n    return v == 1\n\ndef volume(units):\n    total = 0.0\n    for u in units:\n        total += u.volume\n    return total\n\ndef without(units, taken):\n    return [u for u in units if u not in taken]\n\ndef allocate(column, p):\n    if ASH not in column.field_names:\n        return\n    for s in column.sections():\n        if not s.coal:\n            continue\n        cutoff = None\n        for u in s.units:\n            if coal(u):\n                c = number(u, ROM_ASH_CUTOFF)\n                if c != None:\n                    cutoff = c if cutoff == None else min(cutoff, c)\n        if cutoff == None:\n            continue\n        rom_ash = column.total(ASH, units=column.rom_units(s))\n        if rom_ash == None or not rom_ash > cutoff:\n            continue\n        column.say(\"ROM section over its ash cut-off, rejected\", \"%s section %s (%s over %s)\" % (s.units[0].block_name, s.name, fixed(rom_ash, 2), fixed(cutoff, 2)))\n        for u in column.units:\n            from_here = u.section_id == s.id\n            if u.rom_id == s.id and u.became == \"dilution\" and u.became_kind != \"parting\":\n                column.move(u, \"ground\", all=True)\n            elif from_here and coal(u) and (u.became == None or u.became == \"loss\"):\n                column.move(u, \"high_ash_loss\", kind=\"rom ash\", all=True)\n            elif from_here and not coal(u):\n                if u.became_kind == \"parting\":\n                    column.move(u, \"ground\", all=True)\n                column.regroup([u], waste=True)\n"
+        },
+        "step": "ash_cutoff"
+       },
+       {
+        "step": "rom"
+       },
+       {
+        "formula": {
+         "script": "# ROM qualities (Spry's ROM Dilution, after the ROM ash cut-off), on what came into a ROM coal section that isn't its\n# coal (dilution, partings, coal lost into it from a neighbour), against the section's coal added up by tonnes:\n# - each moisture it has none of takes the coal's;\n# - where its row says `align_dilution_mad` yes, its air-dried moisture takes the coal's, Spry's way: each quality\n#   scaled by (100 - Mad coal) / (100 - Mad own), its RD divided by the same, so its in situ density holds;\n# - a negative quality (a site's way of saying \"as the coal\") takes the coal's.\n# Then each unit in a ROM coal section takes the section's length (its coal's largest), and every unit's ROM density,\n# in situ x (100 - Mis) / (100 - Mrom), and its air-dried tonnes a cubic metre, in situ x (100 - Mis) / (100 - Mad), are\n# worked again.\nMOISTURES = [\"mad\", \"mis\", \"mrom\"]\nQUALITIES = [\"ash\"]\n\ndef formula(unit, p):\n    coal = unit.rom_coal\n    if coal != None and not (unit.material.lower() == \"coal\" and unit.became == None):\n        for m in MOISTURES:\n            if unit[m] == None and getattr(coal, m) != None:\n                unit[m] = getattr(coal, m)\n                print(\"dilution and partings given their coal's \" + m)\n        align = str(getattr(p, \"align_dilution_mad\", \"\")).strip().lower() in [\"yes\", \"y\", \"true\", \"1\"]\n        own, theirs = unit.mad, coal.mad\n        if align and own != None and theirs != None and own != theirs:\n            factor = (100 - theirs) / (100 - own)\n            for q in QUALITIES:\n                if unit[q] != None:\n                    unit[q] = unit[q] * factor\n            if unit.rd != None:\n                unit.rd = unit.rd / factor\n            unit.mad = theirs\n            print(\"dilution's air-dried moisture aligned with its coal's\")\n        for q in QUALITIES:\n            if unit[q] != None and unit[q] < 0 and getattr(coal, q) != None:\n                unit[q] = getattr(coal, q)\n                print(\"dilution's negative \" + q + \" given its coal's\")\n    if coal != None and coal.length != None:\n        unit.length = coal.length\n    if unit.rd_is != None and unit.mis != None and unit.mrom != None:\n        unit.rd_rom = unit.rd_is * (100 - unit.mis) / (100 - unit.mrom)\n    if unit.rd_is != None and unit.mis != None and unit.mad != None:\n        unit.tonnes_ad_per_m3 = unit.rd_is * (100 - unit.mis) / (100 - unit.mad)\n",
+         "tests": [
+          {
+           "expect": {
+            "mad": 3.0,
+            "mis": 8.0,
+            "mrom": 10.0,
+            "rd_rom": 2.351111111111111,
+            "tonnes_ad_per_m3": 2.181443298969072
+           },
+           "name": "dilution takes its coal's moistures",
+           "rom_coal": {
+            "ash": 12.0,
+            "mad": 3.0,
+            "mis": 8.0,
+            "mrom": 10.0
+           },
+           "unit": {
+            "ash": 80.0,
+            "became": "dilution",
+            "material": "waste",
+            "rd_is": 2.3
+           }
+          },
+          {
+           "expect": {
+            "ash": 79.18367346938776,
+            "mad": 3.0
+           },
+           "name": "Mad aligned, Spry's way",
+           "parameters": {
+            "align_dilution_mad": "yes"
+           },
+           "rom_coal": {
+            "ash": 12.0,
+            "mad": 3.0,
+            "mis": 8.0,
+            "mrom": 10.0
+           },
+           "unit": {
+            "ash": 80.0,
+            "became": "dilution",
+            "mad": 2.0,
+            "material": "waste",
+            "rd_is": 2.3
+           }
+          },
+          {
+           "expect": {
+            "ash": 80.0,
+            "mad": 2.0
+           },
+           "name": "Mad left where not asked",
+           "rom_coal": {
+            "ash": 12.0,
+            "mad": 3.0,
+            "mis": 8.0,
+            "mrom": 10.0
+           },
+           "unit": {
+            "ash": 80.0,
+            "became": "dilution",
+            "mad": 2.0,
+            "material": "waste",
+            "rd_is": 2.3
+           }
+          },
+          {
+           "expect": {
+            "ash": 12.0
+           },
+           "name": "a negative quality takes its coal's",
+           "rom_coal": {
+            "ash": 12.0,
+            "mad": 3.0,
+            "mis": 8.0,
+            "mrom": 10.0
+           },
+           "unit": {
+            "ash": -1.0,
+            "became": "dilution",
+            "material": "waste",
+            "rd_is": 2.3
+           }
+          }
+         ]
+        },
+        "step": "rom_qualities"
+       },
+       {
+        "step": "final"
+       }
+      ]
+     },
+     "name": "Reserves",
+     "names": {
+      "01a2d3986bac39e000000000000001b9": "Reserves assumptions"
+     },
+     "scripts": [],
+     "tables": [
+      {
+       "name": "Reserves assumptions",
+       "table": {
+        "columns": [
+         {
+          "name": "min_volume",
+          "unit": "m3"
+         },
+         {
+          "name": "max_thickness",
+          "unit": "m"
+         },
+         {
+          "name": "max_area",
+          "unit": "m2"
+         },
+         {
+          "name": "underburden_thickness",
+          "unit": "m"
+         },
+         {
+          "name": "mad",
+          "unit": "%"
+         },
+         {
+          "name": "mis",
+          "unit": "%"
+         },
+         {
+          "name": "mrom",
+          "unit": "%"
+         },
+         {
+          "name": "min_parting",
+          "unit": "m"
+         },
+         {
+          "name": "ws_strip_ratio"
+         },
+         {
+          "name": "min_coal_thickness",
+          "unit": "m"
+         },
+         {
+          "name": "insitu_ash_cutoff",
+          "unit": "%"
+         },
+         {
+          "name": "discard",
+          "text": true
+         },
+         {
+          "name": "ws_split",
+          "text": true
+         },
+         {
+          "name": "roof_loss",
+          "unit": "m"
+         },
+         {
+          "name": "floor_loss",
+          "unit": "m"
+         },
+         {
+          "name": "edge_loss",
+          "unit": "m"
+         },
+         {
+          "name": "other_loss",
+          "unit": "%"
+         },
+         {
+          "name": "loss_between_coal",
+          "text": true
+         },
+         {
+          "name": "roof_dilution",
+          "unit": "m"
+         },
+         {
+          "name": "floor_dilution",
+          "unit": "m"
+         },
+         {
+          "name": "edge_dilution",
+          "unit": "m"
+         },
+         {
+          "name": "other_dilution",
+          "unit": "%"
+         },
+         {
+          "name": "rom_ash_cutoff",
+          "unit": "%"
+         },
+         {
+          "name": "align_dilution_mad",
+          "text": true
+         },
+         {
+          "name": "aggregate_sections",
+          "text": true
+         },
+         {
+          "name": "clean_coal_average",
+          "text": true
+         },
+         {
+          "name": "thickness_min",
+          "unit": "m"
+         },
+         {
+          "name": "thickness_max",
+          "unit": "m"
+         },
+         {
+          "name": "thickness_default",
+          "unit": "m"
+         },
+         {
+          "name": "area_min",
+          "unit": "m2"
+         },
+         {
+          "name": "area_max",
+          "unit": "m2"
+         },
+         {
+          "name": "area_default",
+          "unit": "m2"
+         },
+         {
+          "name": "length_min",
+          "unit": "m"
+         },
+         {
+          "name": "length_max",
+          "unit": "m"
+         },
+         {
+          "name": "length_default",
+          "unit": "m"
+         },
+         {
+          "name": "rd_min",
+          "unit": "t/m3"
+         },
+         {
+          "name": "rd_max",
+          "unit": "t/m3"
+         },
+         {
+          "name": "rd_default",
+          "unit": "t/m3"
+         },
+         {
+          "name": "ash_min"
+         },
+         {
+          "name": "ash_max"
+         },
+         {
+          "name": "ash_default"
+         },
+         {
+          "name": "mad_min",
+          "unit": "%"
+         },
+         {
+          "name": "mad_max",
+          "unit": "%"
+         },
+         {
+          "name": "mad_default",
+          "unit": "%"
+         },
+         {
+          "name": "mis_min",
+          "unit": "%"
+         },
+         {
+          "name": "mis_max",
+          "unit": "%"
+         },
+         {
+          "name": "mis_default",
+          "unit": "%"
+         },
+         {
+          "name": "mrom_min",
+          "unit": "%"
+         },
+         {
+          "name": "mrom_max",
+          "unit": "%"
+         },
+         {
+          "name": "mrom_default",
+          "unit": "%"
+         }
+        ],
+        "filters": [
+         "material",
+         "seam"
+        ],
+        "rows": [
+         {
+          "values": {
+           "ash_default": 85.0,
+           "rd_default": 2.3
+          },
+          "when": {
+           "material": "waste"
+          }
+         },
+         {
+          "values": {
+           "edge_dilution": 0.0,
+           "edge_loss": 0.0,
+           "floor_dilution": 0.05,
+           "floor_loss": 0.05,
+           "insitu_ash_cutoff": 50.0,
+           "mad": 3.0,
+           "min_coal_thickness": 0.3,
+           "min_parting": 0.3,
+           "mis": 8.0,
+           "mrom": 9.0,
+           "other_dilution": 0.0,
+           "other_loss": 2.0,
+           "rom_ash_cutoff": 50.0,
+           "roof_dilution": 0.05,
+           "roof_loss": 0.1,
+           "ws_strip_ratio": 1.0
+          },
+          "when": {
+           "material": "coal"
+          }
+         },
+         {
+          "values": {
+           "underburden_thickness": 10.0
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "formulas": [
+     {
+      "lookup_names": [
+       "Product yield"
+      ],
+      "lookups": [
+       "01a2d3986bea39e00000000000000258"
+      ],
+      "name": "Product coal",
+      "rule": {
+       "by": "sum"
+      },
+      "script": "def formula(row, p):\n    row[\"Product coal\"] = row[\"Scheduled\\\\Coal\\\\tonnes\"] * lookup(\"Product yield\", \"yield\", row) / 100\n",
+      "unit": "t"
+     },
+     {
+      "lookup_names": [
+       "Base plan"
+      ],
+      "lookups": [
+       "01a2d3986bea39e00000000000000266"
+      ],
+      "name": "Coal out",
+      "rule": {
+       "by": "same",
+       "total": "last"
+      },
+      "script": "def formula(row, p):\n    row[\"Coal out\"] = schedule(\"Base plan\", process=\"Coal dig\").finish()\n",
+      "words": true
+     },
+     {
+      "lookup_names": [
+       "Prices"
+      ],
+      "lookups": [
+       "01a2d3986bea39e0000000000000025c"
+      ],
+      "name": "Revenue",
+      "rule": {
+       "by": "sum"
+      },
+      "script": "def formula(row, p):\n    row.Revenue = row[\"Product coal\"] * lookup(\"Prices\", \"Price\", on=row[\"Coal out\"]) if row[\"Product coal\"] else 0\n",
+      "unit": "$"
+     },
+     {
+      "lookup_names": [
+       "Unit costs"
+      ],
+      "lookups": [
+       "01a2d3986bea39e0000000000000025a"
+      ],
+      "name": "Waste cost",
+      "rule": {
+       "by": "sum"
+      },
+      "script": "def formula(row, p):\n    row[\"Waste cost\"] = row[\"Scheduled\\\\Waste\\\\volume\"] * lookup(\"Unit costs\", \"Rate\", What=\"Waste\")\n",
+      "unit": "$"
+     },
+     {
+      "lookup_names": [
+       "Unit costs"
+      ],
+      "lookups": [
+       "01a2d3986bea39e0000000000000025a"
+      ],
+      "name": "Coal cost",
+      "rule": {
+       "by": "sum"
+      },
+      "script": "def formula(row, p):\n    row[\"Coal cost\"] = row[\"Scheduled\\\\Coal\\\\tonnes\"] * (lookup(\"Unit costs\", \"Rate\", What=\"Coal mining\") + lookup(\"Unit costs\", \"Rate\", What=\"Washing\") + lookup(\"Unit costs\", \"Rate\", What=\"Site overheads\")) + row[\"Product coal\"] * lookup(\"Unit costs\", \"Rate\", What=\"Rail and port\")\n",
+      "unit": "$"
+     },
+     {
+      "name": "Margin",
+      "rule": {
+       "by": "sum"
+      },
+      "script": "def formula(row, p):\n    row.Margin = row[\"Revenue\"] - row[\"Waste cost\"] - row[\"Coal cost\"]\n",
+      "unit": "$"
+     },
+     {
+      "measure": true,
+      "name": "Strip ratio",
+      "rule": {
+       "by": "from_inputs"
+      },
+      "script": "def formula(row, p):\n    row[\"Strip ratio\"] = row[\"Scheduled\\\\Waste\\\\volume\"] / row[\"Scheduled\\\\Coal\\\\tonnes\"] if row[\"Scheduled\\\\Coal\\\\tonnes\"] else None\n",
+      "unit": "BCM/t"
+     },
+     {
+      "measure": true,
+      "name": "Cost a tonne",
+      "rule": {
+       "by": "from_inputs"
+      },
+      "script": "def formula(row, p):\n    row[\"Cost a tonne\"] = (row[\"Waste cost\"] + row[\"Coal cost\"]) / row[\"Product coal\"] if row[\"Product coal\"] else None\n",
+      "unit": "$/t"
+     },
+     {
+      "measure": true,
+      "name": "Margin a tonne",
+      "rule": {
+       "by": "from_inputs"
+      },
+      "script": "def formula(row, p):\n    row[\"Margin a tonne\"] = row[\"Margin\"] / row[\"Product coal\"] if row[\"Product coal\"] else None\n",
+      "unit": "$/t"
+     }
+    ],
+    "from": [
+     "01a2d3986bac39e000000000000001b6",
+     "Mine plan"
+    ],
+    "held": [
+     {
+      "as": "by_name",
+      "id": "01a2d3986bea39e00000000000000258",
+      "name": "Product yield",
+      "what": {
+       "parameter_table": {
+        "columns": [
+         {
+          "name": "yield",
+          "unit": "%"
+         }
+        ],
+        "filters": [
+         "seam"
+        ],
+        "rows": [
+         {
+          "values": {
+           "yield": 80.0
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "as": "by_name",
+      "id": "01a2d3986bea39e0000000000000025c",
+      "name": "Prices",
+      "what": {
+       "table": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "From",
+          "values": [
+           "2027-07-01",
+           "2028-01-01"
+          ]
+         },
+         {
+          "kind": "number",
+          "made": "source",
+          "name": "Price",
+          "unit": "$/t",
+          "values": [
+           148.0,
+           139.0
+          ]
+         }
+        ],
+        "inputs": [
+         {
+          "columns": [
+           "From",
+           "Price"
+          ],
+          "kind": "csv",
+          "name": "pasted",
+          "read_unix_ms": 1798846311402
+         }
+        ],
+        "levels": [
+         {
+          "name": "From",
+          "positions": [
+           "2027-07-01",
+           "2028-01-01"
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "as": "by_name",
+      "id": "01a2d3986bea39e0000000000000025a",
+      "name": "Unit costs",
+      "what": {
+       "table": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "What",
+          "values": [
+           "Waste",
+           "Coal mining",
+           "Washing",
+           "Rail and port",
+           "Site overheads"
+          ]
+         },
+         {
+          "kind": "number",
+          "made": "source",
+          "name": "Rate",
+          "unit": "$",
+          "values": [
+           5.6,
+           6.5,
+           8.0,
+           24.0,
+           7.0
+          ]
+         }
+        ],
+        "inputs": [
+         {
+          "columns": [
+           "What",
+           "Rate"
+          ],
+          "kind": "csv",
+          "name": "pasted",
+          "read_unix_ms": 1798846311402
+         }
+        ],
+        "levels": [
+         {
+          "name": "What",
+          "positions": [
+           "Coal mining",
+           "Rail and port",
+           "Site overheads",
+           "Washing",
+           "Waste"
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "as": "input",
+      "id": "01a2d3986bea39e00000000000000264",
+      "name": "Calendars",
+      "what": {
+       "table": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "calendar",
+          "values": [
+           "Prestrip",
+           "Coal"
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "from",
+          "values": [
+           "2027-07-01",
+           "2027-07-01"
+          ]
+         },
+         {
+          "kind": "number",
+          "made": "source",
+          "name": "hours",
+          "values": [
+           24.0,
+           24.0
+          ]
+         },
+         {
+          "kind": "number",
+          "made": "source",
+          "name": "availability",
+          "values": [
+           88.0,
+           88.0
+          ]
+         },
+         {
+          "kind": "number",
+          "made": "source",
+          "name": "utilisation",
+          "values": [
+           82.0,
+           82.0
+          ]
+         }
+        ],
+        "inputs": [
+         {
+          "columns": [
+           "calendar",
+           "from",
+           "hours",
+           "availability",
+           "utilisation"
+          ],
+          "kind": "csv",
+          "name": "pasted",
+          "read_unix_ms": 1798846311402
+         }
+        ],
+        "levels": [
+         {
+          "name": "calendar",
+          "positions": [
+           "Coal",
+           "Prestrip"
+          ]
+         },
+         {
+          "name": "from",
+          "positions": [
+           "2027-07-01"
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "as": "input",
+      "id": "01a2d3986bea39e00000000000000268",
+      "name": "Site downtime",
+      "what": {
+       "table": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "who",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "from",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "to",
+          "values": []
+         },
+         {
+          "kind": "number",
+          "made": "entered",
+          "name": "hours",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "reason",
+          "values": []
+         }
+        ],
+        "inputs": [
+         {
+          "kind": "by_hand"
+         }
+        ]
+       }
+      }
+     }
+    ],
+    "interrogate": [
+     {
+      "model": "01a2d3986b8139e00000000000000002"
+     }
+    ],
+    "kind": "recipe",
+    "levels": [
+     {
+      "default": "Pit",
+      "name": "pit"
+     },
+     {
+      "name": "strip"
+     },
+     {
+      "name": "block"
+     },
+     {
+      "name": "seam"
+     },
+     {
+      "name": "bench"
+     }
+    ],
+    "needs": [
+     {
+      "name": "strip",
+      "read_by": [
+       "By strip"
+      ],
+      "words": true
+     },
+     {
+      "made": true,
+      "name": "Scheduled\\Coal\\tonnes",
+      "read_by": [
+       "Product coal",
+       "Coal cost",
+       "Strip ratio",
+       "By strip",
+       "By month",
+       "Base plan Processes"
+      ],
+      "unit": "t"
+     },
+     {
+      "made": true,
+      "name": "Scheduled\\Coal\\ash_rom",
+      "read_by": [
+       "By strip",
+       "By month"
+      ]
+     },
+     {
+      "made": true,
+      "name": "Scheduled\\Waste\\volume",
+      "read_by": [
+       "Waste cost",
+       "Strip ratio",
+       "By strip",
+       "By month",
+       "Waste by month",
+       "Base plan Processes"
+      ],
+      "unit": "m3"
+     }
+    ],
+    "scenarios": [
+     {
+      "id": "01a2d3986bea39e00000000000000266",
+      "name": "Base plan",
+      "parts": {
+       "dependencies": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "rule",
+          "values": [
+           "process order",
+           "down the stack",
+           "along the strip",
+           "across strips"
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "on",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "processes",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "where",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "group",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "horizon",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "order",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "within",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "at",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "lag",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "until",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "from",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "to",
+          "values": [
+           null,
+           null,
+           null,
+           null
+          ]
+         }
+        ],
+        "inputs": [
+         {
+          "kind": "by_hand"
+         }
+        ]
+       },
+       "equipment": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "unit",
+          "values": [
+           "EX1",
+           "EX2",
+           "LD1"
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "class",
+          "values": [
+           "Prestrip fleet",
+           "Prestrip fleet",
+           "Coal fleet"
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "calendar",
+          "values": [
+           "Prestrip",
+           "Prestrip",
+           "Coal"
+          ]
+         }
+        ],
+        "inputs": [
+         {
+          "columns": [
+           "unit",
+           "class",
+           "calendar"
+          ],
+          "kind": "csv",
+          "name": "pasted",
+          "read_unix_ms": 1798846311402
+         }
+        ],
+        "levels": [
+         {
+          "name": "unit",
+          "positions": [
+           "EX1",
+           "EX2",
+           "LD1"
+          ]
+         },
+         {
+          "name": "class",
+          "positions": [
+           "Coal fleet",
+           "Prestrip fleet"
+          ]
+         },
+         {
+          "name": "calendar",
+          "positions": [
+           "Coal",
+           "Prestrip"
+          ]
+         }
+        ]
+       },
+       "fields": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "field",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "process",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "as",
+          "values": []
+         }
+        ],
+        "inputs": [
+         {
+          "kind": "by_hand"
+         }
+        ]
+       },
+       "groups": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "grouping",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "group",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "how",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "value",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "where",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "order",
+          "values": []
+         }
+        ],
+        "inputs": [
+         {
+          "kind": "by_hand"
+         }
+        ]
+       },
+       "names": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "name",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "where",
+          "values": []
+         }
+        ],
+        "inputs": [
+         {
+          "kind": "by_hand"
+         }
+        ]
+       },
+       "paths": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "unit",
+          "values": []
+         },
+         {
+          "kind": "number",
+          "made": "entered",
+          "name": "line",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "process",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "place",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "order",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "add",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "leave out",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "advance",
+          "values": []
+         }
+        ],
+        "inputs": [
+         {
+          "kind": "by_hand"
+         }
+        ]
+       },
+       "periods": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "period",
+          "values": [
+           "day",
+           "month",
+           "year"
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "length",
+          "values": [
+           null,
+           null,
+           null
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "to",
+          "values": [
+           "6 months",
+           null,
+           null
+          ]
+         }
+        ],
+        "inputs": [
+         {
+          "kind": "by_hand"
+         }
+        ]
+       },
+       "processes": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "process",
+          "values": [
+           "Prestrip",
+           "Coal dig"
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "field",
+          "values": [
+           "Scheduled\\Waste\\volume",
+           "Scheduled\\Coal\\tonnes"
+          ]
+         },
+         {
+          "kind": "number",
+          "made": "source",
+          "name": "order",
+          "values": [
+           1.0,
+           2.0
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "digs",
+          "values": [
+           "yes",
+           "yes"
+          ]
+         }
+        ],
+        "inputs": [
+         {
+          "columns": [
+           "process",
+           "field",
+           "order",
+           "digs"
+          ],
+          "kind": "csv",
+          "name": "pasted",
+          "read_unix_ms": 1798846311402
+         }
+        ],
+        "levels": [
+         {
+          "name": "process",
+          "positions": [
+           "Coal dig",
+           "Prestrip"
+          ]
+         },
+         {
+          "name": "field",
+          "positions": [
+           "Scheduled\\Coal\\tonnes",
+           "Scheduled\\Waste\\volume"
+          ]
+         },
+         {
+          "name": "digs",
+          "positions": [
+           "yes"
+          ]
+         }
+        ]
+       },
+       "rates": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "unit",
+          "values": [
+           "Prestrip fleet",
+           "Coal fleet"
+          ]
+         },
+         {
+          "kind": "text",
+          "made": "source",
+          "name": "process",
+          "values": [
+           "Prestrip",
+           "Coal dig"
+          ]
+         },
+         {
+          "kind": "number",
+          "made": "source",
+          "name": "rate",
+          "values": [
+           1750.0,
+           850.0
+          ]
+         }
+        ],
+        "inputs": [
+         {
+          "columns": [
+           "unit",
+           "process",
+           "rate"
+          ],
+          "kind": "csv",
+          "name": "pasted",
+          "read_unix_ms": 1798846311402
+         }
+        ],
+        "levels": [
+         {
+          "name": "unit",
+          "positions": [
+           "Coal fleet",
+           "Prestrip fleet"
+          ]
+         },
+         {
+          "name": "process",
+          "positions": [
+           "Coal dig",
+           "Prestrip"
+          ]
+         }
+        ]
+       },
+       "sets": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "set",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "pits",
+          "values": []
+         }
+        ],
+        "inputs": [
+         {
+          "kind": "by_hand"
+         }
+        ]
+       },
+       "sorts": {
+        "columns": [
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "sort",
+          "values": []
+         },
+         {
+          "kind": "text",
+          "made": "entered",
+          "name": "by",
+          "values": []
+         }
+        ],
+        "inputs": [
+         {
+          "kind": "by_hand"
+         }
+        ]
+       }
+      },
+      "schedule": {
+       "calendars": "01a2d3986bea39e00000000000000264",
+       "dependencies": "01a2d3986bea39e00000000000000269",
+       "downtime": "01a2d3986bea39e00000000000000268",
+       "equipment": "01a2d3986bea39e00000000000000262",
+       "fields": "01a2d3986bea39e0000000000000026f",
+       "groups": "01a2d3986bea39e0000000000000026c",
+       "layer": "Schedules",
+       "names": "01a2d3986bea39e0000000000000026b",
+       "paths": "01a2d3986bea39e00000000000000267",
+       "periods": "01a2d3986bea39e0000000000000026e",
+       "processes": "01a2d3986bea39e0000000000000025e",
+       "rates": "01a2d3986bea39e00000000000000260",
+       "sets": "01a2d3986bea39e0000000000000026a",
+       "sorts": "01a2d3986bea39e0000000000000026d"
+      }
+     }
+    ],
+    "tables": [],
+    "views": [
+     {
+      "columns": [
+       "Scheduled\\Waste\\volume",
+       "Scheduled\\Coal\\tonnes",
+       "Scheduled\\Coal\\ash_rom",
+       "Product coal",
+       "Strip ratio",
+       "Revenue",
+       "Waste cost",
+       "Coal cost",
+       "Margin",
+       "Cost a tonne",
+       "Margin a tonne"
+      ],
+      "group": [
+       "strip"
+      ],
+      "id": "01a2d3986c4a39e0000000000000027c",
+      "name": "By strip"
+     },
+     {
+      "columns": [
+       "Scheduled\\Waste\\volume",
+       "Scheduled\\Coal\\tonnes",
+       "Scheduled\\Coal\\ash_rom",
+       "Product coal",
+       "Strip ratio",
+       "Revenue",
+       "Waste cost",
+       "Coal cost",
+       "Margin",
+       "Cost a tonne",
+       "Margin a tonne"
+      ],
+      "id": "01a2d3986c4b39e0000000000000027e",
+      "name": "By month"
+     }
+    ]
+   },
+   "name": "Mine plan",
+   "note": "Block solids to a monthly schedule with costs and margin: one prestrip fleet and one coal fleet. Every loss, rate, price and cost in it is made up, so put your site's own in.",
+   "revision": 1
+  }
+ ]
+}

@@ -3377,6 +3377,8 @@ export interface LibraryItem {
   note?: string;
   revision: number;
   saved?: string;
+  /** It comes with the app, not from the library file (decision 0161). */
+  shipped?: boolean;
   body: { kind: 'parameter_table' | 'dataflow' | 'recipe' } & Record<string, unknown>;
 }
 /** What a library item is, in words: as the engine's `LibraryItem::kind`. A template is written in the file as `recipe`, as it
@@ -3468,6 +3470,8 @@ export interface BlockRead {
   from: string | null;
   /** The seam model gives it as the blocks are interrogated, so none has it yet. */
   interrogated: boolean;
+  /** Measured off each solid as the table runs, as none has a volume yet (decision 0161). */
+  measured: boolean;
   blocks: number;
 }
 /** What a template reads off a pit's blocks, and what those and its seam model have to give. */

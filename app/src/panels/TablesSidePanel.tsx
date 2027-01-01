@@ -240,7 +240,7 @@ function HomeTab() {
   const { summary } = useWorkspace();
   const home = useSyncExternalStore(onItem, homeNow);
   const library = useLibraryItems();
-  const libraryList = useMemo(() => libraryRows(summary?.objects ?? [], library.items.map((i) => ({ name: i.name, kind: libraryKind(i), revision: i.revision }))), [summary, library.items]);
+  const libraryList = useMemo(() => libraryRows(summary?.objects ?? [], library.items.map((i) => ({ name: i.name, kind: libraryKind(i), revision: i.revision, shipped: i.shipped }))), [summary, library.items]);
   const byId = new Map((summary?.objects ?? []).map((o) => [o.id, o]));
   const shows = home.section;
   const id = shows === 'dataflows' ? (home.id && (home.id === NEW_SCRIPT || libraryList.some((r) => r.id === home.id)) ? home.id : (libraryList[0]?.id ?? null)) : home.id;

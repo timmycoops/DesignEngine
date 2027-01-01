@@ -30,6 +30,8 @@ test("the library's page: the project's own no table owns, its scripts, then the
   assert.ok(!rows.some((r) => r.id === 'resb' || r.id === 'romb' || r.id === 'csv' || r.id === 'base'));
   assert.equal(rows.find((r) => r.id === 'res').note, 'in the project');
   assert.equal(rows.find((r) => r.id === 'lib:Site mining factors').note, 'parameter table r2');
+  // One that comes with the app says so (decision 0161).
+  assert.equal(libraryRows(objects, [{ name: 'Mine plan', kind: 'template', revision: 1, shipped: true }]).at(-1).note, 'template r1, with the app');
 });
 
 test('the front screen says what each table is made from and when it last ran, in words (decision 0117)', () => {

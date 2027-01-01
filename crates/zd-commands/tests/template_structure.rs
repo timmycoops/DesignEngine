@@ -150,23 +150,23 @@ fn an_empty_table_is_built_from_a_template_and_another_pit_s_blocks_matched_to_i
     let holds = template_holds(s.project(), north).unwrap();
     assert!(holds.holds[0].starts_with("the levels strip › block › seam and "), "{:?}", holds.holds);
     assert!(holds.left.is_empty(), "{:?}", holds.left);
-    library_save(s.project(), &lib.path(), north, None, "Mine plan", "").unwrap();
+    library_save(s.project(), &lib.path(), north, None, "Site plan", "").unwrap();
 
     let mut other = session();
     let solids = pit(&mut other, SOUTH);
     let south = new_table(&mut other, "South");
     let library = zd_io::read_library(lib.path()).unwrap();
-    let preview = library_add_preview(other.project(), south, &library, "Mine plan", None, &BTreeMap::new(), &[]).unwrap();
+    let preview = library_add_preview(other.project(), south, &library, "Site plan", None, &BTreeMap::new(), &[]).unwrap();
     assert_eq!(preview.parts, [TemplatePart::Structure, TemplatePart::Dataflow, TemplatePart::Formulas, TemplatePart::Analysis]);
     assert!(preview.fields.iter().all(|f| f.to.is_some()) && preview.keys.iter().all(|k| k.to.is_some()), "nothing to match: the table has the template's own names {preview:?}");
 
     // What it reads off the blocks, and what these have of it by name.
-    let reads = template_reads(other.project(), &library, "Mine plan", &solids, None, &BTreeMap::new()).unwrap();
+    let reads = template_reads(other.project(), &library, "Site plan", &solids, None, &BTreeMap::new()).unwrap();
     let found: Vec<(&str, Option<&str>, usize)> = reads.reads.iter().map(|r| (r.name.as_str(), r.from.as_deref(), r.blocks)).collect();
     assert_eq!(found, [("strip", None, 0), ("block", None, 0), ("seam", None, 0), ("material", None, 0), ("horizon", Some("horizon"), 8), ("rd", Some("rd"), 4), ("ash", None, 0)]);
     assert!(reads.attributes.contains(&"Panel".to_string()) && !reads.interrogates);
 
-    let record = other.run("library.add", json!({ "table": south, "library": lib.path(), "item": "Mine plan", "reads": { "ash": "raw_ash" } })).unwrap();
+    let record = other.run("library.add", json!({ "table": south, "library": lib.path(), "item": "Site plan", "reads": { "ash": "raw_ash" } })).unwrap();
     assert!(said(&record).contains("the levels strip › block › seam and"), "{}", said(&record));
     let t = table(&other, south);
     assert_eq!(t.level_names(), ["strip", "block", "seam"]);
@@ -190,7 +190,7 @@ fn an_empty_table_is_built_from_a_template_and_another_pit_s_blocks_matched_to_i
     let flow = b.reserves_step().unwrap();
     assert_eq!(owner_of(&other.project().object(flow.dataflow).unwrap().attributes), Some(south));
     assert!(other.project().objects().any(|o| o.name == "Losses" && owner_of(&o.attributes).is_none()));
-    assert_eq!(templates_on(&other.project().object(south).unwrap().attributes)[0].item, "Mine plan");
+    assert_eq!(templates_on(&other.project().object(south).unwrap().attributes)[0].item, "Site plan");
 }
 
 /// The design changed: a block's strip renamed and one cut again are found, and come in matched as the first were.
@@ -199,11 +199,11 @@ fn blocks_taken_in_again_are_matched_as_the_first_were() {
     let lib = Lib::new("again");
     let mut s = session();
     let north = first(&mut s);
-    library_save(s.project(), &lib.path(), north, None, "Mine plan", "").unwrap();
+    library_save(s.project(), &lib.path(), north, None, "Site plan", "").unwrap();
     let mut other = session();
     let solids = pit(&mut other, SOUTH);
     let south = new_table(&mut other, "South");
-    other.run("library.add", json!({ "table": south, "library": lib.path(), "item": "Mine plan", "reads": { "ash": "raw_ash" } })).unwrap();
+    other.run("library.add", json!({ "table": south, "library": lib.path(), "item": "Site plan", "reads": { "ash": "raw_ash" } })).unwrap();
     other.run("table.add_input", json!({ "table": south, "input": { "kind": "solids", "layers": ["blocks"], "levels": { "strip": "Panel", "block": "Cut", "seam": "Ply", "material": "Type" } } })).unwrap();
     other.run_table(south, &[]).unwrap();
     let changes = take_in_changes(other.project(), other.log(), south, None).unwrap();
@@ -246,13 +246,13 @@ fn a_table_with_its_solids_takes_a_template_and_one_with_its_own_rows_doesn_t() 
     let lib = Lib::new("solids");
     let mut s = session();
     let north = first(&mut s);
-    library_save(s.project(), &lib.path(), north, None, "Mine plan", "").unwrap();
+    library_save(s.project(), &lib.path(), north, None, "Site plan", "").unwrap();
     let mut other = session();
     let solids = pit(&mut other, SOUTH);
     let south = new_table(&mut other, "South");
     other.run("table.add_input", json!({ "table": south, "input": { "kind": "solids", "solids": solids } })).unwrap();
     assert_eq!(table(&other, south).rows(), 8);
-    other.run("library.add", json!({ "table": south, "library": lib.path(), "item": "Mine plan", "reads": { "ash": "raw_ash" } })).unwrap();
+    other.run("library.add", json!({ "table": south, "library": lib.path(), "item": "Site plan", "reads": { "ash": "raw_ash" } })).unwrap();
     assert!(matches!(table(&other, south).steps.as_slice(), [RunStep::Reserves(_)]));
     other.run("table.input_levels", json!({ "table": south, "at": 0, "levels": { "strip": "Panel", "block": "Cut", "seam": "Ply", "material": "Type" } })).unwrap();
     other.run_table(south, &[]).unwrap();
@@ -260,7 +260,7 @@ fn a_table_with_its_solids_takes_a_template_and_one_with_its_own_rows_doesn_t() 
 
     let refused = |s: &mut Session, name: &str, p: Value| s.run(name, p).unwrap_err().to_string();
     let add = |t: ObjectId, more: Value| {
-        let mut p = json!({ "table": t, "library": lib.path(), "item": "Mine plan" });
+        let mut p = json!({ "table": t, "library": lib.path(), "item": "Site plan" });
         p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         p
     };
@@ -372,7 +372,7 @@ fn a_template_interrogates_the_new_pit_s_own_model_and_keeps_its_row_dataflow() 
     let tkm = table(&s, t).columns.iter().find(|c| c.name.ends_with("\\tkm")).expect("the row dataflow's field").name.clone();
     let script = format!("row[{}] / 1000", json!(tkm));
     s.run("table.calculate", json!({ "table": t, "column": { "name": "Haul", "unit": "kt.km", "script": script, "rule": { "by": "sum" } } })).unwrap();
-    library_save(s.project(), &lib.path(), t, None, "Mine plan", "").unwrap();
+    library_save(s.project(), &lib.path(), t, None, "Site plan", "").unwrap();
 
     let mut other = session();
     let theirs = seam_pit(&mut other, &geology.0, "ash_ad", "Panel", "Ply");
@@ -382,12 +382,12 @@ fn a_template_interrogates_the_new_pit_s_own_model_and_keeps_its_row_dataflow() 
     let solids: Vec<ObjectId> = other.project().objects().filter(|o| matches!(o.body, Body::Solid(_))).map(|o| o.id).collect();
     let library = zd_io::read_library(lib.path()).unwrap();
     let asked = BTreeMap::from([("strip".to_string(), "Panel".to_string()), ("as".to_string(), "ash_ad".to_string())]);
-    let reads = template_reads(other.project(), &library, "Mine plan", &solids, Some(theirs), &asked).unwrap();
+    let reads = template_reads(other.project(), &library, "Site plan", &solids, Some(theirs), &asked).unwrap();
     let found: Vec<(&str, Option<&str>, bool)> = reads.reads.iter().map(|r| (r.name.as_str(), r.from.as_deref(), r.interrogated)).collect();
     assert_eq!(found, [("strip", Some("Panel"), false), ("seam", None, false), ("material", Some("material"), false), ("horizon", Some("horizon"), false), ("rd", Some("rd"), true), ("as", Some("ash_ad"), true)]);
     assert!(reads.interrogates);
 
-    let add = |model: Value| json!({ "table": south, "library": lib.path(), "item": "Mine plan", "model": model, "reads": { "as": "ash_ad" } });
+    let add = |model: Value| json!({ "table": south, "library": lib.path(), "item": "Site plan", "model": model, "reads": { "as": "ash_ad" } });
     let record = other.run("library.add", add(Value::Null)).unwrap();
     assert!(said(&record).contains("no seam model was named"), "{}", said(&record));
     other.undo().unwrap();
@@ -412,7 +412,7 @@ fn a_template_interrogates_the_new_pit_s_own_model_and_keeps_its_row_dataflow() 
     assert!(haul.script.contains(&fields[0].replace('\\', "\\\\")), "{}", haul.script);
     // A newer revision with a formula changed: only that one is, and it reads this table's field still.
     s.run("table.calculate", json!({ "table": t, "column": { "name": "Haul", "unit": "kt.km", "script": format!("row[{}] / 500", json!(tkm)), "rule": { "by": "sum" } } })).unwrap();
-    library_save(s.project(), &lib.path(), t, None, "Mine plan", "").unwrap();
+    library_save(s.project(), &lib.path(), t, None, "Site plan", "").unwrap();
     let record = other.run("library.update", json!({ "object": south, "library": lib.path() })).unwrap();
     assert!(!said(&record).contains("levels"), "{}", said(&record));
     let b = table(&other, south);

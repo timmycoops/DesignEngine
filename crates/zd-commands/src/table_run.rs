@@ -25,7 +25,7 @@ pub struct PlannedRun {
 /// `["Pit", "3", "B1"]`), only its reserves dataflow, on those blocks, as Run again did. With no reserves dataflow and solids taken in, its rows are read again from its own solids
 /// once Interrogate has written to them: before the first step that isn't Interrogate, or after the last. Each row
 /// dataflow runs in the reserves run, after final (Reserves case plan, decision 2). Interrogate reads its coal solids
-/// only, as Make a table did. Refused before anything runs where a step can't: its steps out of order, or Interrogate
+/// only, as Make a table did, and a block with no volume is measured before the reserves dataflow reads one. Refused before anything runs where a step can't: its steps out of order, or Interrogate
 /// with no solids, or no coal among them.
 pub fn table_run_steps(project: &zd_core::Project, log: &[LogEntry], table: ObjectId, only: &[String]) -> Result<Vec<PlannedRun>, CommandError> {
     let object = project.object(table).ok_or(CommandError::MissingObject(table))?;
@@ -75,7 +75,14 @@ pub fn table_run_steps(project: &zd_core::Project, log: &[LogEntry], table: Obje
                 }
                 planned.push(PlannedRun { command: "solid.interrogate".into(), params: crate::builtin::interrogate_params(s, &solids), step: Some(i), what: step.kind_words().into() });
             }
-            RunStep::Reserves(_) => planned.push(reserves(&[], Some(i))?),
+            RunStep::Reserves(r) => {
+                let solids = unmeasured(project, r, &table_solids(project, table));
+                if !solids.is_empty() {
+                    let params = serde_json::json!({ "solids": solids });
+                    planned.push(PlannedRun { command: "solid.measure".into(), params, step: Some(i), what: "measuring its solids".into() });
+                }
+                planned.push(reserves(&[], Some(i))?);
+            }
             RunStep::Rows(_) => {}
             RunStep::Script(s) => planned.push(PlannedRun { command: "table.script".into(), params: crate::builtin::script_params(table, s), step: Some(i), what: step.kind_words().into() }),
         }
@@ -93,6 +100,21 @@ fn table_solids(project: &zd_core::Project, table: ObjectId) -> Vec<ObjectId> {
     let Some(input) = t.solids_in() else { return Vec::new() };
     let ranges = zd_core::Ranges::of(t);
     input.blocks.resolve_in(project.objects(), &ranges)
+}
+
+/// The solids a reserves dataflow reads a measured volume off that have none yet (decision 0161): measured before it runs, as
+/// `solid.measure` does, so a planner needn't. One with a volume is left as it is, whoever wrote it.
+fn unmeasured(project: &zd_core::Project, step: &zd_core::ReservesStep, solids: &[ObjectId]) -> Vec<ObjectId> {
+    let Some(Body::Dataflow(d)) = project.object(step.dataflow).map(|o| &o.body) else { return Vec::new() };
+    let measured = d.fields.iter().filter(|f| f.field.kind == zd_reserves::FieldKind::Volume).any(|f| {
+        let source = step.sources.get(&f.field.name).unwrap_or(&f.source);
+        matches!(source, zd_core::FieldSource::Attribute { attribute } if attribute.eq_ignore_ascii_case("volume"))
+    });
+    if !measured {
+        return Vec::new();
+    }
+    let none = |id: &ObjectId| project.object(*id).is_some_and(|o| zd_core::attribute_ci(&o.attributes, "volume").is_none());
+    solids.iter().copied().filter(none).collect()
 }
 
 /// The coal among these solids, as Make a table picked them (decision 0116): those whose `material` is coal, where any
