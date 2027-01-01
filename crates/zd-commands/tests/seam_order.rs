@@ -29,9 +29,14 @@ fn scheduled() -> (Session, ObjectId, ObjectId) {
 }
 
 fn scheduled_on(reserves: &str) -> (Session, ObjectId, ObjectId) {
+    scheduled_named("Seam", reserves)
+}
+
+/// As [`scheduled`], the seam level called `seam`.
+fn scheduled_named(seam: &str, reserves: &str) -> (Session, ObjectId, ObjectId) {
     let mut s = Session::new(zd_commands::Registry::with_builtins());
-    let t = import(&mut s, "Reserves", reserves);
-    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam" }] })).unwrap();
+    let t = import(&mut s, "Reserves", &reserves.replacen("Seam", seam, 1));
+    s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": seam }] })).unwrap();
     let processes = import(&mut s, "Processes", "process,field,order,digs\nDig,Volume,1,yes\n");
     let rates = import(&mut s, "Rates", "unit,process,rate\nEX1,Dig,1000\n");
     let equipment = import(&mut s, "Equipment", "unit,calendar\nEX1,Site\n");
@@ -44,6 +49,10 @@ fn scheduled_on(reserves: &str) -> (Session, ObjectId, ObjectId) {
 
 /// The order the run dug strip 2 in.
 fn dug_in_strip_2(s: &mut Session, id: ObjectId) -> Vec<String> {
+    dug_in_strip_2_by(s, id, "Seam")
+}
+
+fn dug_in_strip_2_by(s: &mut Session, id: ObjectId, level: &str) -> Vec<String> {
     s.run("schedule.run", json!({ "schedule": id })).unwrap();
     let out = table(s, named(s, "Base output"));
     let words = |n: &str| match &out.columns.iter().find(|c| c.name.eq_ignore_ascii_case(n)).unwrap().values {
@@ -51,7 +60,7 @@ fn dug_in_strip_2(s: &mut Session, id: ObjectId) -> Vec<String> {
         _ => panic!("{n} isn't words"),
     };
     let ColumnValues::Number(start) = &out.columns.iter().find(|c| c.name.eq_ignore_ascii_case("start hour")).unwrap().values else { panic!("no start hour") };
-    let (strip, seam) = (words("Strip"), words("Seam"));
+    let (strip, seam) = (words("Strip"), words(level));
     let mut rows: Vec<usize> = (0..out.rows()).filter(|&r| strip[r] == "S2").collect();
     rows.sort_by(|&a, &b| start[a].unwrap().total_cmp(&start[b].unwrap()));
     rows.into_iter().map(|r| seam[r].clone()).collect()
@@ -118,4 +127,28 @@ fn a_list_the_solids_have_the_other_way_is_said_and_put_right_whatever_order_the
     s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Seam", "positions": ["OB", "U", "L"] }] })).unwrap();
     assert!(said(&s).is_none(), "in order by the solids, though the rows have L first");
     assert_eq!(dug_in_strip_2(&mut s, id), ["OB", "U", "L"]);
+}
+
+/// The same pit with its seams called plies (decision 0159). Not marked, nothing says they stack: each is its own block
+/// and they're dug as their words sort. Marked, it's OB, U then L, as the pit whose level is called Seam.
+#[test]
+fn a_seam_level_by_another_name_is_marked_and_dug_down_the_stack() {
+    let (mut s, t, id) = scheduled_named("Ply", SUBCROP);
+    assert_eq!(dug_in_strip_2_by(&mut s, id, "Ply"), ["L", "OB", "U"]);
+    let ready = |s: &Session| zd_commands::table_ready::schedule_ready(s.project(), t).unwrap();
+    let levels = |s: &Session| ready(s).lines.iter().find(|l| l.line == zd_commands::table_ready::ReadyLine::Levels).unwrap().clone();
+    assert!(levels(&s).ok && levels(&s).said.contains("No level is the seam, so nothing is dug down a stack: where one is, mark it on Levels…"), "{}", levels(&s).said);
+    let run = s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, { "name": "Ply", "positions": ["L", "OB", "U"], "seam": true }] })).unwrap();
+    assert!(run.messages[0].contains("Ply is the seam"), "{:?}", run.messages);
+    assert_eq!(table(&s, t).positions("Ply").unwrap(), ["OB", "U", "L"], "a list nobody ordered goes by the blocks");
+    assert!(!levels(&s).said.contains("No level is the seam"), "{}", levels(&s).said);
+    assert_eq!(dug_in_strip_2_by(&mut s, id, "Ply"), ["OB", "U", "L"]);
+    let out = table(&s, named(&s, "Base output"));
+    assert_eq!(out.seam_level().map(|k| out.levels[k].name.as_str()), Some("Ply"), "the output's too");
+    // Set again without the mark, it's kept; said not the seam, it's off.
+    let set = |s: &mut Session, ply: serde_json::Value| s.run("table.levels", json!({ "table": t, "levels": [{ "name": "Strip" }, { "name": "Block" }, ply] })).unwrap();
+    set(&mut s, json!({ "name": "Ply", "positions": ["U", "OB", "L"] }));
+    assert_eq!((table(&s, t).seam_level(), table(&s, t).positions("Ply").unwrap().join(" ")), (Some(2), "U OB L".into()), "a planner's own order is theirs");
+    set(&mut s, json!({ "name": "Ply", "positions": ["OB", "U", "L"], "seam": false }));
+    assert_eq!(table(&s, t).seam_level(), None);
 }

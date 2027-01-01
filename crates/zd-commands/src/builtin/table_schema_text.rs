@@ -20,7 +20,8 @@ A table's schema, a line each. The first line is its levels, top down: `levels: 
 for none; `Panel (was Block)` renames a level; a field named there becomes a level, its words its positions). A level \
 with its list in brackets is Fixed, the list the record, rows off it said and never added: `Strip [1-20] › Block \
 [B01-B12] › Seam [U, M, L]`, a range `1-20` or `B01-B12`, words set off by commas; a level without brackets is Open, \
-taking the words its rows bring. Then a line a field, in order: its name, a colon, then its settings, each set off by a comma:
+taking the words its rows bring. The level a block's rows stack under is the one named Seam or Horizon; where it has \
+another name, say so: `Ply (the seam)`. Then a line a field, in order: its name, a colon, then its settings, each set off by a comma:
 - `words` where it holds words; numbers otherwise
 - its unit, as written: `t`, `m³`, `%`, `MJ/kg`
 - its basis: `in situ`, `air dried`, `as received` or `dry`
@@ -171,6 +172,10 @@ fn read_line(name: &str, settings: &str) -> Result<Line, String> {
     Ok(l)
 }
 
+/// How a level marked as the seam, or as not it, is written (0159).
+const SEAM: &str = " (the seam)";
+const NOT_SEAM: &str = " (not the seam)";
+
 /// A level as the levels line writes it (0119): a Fixed level with its list in brackets, ranges kept short
 /// (`Block [B01-B12]`); an Open level by its name alone, its positions the words its rows bring.
 fn level_words(l: &zd_core::TableLevel) -> String {
@@ -178,20 +183,31 @@ fn level_words(l: &zd_core::TableLevel) -> String {
     if let Some(d) = &l.default {
         words.push_str(&format!(" (else {d})"));
     }
+    match l.seam {
+        Some(true) => words.push_str(SEAM),
+        Some(false) => words.push_str(NOT_SEAM),
+        None => {}
+    }
     words
 }
 
 /// A level in the levels line: `Panel`, `Panel (was Block)`, or either with its list, `Panel [B1-B12] (was Block)`.
 /// A list in brackets makes it Fixed with those positions; none makes it Open, its positions kept as they were. Its
-/// default word follows in brackets, `pit (else Pit)`: the text is the whole schema, so a level without one has none.
+/// default word follows in brackets, `pit (else Pit)`: the text is the whole schema, so a level without one has none. The
+/// seam level, where its name isn't Seam or Horizon, says so: `Ply (the seam)`.
 fn level_of(part: &str) -> Result<SchemaLevel, String> {
     let mut part = part.trim();
     let mut was = None;
     let mut default = Some(String::new());
-    // `(was …)` and `(else …)` at the end, in either order.
-    for _ in 0..2 {
+    let mut seam = None;
+    // `(was …)`, `(else …)` and `(the seam)` at the end, in any order.
+    for _ in 0..3 {
         if !part.ends_with(')') {
             break;
+        }
+        if let Some((left, is)) = [(SEAM, true), (NOT_SEAM, false)].iter().find_map(|(w, is)| part.strip_suffix(w).map(|left| (left, *is))) {
+            (part, seam) = (left.trim(), Some(is));
+            continue;
         }
         if let Some(open) = part.rfind(" (was ")
             && !part[open + 6..part.len() - 1].contains('(')
@@ -209,15 +225,22 @@ fn level_of(part: &str) -> Result<SchemaLevel, String> {
         }
         break;
     }
+    let renamed = was.is_some();
     if let Some(open) = part.find('[') {
         if !part.ends_with(']') {
             return Err(format!("{part}: a level's list goes in brackets after its name, Block [B1-B12]"));
         }
         let name = part[..open].trim();
         let positions = zd_core::positions_from_text(&part[open + 1..part.len() - 1]).map_err(|e| format!("{name}'s list: {e}"))?;
-        return Ok(SchemaLevel { name: name.into(), was, positions: Some(positions), fixed: Some(true), default });
+        return Ok(SchemaLevel { name: name.into(), was, positions: Some(positions), fixed: Some(true), seam: unmarked(name, renamed, seam), default });
     }
-    Ok(SchemaLevel { name: part.into(), was, positions: None, fixed: Some(false), default })
+    Ok(SchemaLevel { name: part.into(), was, positions: None, fixed: Some(false), seam: unmarked(part, renamed, seam), default })
+}
+
+/// The seam mark of a level as written: with none, one whose name doesn't say it's the seam isn't it, unless it's only
+/// being renamed, which changes nothing else of it.
+fn unmarked(name: &str, renamed: bool, seam: Option<bool>) -> Option<bool> {
+    seam.or_else(|| (!renamed && !zd_core::table_model::is_seam_level(name)).then_some(false))
 }
 
 /// The levels line split into its levels at `›` (or `>`), never inside a level's list.

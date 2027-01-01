@@ -185,6 +185,24 @@ export async function checkFields(path: string, log: (line: string) => void, sho
   await within('undo', undo());
   expect('undo puts the order back', ((await within('table_model', tableModel(base.id))).levels.find((l) => l.name === 'block')?.positions ?? [])[0] === was[0]);
 
+  // The level the seams are in, whatever it's called (decision 0159): the demo's is found by its name, and another can be picked.
+  await pressSetup(base.id, 'open-levels');
+  const seams = await until(() => document.querySelector<HTMLSelectElement>('[data-slot="levels-seam"]'));
+  const byName = seams?.value;
+  if (seams) {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(seams, 'bench');
+    seams.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  await wait(300);
+  await picture?.('fields-5-seam');
+  const shown = document.querySelector('[data-slot="levels-seam-mark"]')?.closest('[data-level]')?.getAttribute('data-level');
+  button('levels-set')?.click();
+  await wait(1500);
+  const marked = (await within('table_model', tableModel(base.id))).levels.filter((l) => l.seam).map((l) => l.name);
+  expect('another level is made the seam, one at a time', byName !== '' && shown === 'bench' && marked.join() === 'bench', { byName, shown, marked });
+  await closeDialog();
+  await within('undo', undo());
+
   // Right-click on the table and its sheets (decision 0121, decision 8).
   await checkRightClick(base.id, within_panel, expect, picture);
   // A run you can see (decision 0121, decision 9).

@@ -71,7 +71,7 @@ pub fn parameter_rows(project: &Project, parameter: ObjectId, content: &Paramete
     let mut out = ParameterRows { table: Some(object.name.clone()), table_id: Some(object.id), ..Default::default() };
     // A block is a leaf's words down to the level above the seam, where the table has one; each leaf's block by number.
     let levels = t.level_names();
-    let place = zd_sched::tasks::strip_and_block(&levels).ok();
+    let place = zd_sched::tasks::strip_and_block(t).ok();
     out.counted = place.map_or_else(|| "row".to_string(), |(_, b)| levels[b].to_lowercase());
     let words = t.level_words();
     let mut numbers: BTreeMap<Vec<&str>, usize> = BTreeMap::new();
@@ -153,7 +153,7 @@ pub fn range_of_solids(project: &Project, parameter: ObjectId, solids: &[ObjectI
     let object = table_read_for(project, parameter).ok_or_else(|| said("no table reads this parameter, so there are no blocks to name: type the range".into()))?;
     let Body::Table(t) = &object.body else { unreachable!("a table") };
     let levels = t.level_names();
-    let (strip, block) = zd_sched::tasks::strip_and_block(&levels).map_err(|e| said(format!("{}: {e}", object.name)))?;
+    let (strip, block) = zd_sched::tasks::strip_and_block(t).map_err(|e| said(format!("{}: {e}", object.name)))?;
     let (words, defaults) = (t.level_words(), t.level_defaults());
     let lower = |leaf: &[String]| leaf.iter().map(|w| w.trim().to_lowercase()).collect::<Vec<_>>();
     let mut leaves_by_block: BTreeMap<Vec<String>, Vec<Vec<String>>> = BTreeMap::new();

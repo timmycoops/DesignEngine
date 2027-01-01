@@ -126,7 +126,7 @@ pub(crate) fn children_of(table: Option<&Table>, level: &str, words: &[String], 
             let (x, y) = (zd_core::table_model::bench_place(&a.0), zd_core::table_model::bench_place(&b.0));
             x.0.cmp(&y.0).then(x.1.total_cmp(&y.1))
         });
-    } else if !zd_core::table_model::is_seam_level(level) {
+    } else if !table.map_or_else(|| zd_core::table_model::is_seam_level(level), |t| t.is_seam(level)) {
         groups.sort_by(|a, b| natural(&a.0, &b.0));
     }
     // Leaves with no value last, whatever the level.
@@ -290,6 +290,8 @@ pub struct BreakdownField {
 #[derive(Clone, Debug, Serialize)]
 pub struct Breakdown {
     pub levels: Vec<String>,
+    /// The one of them that's the seam, where one is (decision 0159).
+    pub seam: Option<String>,
     pub node: Vec<String>,
     pub columns: Vec<BreakdownColumn>,
     pub fields: Vec<BreakdownField>,
@@ -315,7 +317,7 @@ pub fn breakdown_where(table: &Table, node: &[String], open: &[Vec<String>], whe
     let under = sets[0].clone();
     add_children(table, &levels, &words, node, &under, 1, open, &mut columns, &mut sets);
     let fields = fields_of(table, &sets);
-    Ok(Breakdown { levels, node: node.to_vec(), columns, fields, hidden: 0 })
+    Ok(Breakdown { seam: table.seam_level().map(|k| table.levels[k].name.clone()), levels, node: node.to_vec(), columns, fields, hidden: 0 })
 }
 
 /// The node at `node` broken down to its leaves (Tim, 16 November 2026: "just the leaves ... from left to right (top to
@@ -340,7 +342,7 @@ pub fn breakdown_leaves_where(table: &Table, node: &[String], when: &BTreeMap<St
         sets.push(rows);
     }
     let fields = fields_of(table, &sets);
-    Ok(Breakdown { levels, node: node.to_vec(), columns, fields, hidden })
+    Ok(Breakdown { seam: table.seam_level().map(|k| table.levels[k].name.clone()), levels, node: node.to_vec(), columns, fields, hidden })
 }
 
 /// Every leaf under `path`, with its rows, in the tree's order.
@@ -443,7 +445,7 @@ fn words_of(values: &[Option<String>], leaves: &[usize], stack: &HashMap<String,
 /// in some blocks). Where two seams are never in one column, the one met first comes first.
 fn seam_order(table: &Table) -> HashMap<String, usize> {
     let levels = levels(table);
-    let Some(at) = levels.iter().position(|l| zd_core::table_model::is_seam_level(l)) else { return HashMap::new() };
+    let Some(at) = table.seam_level() else { return HashMap::new() };
     let words = level_words(table, &levels);
     let case = match table.column("case").map(|c| &c.values) {
         Some(ColumnValues::Text(v)) => v.iter().map(|w| w.clone().unwrap_or_default()).collect(),

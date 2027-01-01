@@ -421,3 +421,27 @@ fn a_level_s_default_word_is_set_on_the_table_kept_unless_given_and_written_in_t
     s.undo().unwrap();
     assert_eq!(defaults(&s), [("Panel".to_string(), "None yet".to_string())]);
 }
+
+/// The seam marked on a level of another name goes through the schema text and back (decision 0159), and a level renamed in
+/// the text keeps it.
+#[test]
+fn the_seam_s_mark_is_written_in_the_schema_text() {
+    let mut s = session();
+    let id = s.run("table.import", json!({ "name": "Plies", "csv": "Strip,Ply,coal (t)\nS1,U,100\nS1,L,200\n" })).unwrap().outputs[0].id;
+    s.run("table.levels", json!({ "table": id, "levels": [{ "name": "Strip" }, { "name": "Ply", "seam": true }] })).unwrap();
+    let t = table(&s, id);
+    let text = zd_commands::builtin::schema_text(&t);
+    assert_eq!(text.lines().next(), Some("levels: Strip › Ply (the seam)"));
+    let same = zd_commands::builtin::schema_from_text(&t, id, &text).unwrap();
+    assert_eq!(zd_commands::builtin::apply_schema(&t, &same).unwrap().0, t);
+    let put = |s: &mut Session, text: &str| {
+        let params = zd_commands::builtin::schema_from_text(&table(s, id), id, text).unwrap();
+        s.run("table.schema", serde_json::to_value(params).unwrap()).unwrap();
+        table(s, id)
+    };
+    let renamed = put(&mut s, &text.replacen("Ply (the seam)", "Split (was Ply)", 1));
+    assert_eq!((renamed.levels[1].name.as_str(), renamed.seam_level()), ("Split", Some(1)));
+    // Left out of the text, it's off.
+    let off = put(&mut s, &text.replacen("Ply (the seam)", "Split", 1));
+    assert_eq!(off.seam_level(), None);
+}

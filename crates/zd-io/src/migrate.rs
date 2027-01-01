@@ -24,7 +24,7 @@ mod setup_from_the_log;
 mod trucks_shared_evenly;
 
 /// The version this build writes. Moved on with every change to what a file holds, each with its entry below.
-pub const ZDP_VERSION: u32 = 35;
+pub const ZDP_VERSION: u32 = 36;
 
 /// How a step rewrites an older file's JSON: it says what it converted, a line each (names and counts), or why it
 /// can't.
@@ -207,6 +207,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         from: 34,
         what: "A parameter's row may be for a range by its name (decision 0157): an older build would fit the row to nothing and read the value under it.",
+        rewrite: None,
+    },
+    Migration {
+        from: 35,
+        what: "A table's level may be marked as its seam, whatever it's called (decision 0159): an older build would read only one named Seam or Horizon and schedule the blocks with nothing down the stack.",
         rewrite: None,
     },
 ];

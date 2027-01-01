@@ -56,7 +56,7 @@ function lookAt(el: HTMLElement): ChartLook {
  * on a new one already drawn. Drawn over the leaves under the tree's pick, the table's filter and the chart's own; only its own
  * is saved with it.
  */
-export function AnalyseChart({ table, levels, node, when, pick, crumbs }: { table: { id: string; name: string }; levels: string[]; node: string[]; when: Record<string, string>; pick: Record<string, string>; crumbs: string }) {
+export function AnalyseChart({ table, levels, seam, node, when, pick, crumbs }: { table: { id: string; name: string }; levels: string[]; seam: string | null; node: string[]; when: Record<string, string>; pick: Record<string, string>; crumbs: string }) {
   const { runRecord, setSelection } = useWorkspace();
   const lists = useTableAnalyse(table.id);
   const [picked, setPicked] = useState<string | null>(() => kept.get(table.id)?.picked ?? null);
@@ -79,10 +79,10 @@ export function AnalyseChart({ table, levels, node, when, pick, crumbs }: { tabl
     if (!picked && draft === null && lists.charts.length > 0) {
       setPicked(lists.charts[0].id);
       setDraft(draftOf(lists.charts[0]));
-    } else if (!picked && draft === null && lists.fields.length > 0) setDraft(newDraft(lists, levels, node));
+    } else if (!picked && draft === null && lists.fields.length > 0) setDraft(newDraft(lists, levels, node, seam));
   }, [lists, picked]);
   const pickChart = (c: TableChart) => (setSaid(null), setPicked(c.id), setDraft(draftOf(c)));
-  const newChart = () => lists && (setSaid(null), setPicked(null), setDraft(newDraft(lists, levels, node)));
+  const newChart = () => lists && (setSaid(null), setPicked(null), setDraft(newDraft(lists, levels, node, seam)));
   const run = async (command: string, params: Record<string, unknown>) => {
     const reply = await runRecord(command, params);
     if (reply.error || !reply.record) return setSaid(refused(reply.error ?? 'not done')), null;

@@ -267,6 +267,8 @@ pub struct Worked<'a> {
     pub said: Vec<CalcSaid>,
     /// What's said of the scenarios whose last runs they read: one not run yet, or run before the table changed.
     pub of_runs: Vec<String>,
+    /// What's said of the parameter tables they're matched to by something these rows haven't got.
+    pub passed_over: Vec<String>,
     /// The table's rows in its own order, once a formula steps along them.
     order: std::cell::OnceCell<Vec<u32>>,
 }
@@ -292,7 +294,7 @@ impl<'a> Worked<'a> {
     /// As [`Worked::out`], with the calculated columns given apart from the table: one being edited among its others.
     fn out_of(table: &'a Table, calculated: &'a [CalculatedColumn], wanted: &dyn Fn(&str) -> bool, on: On<'_>, label: &dyn Fn(usize) -> String, lookup: ParameterLookup<'_>, parts: Option<(&Parts, &Worked<'_>)>) -> Worked<'a> {
         let mut order = calc_order::in_order(table, calculated, wanted, lookup);
-        let mut out = Worked { table, columns: Vec::with_capacity(order.at.len()), refused: Vec::new(), said: Vec::new(), of_runs: Vec::new(), order: Default::default() };
+        let mut out = Worked { table, columns: Vec::with_capacity(order.at.len()), refused: Vec::new(), said: Vec::new(), of_runs: Vec::new(), passed_over: Vec::new(), order: Default::default() };
         let runs = parts.map_or_else(Runs::default, |(p, whole)| Runs::on_parts(p, whole.table));
         // Parts read the whole table's other rows, worked out there.
         let every = if parts.is_some() { vec![false; calculated.len()] } else { order.on_every_row() };
@@ -311,6 +313,10 @@ impl<'a> Worked<'a> {
             };
             match made {
                 Ok(mut calc) => {
+                    // A part's table holds only the columns it needs: the whole table says it.
+                    if parts.is_none() {
+                        out.passed_over.extend(crate::calc_lookups::passed_over(table, calculated, c, lookup));
+                    }
                     let others = match parts {
                         None => out.other_rows(c, calculated, lookup),
                         Some((p, whole)) => whole.other_rows(c, calculated, lookup).map(|s| s.for_parts(p.of.clone())),
@@ -415,6 +421,14 @@ impl<'a> Worked<'a> {
         })
     }
 
+    /// Whether a formula worked out names a column as one it reads on its row: handing the whole row to a lookup isn't.
+    pub(crate) fn reads_by_name(&self, name: &str) -> bool {
+        self.columns.iter().any(|c| {
+            let script = &c.calc.column.script;
+            zd_script::names_read(script).iter().any(|n| n == name) || row_units::read_in_quotes(script, name)
+        })
+    }
+
     /// Whether a formula worked out reads what a scenario did.
     pub(crate) fn reads_a_run(&self) -> bool {
         self.columns.iter().any(|c| !zd_core::scenarios_in(&c.calc.column.script).is_empty())
@@ -507,7 +521,7 @@ impl<'a> Worked<'a> {
     /// on and the first of them; and the scenarios read that haven't run, or ran before the table changed.
     pub fn notes(&self) -> Vec<String> {
         let stops = self.said.iter().map(|s| format!("{}: no value on {} row{}, {}", s.column, s.stopped, if s.stopped == 1 { "" } else { "s" }, s.first.as_deref().unwrap_or_default()));
-        self.refused.iter().map(|(name, why)| format!("{name}: {why}")).chain(stops).chain(self.of_runs.iter().cloned()).collect()
+        self.refused.iter().map(|(name, why)| format!("{name}: {why}")).chain(stops).chain(self.passed_over.iter().chain(&self.of_runs).cloned()).collect()
     }
 }
 
@@ -548,7 +562,8 @@ pub fn with_worked_out(table: &Table, wanted: &dyn Fn(&str) -> bool, lookup: Par
     if let Some(c) = table.calculated.iter().find(|c| asked(c) && worked.why_not(&c.name).is_some()) {
         return Err(format!("{}: {}", c.name, worked.why_not(&c.name).unwrap_or_default()));
     }
-    let said = worked.said.iter().map(|s| format!("{}: no value on {} row{}, first {}", s.column, s.stopped, if s.stopped == 1 { "" } else { "s" }, s.first.as_deref().unwrap_or_default())).collect();
+    let stops = worked.said.iter().map(|s| format!("{}: no value on {} row{}, first {}", s.column, s.stopped, if s.stopped == 1 { "" } else { "s" }, s.first.as_deref().unwrap_or_default()));
+    let said = stops.chain(worked.passed_over.iter().cloned()).collect();
     let mut values: Vec<TableColumn> = worked.columns.into_iter().map(|c| c.values).collect();
     let mut out = table.clone();
     // In the table's own order, those it reads only for others left as formulas.

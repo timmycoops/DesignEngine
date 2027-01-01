@@ -325,6 +325,10 @@ pub struct TableLevel {
     pub positions: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub fixed: bool,
+    /// Whether it's the seam level, what a block's rows stack under (decision 0159): marked so, or marked not. Unmarked,
+    /// its name says: see [`seam_among`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam: Option<bool>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -333,7 +337,13 @@ fn is_false(b: &bool) -> bool {
 
 impl TableLevel {
     pub fn new(name: &str) -> Self {
-        TableLevel { name: name.to_string(), default: None, positions: Vec::new(), fixed: false }
+        TableLevel { name: name.to_string(), default: None, positions: Vec::new(), fixed: false, seam: None }
+    }
+
+    /// The level marked as the seam, whatever it's called.
+    pub fn as_seam(mut self) -> Self {
+        self.seam = Some(true);
+        self
     }
 
     /// The level with this default word; none or a blank one is no default.
@@ -344,7 +354,7 @@ impl TableLevel {
 
     /// A Fixed level with these positions, in order.
     pub fn fixed(name: &str, positions: &[&str]) -> Self {
-        TableLevel { name: name.to_string(), default: None, positions: positions.iter().map(|p| p.to_string()).collect(), fixed: true }
+        TableLevel { name: name.to_string(), default: None, positions: positions.iter().map(|p| p.to_string()).collect(), fixed: true, seam: None }
     }
 }
 
@@ -721,8 +731,8 @@ pub struct SeamsWrong {
     pub solids: Option<(u32, usize)>,
 }
 
-/// Whether a level is the seam one: what columns stack under. The one test of it, for a table's levels and a
-/// dataflow's (decision 0129, workstream 3): a level named seam or horizon, in any case.
+/// Whether a level's name says it's the seam one, what columns stack under: seam or horizon, in any case. All a
+/// dataflow's levels have to say so. A table's may be marked instead: ask the table, [`Table::seam_level`].
 pub fn is_seam_level(level: &str) -> bool {
     level.eq_ignore_ascii_case("seam") || level.eq_ignore_ascii_case("horizon")
 }
@@ -731,6 +741,12 @@ pub fn is_seam_level(level: &str) -> bool {
 /// but the last where none is the seam.
 pub fn levels_above_seam<S: AsRef<str>>(levels: &[S]) -> usize {
     levels.iter().position(|l| is_seam_level(l.as_ref())).unwrap_or(levels.len().saturating_sub(1))
+}
+
+/// Which of a table's levels is the seam (decision 0159): the one marked, else the first named seam or horizon that isn't
+/// marked as not it.
+pub fn seam_among(levels: &[TableLevel]) -> Option<usize> {
+    levels.iter().position(|l| l.seam == Some(true)).or_else(|| levels.iter().position(|l| l.seam.is_none() && is_seam_level(&l.name)))
 }
 
 /// The nodes next to one (decision 7), as rows of the table: above and below in its column, the next and the one before
@@ -781,6 +797,24 @@ impl Table {
     /// The table's levels, top down: its own list and nothing else (decision 1; decision 0129, workstream 3).
     pub fn level_names(&self) -> Vec<String> {
         self.levels.iter().map(|l| l.name.clone()).collect()
+    }
+
+    /// Which level is the seam, what a block's rows stack under ([`seam_among`]).
+    pub fn seam_level(&self) -> Option<usize> {
+        seam_among(&self.levels)
+    }
+
+    /// Whether a name is the seam level's. One that isn't any of the table's levels goes by its name alone.
+    pub fn is_seam(&self, level: &str) -> bool {
+        match self.levels.iter().position(|l| l.name.eq_ignore_ascii_case(level)) {
+            Some(i) => self.seam_level() == Some(i),
+            None => is_seam_level(level),
+        }
+    }
+
+    /// How many levels, top down, are above the seam: those that name a block. Every one but the last where none is it.
+    pub fn levels_above_seam(&self) -> usize {
+        self.seam_level().unwrap_or(self.levels.len().saturating_sub(1))
     }
 
     /// Each level's default word, for the levels that have one (level, word).
@@ -858,7 +892,7 @@ impl Table {
             let at: HashMap<&str, usize> = p.iter().enumerate().map(|(i, w)| (w.as_str(), i)).collect();
             let place = |w: &str| at.get(w).copied().unwrap_or(usize::MAX);
             words.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| natural(a, b)));
-        } else if !is_seam_level(level) {
+        } else if !self.is_seam(level) {
             words.sort_by(|a, b| self.level_order(level, a, b));
         }
         words.sort_by_key(|w| w.is_empty());
@@ -883,7 +917,7 @@ impl Table {
             let Some(words) = self.words_at(&level) else { continue };
             let word = |r: usize| words[r].as_deref().unwrap_or("");
             let mut keys: Vec<u32> = Vec::with_capacity(n);
-            if self.positions(&level).is_none() && is_seam_level(&level) {
+            if self.positions(&level).is_none() && self.is_seam(&level) {
                 // As first met under each group, for a seam the table keeps no order of.
                 let mut met: HashMap<(u32, &str), u32> = HashMap::new();
                 for (r, &g) in group.iter().enumerate() {
@@ -926,7 +960,7 @@ impl Table {
     /// added to (decision 0119): its words off the list are [`Table::off_lists`].
     pub fn sync_levels(&mut self) -> Vec<(String, String)> {
         let mut added = Vec::new();
-        let words = self.level_words();
+        let (words, seam) = (self.level_words(), self.seam_level());
         for (i, level) in self.levels.iter_mut().enumerate() {
             if level.fixed {
                 continue;
@@ -937,7 +971,7 @@ impl Table {
                     seen.push(w.clone());
                 }
             }
-            if is_seam_level(&level.name) && !seen.is_empty() {
+            if seam == Some(i) && !seen.is_empty() {
                 let order = seams_down_the_blocks(&level.positions, &seams_by_block(&words, i));
                 added.extend(order.iter().filter(|w| seen.contains(w)).map(|w| (level.name.clone(), w.clone())));
                 level.positions = order;
@@ -950,15 +984,13 @@ impl Table {
         added
     }
 
-    /// Each seam level's words as the blocks have them, top down, whatever its list says: what Levels… puts it in as the
+    /// The seam level's words as the blocks have them, top down, whatever its list says: what Levels… puts it in as the
     /// data brings them. `heights` is each row's solids' top and floor, and goes first; where they don't say, or there are
     /// none, the order each block's rows are in. Empty for any other level.
     pub fn seams_as_the_blocks_have_them(&self, heights: &[Option<[f64; 2]>]) -> Vec<Vec<String>> {
-        if !self.levels.iter().any(|l| is_seam_level(&l.name)) {
-            return vec![Vec::new(); self.levels.len()];
-        }
+        let Some(seam) = self.seam_level() else { return vec![Vec::new(); self.levels.len()] };
         let words = self.level_words();
-        self.levels.iter().enumerate().map(|(i, l)| if is_seam_level(&l.name) { seams_down(&[], &seams_by_block(&words, i), &SeamsOver::of(&words, i, heights)) } else { Vec::new() }).collect()
+        (0..self.levels.len()).map(|i| if i == seam { seams_down(&[], &seams_by_block(&words, i), &SeamsOver::of(&words, i, heights)) } else { Vec::new() }).collect()
     }
 
     /// Two seams of the table's seam level listed the wrong way round. Its solids say so whoever made the list: `heights`
@@ -966,7 +998,7 @@ impl Table {
     /// the order its words were first met in, how every one was made before 30 December 2026: one a planner has put in any
     /// other order is theirs. A pair is said only where [`Table::seams_as_the_blocks_have_them`] puts it right.
     pub fn seams_out_of_order(&self, heights: &[Option<[f64; 2]>]) -> Option<SeamsWrong> {
-        let i = self.levels.iter().position(|l| is_seam_level(&l.name) && l.positions.len() > 1)?;
+        let i = self.seam_level().filter(|&i| self.levels[i].positions.len() > 1)?;
         let (words, list) = (self.level_words(), &self.levels[i].positions);
         let solids = SeamsOver::of(&words, i, heights);
         let blocks = seams_by_block(&words, i);
@@ -1075,14 +1107,40 @@ impl Table {
                 return Err(format!("the level {}'s position {w} is listed twice", levels[i].name));
             }
         }
+        let seams: Vec<&str> = levels.iter().filter(|l| l.seam == Some(true)).map(|l| l.name.as_str()).collect();
+        if seams.len() > 1 {
+            return Err(format!("{} are each marked as the seam: a table has one seam level", seams.join(" and ")));
+        }
+        // A mark is kept only where it says what the names don't: one not the seam, of a name that says it is and with no
+        // other marked; one the seam, where its name alone wouldn't make it so.
+        let any = !seams.is_empty();
+        levels.iter_mut().filter(|l| l.seam == Some(false) && (any || !is_seam_level(&l.name))).for_each(|l| l.seam = None);
+        if let Some(i) = levels.iter().position(|l| l.seam == Some(true)) {
+            levels[i].seam = None;
+            if seam_among(&levels) != Some(i) {
+                levels[i].seam = Some(true);
+            }
+        }
         let rows = self.rows();
         let mut next = self.clone();
         for name in &made {
             next.columns.push(TableColumn { kind: ColumnKind::Source, ..TableColumn::text(name, vec![None; rows]) });
         }
         next.levels = levels;
+        // A level only now the seam, its list as its words sort: nobody ordered it, so its blocks do.
+        let was = self.seam_level().map(|i| self.levels[i].name.as_str());
+        let newly = |l: &TableLevel| was != Some(l.name.as_str()) && self.levels.iter().any(|k| k.name == l.name);
+        let unordered = |l: &TableLevel| !l.fixed && l.positions.is_sorted_by(|a, b| natural(a, b) != Ordering::Greater);
+        let sorted = next.seam_level().map(|i| &mut next.levels[i]).filter(|l| newly(l) && unordered(l)).map(|l| (l.name.clone(), std::mem::take(&mut l.positions)));
         next.check_nodes()?;
-        let added = next.sync_levels();
+        let mut added = next.sync_levels();
+        if let Some((level, had)) = sorted {
+            added.retain(|(l, w)| *l != level || !had.contains(w));
+            // A word no row holds stays on the list, at the end.
+            let list = &mut next.levels.iter_mut().find(|l| l.name == level).expect("just set").positions;
+            let gone: Vec<String> = had.into_iter().filter(|w| !list.contains(w)).collect();
+            list.extend(gone);
+        }
         *self = next;
         Ok(LevelsSet { added, made })
     }
@@ -1155,7 +1213,7 @@ impl Table {
         if names.is_empty() || rows == 0 {
             return out;
         }
-        let seam = names.iter().position(|l| is_seam_level(l));
+        let seam = self.seam_level();
         let along = match seam {
             Some(0) => None,
             Some(s) => Some(s - 1),
@@ -1339,7 +1397,7 @@ pub fn total(table: &Table, field: &str, rule: &FieldRule, values: &[Option<f64>
 /// level but the last where the table has no seam level.
 fn blocks_of(table: &Table, rows: &[usize]) -> Vec<String> {
     let levels = table.level_names();
-    let upper = levels_above_seam(&levels);
+    let upper = table.levels_above_seam();
     let words: Vec<&Vec<Option<String>>> = levels[..upper]
         .iter()
         .chain(std::iter::once(&"case".to_string()))
@@ -1550,7 +1608,7 @@ mod tests {
                 // In no folder there are no areas beside it.
                 TableColumn::adding("dip", "deg", FieldRule::block_by_area(), n(&[4.0, 4.0, 4.0, 8.0])),
             ],
-            levels: ["strip", "block", "seam", "bench"].iter().map(|l| TableLevel { name: l.to_string(), default: None, positions: Vec::new(), fixed: false }).collect(),
+            levels: ["strip", "block", "seam", "bench"].iter().map(|l| TableLevel::new(l)).collect(),
             ..Default::default()
         }
     }
@@ -1588,6 +1646,36 @@ mod tests {
         let c = two.column("ROM\\Coal\\thickness").unwrap();
         let ColumnValues::Number(v) = &c.values else { panic!() };
         assert_eq!(total(&two, "ROM\\Coal\\thickness", c.rule.as_ref().unwrap(), v, &[0, 1]), Some(2.5), "(3 x 1,000 + 2 x 1,000) / 2,000");
+    }
+
+    /// The seam marked whatever it's called (decision 0159), with [`by_block`]'s own answers, and only as it needs to be.
+    #[test]
+    fn a_level_marked_as_the_seam_is_it_whatever_its_called() {
+        let levels = |marks: [Option<bool>; 4]| -> Vec<TableLevel> { ["pit", "Seam", "Horizon", "Ply"].iter().zip(marks).map(|(n, seam)| TableLevel { seam, ..TableLevel::new(n) }).collect() };
+        assert_eq!(seam_among(&levels([None; 4])), Some(1), "by name");
+        assert_eq!(seam_among(&levels([None, None, None, Some(true)])), Some(3), "a mark before a name");
+        assert_eq!(seam_among(&levels([None, Some(false), None, None])), Some(2), "one marked not the seam isn't it");
+        assert_eq!(seam_among(&levels([None, Some(false), Some(false), None])), None);
+        let mut t = by_block();
+        t.columns[3].name = "Ply".into();
+        t.levels[2] = TableLevel::new("Ply");
+        assert_eq!((t.seam_level(), t.is_seam("Ply")), (None, false));
+        // Marked beside the bench level below it, a block is the levels above it again.
+        let mut next = t.levels.clone();
+        next[2].seam = Some(true);
+        t.set_levels(next).unwrap();
+        assert_eq!((t.seam_level(), t.levels_above_seam(), t.is_seam("ply")), (Some(2), 2, true));
+        assert_eq!(total_of(&t, "ROM\\Coal\\thickness", &[0, 1, 2]), Some(6.5));
+        // A mark the names say already isn't kept, and two are refused.
+        let mut all = vec![TableLevel::new("strip"), TableLevel::new("block"), TableLevel::new("seam").as_seam(), TableLevel::new("bench")];
+        let mut u = by_block();
+        u.set_levels(all.clone()).unwrap();
+        assert!(u.levels.iter().all(|l| l.seam.is_none()));
+        all[1].seam = Some(true);
+        assert_eq!(u.set_levels(all).unwrap_err(), "block and seam are each marked as the seam: a table has one seam level");
+        // What an older file holds reads as it did.
+        assert_eq!(serde_json::from_value::<TableLevel>(serde_json::json!({ "name": "Ply" })).unwrap(), TableLevel::new("Ply"));
+        assert_eq!(serde_json::to_value(TableLevel::new("Ply").as_seam()).unwrap(), serde_json::json!({ "name": "Ply", "seam": true }));
     }
 
     /// One seam test (decision 0129, workstream 3): a level named seam or horizon, in any case, is the seam, so a
@@ -1905,7 +1993,7 @@ mod tests {
         assert_eq!(made.level_names(), ["pit", "strip", "block", "seam", "Bench"], "Strip takes the column strip, keeping its name");
         assert!(matches!(&made.column("Bench").unwrap().values, ColumnValues::Text(v) if v.len() == t.rows() && v.iter().all(Option::is_none)));
         assert!(t.set_levels(vec![TableLevel::new("strip"), TableLevel::new("strip")]).unwrap_err().contains("twice"));
-        let twice = TableLevel { name: "strip".into(), default: None, positions: vec!["3".into(), "3".into()], fixed: false };
+        let twice = TableLevel { name: "strip".into(), default: None, positions: vec!["3".into(), "3".into()], fixed: false, seam: None };
         assert!(t.set_levels(vec![twice]).unwrap_err().contains("listed twice"));
     }
 

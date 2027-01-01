@@ -64,7 +64,7 @@ pub fn schedule_groups(project: &Project, id: ObjectId) -> Result<ScheduleGroups
     let table_named = |id: Option<ObjectId>| id.and_then(|id| project.object(id)).and_then(|o| if let Body::Table(t) = &o.body { Some((o.clone(), t.clone())) } else { None });
     let (table_object, table) = table_named(s.table).ok_or_else(|| format!("{} has no table picked", o.name))?;
     let levels = table.level_names();
-    let (strip, block) = zd_sched::tasks::strip_and_block(&levels)?;
+    let (strip, block) = zd_sched::tasks::strip_and_block(&table)?;
     let words = table.level_words();
     let rows = table.rows();
 
@@ -276,7 +276,7 @@ impl Command for PutInGroup {
         if levels.iter().any(|l| l.eq_ignore_ascii_case(grouping)) {
             return Err(CommandError::Invalid(format!("{grouping} is a level of {}: name the grouping something else", table_o.name)));
         }
-        let (strip, block) = zd_sched::tasks::strip_and_block(&levels).map_err(CommandError::Invalid)?;
+        let (strip, block) = zd_sched::tasks::strip_and_block(table).map_err(CommandError::Invalid)?;
         let written = if p.leaves.is_empty() { zd_sched::paths::blocks_in_words(table, &levels, strip, block, &p.blocks) } else { zd_sched::paths::leaves_in_words(table, &levels, strip, block, &p.leaves) };
         let ranges = written.map_err(|e| CommandError::Invalid(format!("{}: {e}", table_o.name)))?;
 

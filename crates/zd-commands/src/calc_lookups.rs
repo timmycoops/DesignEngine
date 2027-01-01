@@ -75,6 +75,28 @@ fn table_named(project: &Project, name: &str) -> Result<ObjectId, String> {
     }
 }
 
+/// What's said of a parameter table a formula matches to its whole row, its own or one it looks up, that has rows for
+/// something the row hasn't got (decision 0159): losses by Seam on a table whose seams are its Ply. Those rows fit nothing,
+/// so the ones for any seam are read, which looks like an answer.
+pub(crate) fn passed_over(table: &Table, calculated: &[CalculatedColumn], column: &CalculatedColumn, lookup: ParameterLookup<'_>) -> Vec<String> {
+    let has = |key: &str| key.eq_ignore_ascii_case(zd_core::ranges::RANGE_KEY) || table.columns.iter().map(|c| &c.name).chain(calculated.iter().map(|c| &c.name)).any(|n| n.eq_ignore_ascii_case(key));
+    let by_row = zd_core::looked_up_by_row(&crate::calc_order::with_loaded(column, lookup));
+    let looked = by_row.iter().filter_map(|(name, given)| column.lookup_names.iter().position(|n| n == name).map(|i| (column.lookups[i], given.as_slice())));
+    let mut out: Vec<String> = Vec::new();
+    for (id, given) in column.parameters.iter().map(|&id| (id, &[][..])).chain(looked) {
+        let Some(object) = lookup.held(id) else { continue };
+        let Body::ParameterTable(t) = &object.body else { continue };
+        let missing = t.filters.iter().filter(|f| !has(f) && !given.iter().any(|g| g.eq_ignore_ascii_case(f)) && t.rows.iter().any(|r| r.when.keys().any(|k| k.eq_ignore_ascii_case(f))));
+        for f in missing {
+            let said = format!("{}: {} has rows for a {f} and this table has no {f} column, so they're passed over and only its rows for any {f} are read", column.name, object.name);
+            if !out.contains(&said) {
+                out.push(said);
+            }
+        }
+    }
+    out
+}
+
 /// A reader of the project part way through a looked up table: which table's columns are being worked out, and the
 /// columns of other tables being worked out round them, so tables that look each other up are refused, not gone round.
 struct Within<'a> {

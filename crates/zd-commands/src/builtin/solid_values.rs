@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use chrono::{Duration, NaiveDate};
 use zd_core::leaves::is_waste;
-use zd_core::table_model::{levels_above_seam, natural};
+use zd_core::table_model::natural;
 use zd_core::{AttrValue, Body, ColourBy, ColumnValues, MEASURES, Material, Object, ObjectId, Project, ReadAs, Rgb, RunField, Schedule, Table, attribute_ci, attribute_word, measure};
 use zd_sched::Timeline;
 use zd_sched::dumps::{DUMP_ROW, LOOSE, STOOD};
@@ -386,8 +386,8 @@ impl<'a> Solids<'a> {
 fn blocks_of(t: &Table) -> (Vec<u32>, usize) {
     let names = t.level_names();
     let above = match names.last() {
-        Some(last) if levels_above_seam(&names) + 1 == names.len() && last.eq_ignore_ascii_case("block") => names.len(),
-        _ => levels_above_seam(&names),
+        Some(last) if t.levels_above_seam() + 1 == names.len() && last.eq_ignore_ascii_case("block") => names.len(),
+        _ => t.levels_above_seam(),
     };
     let by = t.level_words();
     let mut met: HashMap<String, u32> = HashMap::new();

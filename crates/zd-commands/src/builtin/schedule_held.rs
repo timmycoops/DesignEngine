@@ -435,7 +435,7 @@ fn words_by_row(t: &Table) -> Vec<Vec<String>> {
 /// Each row of a table's solids' top and floor, worked out there and then: [`SetupCache::heights`] with nothing kept, for a
 /// table not on a schedule. None worked out where the table has no seams to put in order.
 pub(crate) fn heights_of(project: &Project, table_object: &Object, t: &Table) -> Vec<Option<[f64; 2]>> {
-    if !t.levels.iter().any(|l| zd_core::table_model::is_seam_level(&l.name)) {
+    if t.seam_level().is_none() {
         return Vec::new();
     }
     tops_and_floors(&solid_leaves_of(project, table_object, t, &t.level_names(), &words_by_row(t)), t.rows())
@@ -816,7 +816,7 @@ impl SetupCache {
         let [dug, tipped] = self.pit_and_dumps(project, table_object, &parts.table, dumps);
         let (table, dug) = if of_dumps { (dumps?.1, tipped) } else { (&parts.table, dug) };
         let levels = table.level_names();
-        let at = if of_dumps { levels.len().checked_sub(3).map(|k| (k, k + 1)) } else { zd_sched::tasks::strip_and_block(&levels).ok() };
+        let at = if of_dumps { levels.len().checked_sub(3).map(|k| (k, k + 1)) } else { zd_sched::tasks::strip_and_block(table).ok() };
         let middle: Vec<Option<[f64; 2]>> = middles(&dug, table.rows(), false).into_iter().map(|m| m.map(|m| [m[0], m[1]])).collect();
         let (heights, mut of_leaf) = (tops_and_floors(&dug, table.rows()), vec![Vec::new(); table.rows()]);
         for s in &dug {

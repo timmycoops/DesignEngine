@@ -37,9 +37,9 @@ export interface Draft {
  * A new chart, drawn at once (0149): bars of ROM coal tonnes, or its first field that adds up, along the strips and stacked by
  * seam where the table has them below the node picked; with no levels given, along its first column of words.
  */
-export function newDraft(lists: Pick<AnalyseLists, 'fields' | 'words'>, levels: string[] = [], node: string[] = []): Draft {
+export function newDraft(lists: Pick<AnalyseLists, 'fields' | 'words'>, levels: string[] = [], node: string[] = [], seam: string | null = null): Draft {
   const field = pivotField(lists.fields);
-  const { down, across } = levels.length > 0 ? pivotLevels(levels, node) : { down: '', across: lists.words[0] ?? '' };
+  const { down, across } = levels.length > 0 ? pivotLevels(levels, node, seam) : { down: '', across: lists.words[0] ?? '' };
   return { name: '', kind: 'bars', fields: field ? [field] : [], along: across || down, period: null, by: across ? down : '', step: '', countRows: false, when: {} };
 }
 

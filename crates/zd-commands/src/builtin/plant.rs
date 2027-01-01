@@ -296,7 +296,7 @@ impl Session {
                 return Err(refused(format!("{} has no column of numbers {column}, {what} in air-dried tonnes: run the table if it hasn't been, or pick the column", object.name)));
             }
         }
-        let seam = t.level_names().into_iter().find(|l| zd_core::table_model::is_seam_level(l));
+        let seam = t.seam_level().map(|k| t.levels[k].name.clone());
         let set = set.clone();
 
         let taken: Vec<String> = self.project().objects().map(|o| o.name.to_lowercase()).collect();

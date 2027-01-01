@@ -33,7 +33,12 @@ fn table(s: &Session, id: ObjectId) -> Table {
 
 /// A scenario on a table with EX1 on its waste and LD1 on its coal, run.
 fn scenario(s: &mut Session, name: &str, t: ObjectId, from: &str, waste: f64, coal: f64) -> ObjectId {
-    let processes = import(s, &format!("{name} processes"), &format!("process,field,order,digs\nWaste dig,{WASTE},1,yes\nCoal dig,{COAL},2,yes\n"));
+    digging(s, name, t, from, [(WASTE, waste), (COAL, coal)])
+}
+
+/// As [`scenario`], on the fields given and at their rates.
+fn digging(s: &mut Session, name: &str, t: ObjectId, from: &str, [(waste_field, waste), (coal_field, coal)]: [(&str, f64); 2]) -> ObjectId {
+    let processes = import(s, &format!("{name} processes"), &format!("process,field,order,digs\nWaste dig,{waste_field},1,yes\nCoal dig,{coal_field},2,yes\n"));
     let calendars = import(s, &format!("{name} calendars"), &format!("calendar,from,hours\nSite,{from},24\n"));
     let equipment = import(s, &format!("{name} equipment"), "unit,calendar\nEX1,Site\nLD1,Site\n");
     let rates = import(s, &format!("{name} rates"), &format!("unit,process,rate\nEX1,Waste dig,{waste}\nLD1,Coal dig,{coal}\n"));
@@ -136,6 +141,23 @@ fn a_field_no_process_digs_goes_by_the_hours_worked_till_the_planner_says_which(
     s.run("schedule.set", json!({ "schedule": lom, "parts": { "fields": fields } })).unwrap_or_else(|e| panic!("{e}"));
     let g = by_month(&s, t, "LOM", &[], &[], &["diesel"]);
     assert_eq!((rows(&g), g.said.len()), (vec![row("All", &[400.0]), row("2027-01", &[240.0]), row("2027-02", &[160.0])], 0));
+}
+
+/// Each process digs a formula, ROM coal through another: 90% of the coal, at 450 t/h, so the same hours as LOM. The in situ
+/// coal goes with the ROM coal and the waste with the dirt (decision 0159), by hand as LOM's own months.
+#[test]
+fn what_a_dug_formula_reads_goes_with_what_digs_it() {
+    let (mut s, t) = mine();
+    s.run("table.fields", json!({ "table": t, "fields": [{ "name": "diesel", "rule": { "by": "sum" } }] })).unwrap();
+    put(&mut s, t, "kept", "row.coal + row.diesel * 0", "sum");
+    put(&mut s, t, "rom", "row.kept * 0.9", "sum");
+    put(&mut s, t, "dirt", "row.waste * 1.1 + row.diesel * 0", "sum");
+    digging(&mut s, "ROM", t, "2027-01-31", [("dirt", 1_100.0), ("rom", 450.0)]);
+    let g = by_month(&s, t, "ROM", &[], &[], &[WASTE, COAL, "rom", "diesel"]);
+    assert_eq!(rows(&g), [row("All", &[40_000.0, 20_000.0, 18_000.0, 400.0]), row("2027-01", &[24_000.0, 7_000.0, 6_300.0, 190.0]), row("2027-02", &[16_000.0, 13_000.0, 11_700.0, 210.0])]);
+    // Both formulas read the diesel, so nothing says which it goes with.
+    assert_eq!(g.said.len(), 1, "{:?}", g.said);
+    assert!(g.said[0].starts_with("diesel: shared over the months by the hours worked"), "{:?}", g.said);
 }
 
 /// A formula that isn't in proportion, $1,000 a leaf, counts the two leaves dug over the month's end twice: said.

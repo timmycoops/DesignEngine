@@ -112,7 +112,7 @@ fn levels_need_a_strip_and_a_block_above_the_seam() {
     t.levels.pop();
     let r = table_ready(&t, 0);
     assert!(r.ready, "{r:#?}");
-    assert_eq!(line(&r, ReadyLine::Levels).said, "pit › strip › block along each strip by name, in natural order (B2 before B10)");
+    assert_eq!(line(&r, ReadyLine::Levels).said, "pit › strip › block along each strip by name, in natural order (B2 before B10). No level is the seam, so nothing is dug down a stack: where one is, mark it on Levels…");
 }
 
 #[test]

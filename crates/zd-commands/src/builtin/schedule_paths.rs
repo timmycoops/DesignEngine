@@ -229,7 +229,7 @@ impl Command for AddToPath {
         let table_o = table_object(inputs, table_id)?;
         let Body::Table(table) = &table_o.body else { unreachable!("a table") };
         let levels = table.level_names();
-        let (strip, block) = zd_sched::tasks::strip_and_block(&levels).map_err(CommandError::Invalid)?;
+        let (strip, block) = zd_sched::tasks::strip_and_block(table).map_err(CommandError::Invalid)?;
         // One line: the range round the pick, the blocks inside it not picked left out (0131); rows of words where the
         // pick spans two words of a level above the strip.
         let one = zd_sched::paths::pick_as_line(table, &levels, strip, block, &p.blocks).map_err(|e| CommandError::Invalid(format!("{}: {e}", table_o.name)))?;
@@ -381,7 +381,7 @@ pub fn schedule_paths(held: &SetupCache, project: &Project, id: ObjectId) -> Res
     let mut view = PathsView::default();
     let where_of = |tasks: &[usize]| -> String {
         let levels = t.level_names();
-        let Ok((strip, block)) = zd_sched::tasks::strip_and_block(&levels) else { return String::new() };
+        let Ok((strip, block)) = zd_sched::tasks::strip_and_block(&t) else { return String::new() };
         let words = t.level_words();
         let mut blocks: Vec<Vec<String>> = Vec::new();
         let mut seen = std::collections::HashSet::new();

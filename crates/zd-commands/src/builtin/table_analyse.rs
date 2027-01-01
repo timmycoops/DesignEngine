@@ -18,8 +18,9 @@ fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<(&'a Object, &'a
     }
 }
 
+/// The table with its views, charts or checks changed: nothing a run reads, so a run on it isn't old for it (0159).
 fn revise(object: &Object, table: Table) -> Change {
-    Change::revise_body(object, Body::Table(Arc::new(table)))
+    Change::revise_body(object, Body::Table(Arc::new(table.reading_as(object))))
 }
 
 /// Whether the table holds a field of numbers by this name: a column of numbers or a calculated column.

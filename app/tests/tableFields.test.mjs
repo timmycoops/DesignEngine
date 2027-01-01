@@ -3,7 +3,7 @@
 // Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { besideName, benchPlace, fullName, moved, openingLine, ordered, ruleFor } from '../src/panels/tableFields.ts';
+import { besideName, benchPlace, fullName, moved, openingLine, ordered, ruleFor, seamAmong, withSeam } from '../src/panels/tableFields.ts';
 
 test('positions go in natural order, benches top down, seams in the model order with any it lacks after', () => {
   assert.deepEqual(ordered(['B10', 'B2', 'B1'], 'natural'), ['B1', 'B2', 'B10']);
@@ -40,4 +40,12 @@ test('what opening says of a table: its name and how many fields need a basis', 
   const line = 'Reserves Base: converted as the project opened (levels pit › strip kept on the table; 24 fields marked Source; a basis set on 199 fields; 18 fields need a basis set (Loss\\Roof\\tonnes and 17 more)); save to keep it';
   assert.deepEqual(openingLine(line), { table: 'Reserves Base', needs: 18 });
   assert.deepEqual(openingLine('Haul-back: converted as the project opened (levels strip kept on the table); save to keep it'), { table: 'Haul-back', needs: 0 });
+});
+
+test('the seam is the level marked, else the one named for it and not marked otherwise', () => {
+  const levels = [{ name: 'Strip' }, { name: 'Seam' }, { name: 'Ply' }];
+  assert.equal(seamAmong(levels), 1);
+  assert.equal(seamAmong([{ name: 'Strip' }, { name: 'Ply' }]), -1);
+  assert.equal(seamAmong(withSeam(levels, 2)), 2, 'a mark before a name');
+  assert.equal(seamAmong(withSeam(levels, -1)), -1, 'none, though one is named Seam');
 });

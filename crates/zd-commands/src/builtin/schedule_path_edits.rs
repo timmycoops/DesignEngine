@@ -291,7 +291,7 @@ impl Command for SplitPathLine {
         let table = lines.table;
         let row = lines.path_row(r)?;
         let levels = table.level_names();
-        let (strip, block) = zd_sched::tasks::strip_and_block(&levels).map_err(CommandError::Invalid)?;
+        let (strip, block) = zd_sched::tasks::strip_and_block(table).map_err(CommandError::Invalid)?;
         let words = table.level_words();
         let keep = zd_sched::paths::row_keeps(table, &row);
         let by_place: BTreeSet<usize> = zd_core::leaves::rows_fitting(table, &row.when).into_iter().collect();

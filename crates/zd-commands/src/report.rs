@@ -645,8 +645,8 @@ pub fn reserves_figures(name: &str, table: &Table) -> ReservesFigures {
             _ => None,
         })
     };
-    // The table's seam level, by the one test of it (decision 0129, workstream 3): `seam` where it keeps no levels.
-    let seam_level = table.level_names().into_iter().find(|l| zd_core::table_model::is_seam_level(l)).unwrap_or_else(|| "seam".to_string());
+    // The table's seam level: `seam` where it keeps no levels.
+    let seam_level = table.seam_level().map_or_else(|| "seam".to_string(), |k| table.levels[k].name.clone());
     let seam = level(&seam_level).unwrap_or_else(|| vec![String::new(); rows]);
     let bench = level("bench");
     let numbers: BTreeMap<&str, &Vec<Option<f64>>> = table

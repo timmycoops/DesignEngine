@@ -18,6 +18,17 @@ export function benchPlace(n: string): [number, number] {
 }
 
 export const isSeamLevel = (name: string) => /^(seam|horizon)$/i.test(name);
+/** Which of a table's levels is the seam: the one marked so, else the first named for it and not marked otherwise; -1 for none (decision 0159). */
+export function seamAmong(levels: readonly { name: string; seam?: boolean }[]): number {
+  const marked = levels.findIndex((l) => l.seam === true);
+  return marked >= 0 ? marked : levels.findIndex((l) => l.seam === undefined && isSeamLevel(l.name));
+}
+
+/** The levels with this one the seam, or with -1 none; the engine keeps only a mark the names don't already say. */
+export function withSeam<T extends { name: string; seam?: boolean }>(levels: readonly T[], at: number): T[] {
+  return levels.map((l, i) => ({ ...l, seam: i === at }));
+}
+
 export const isBenchLevel = (name: string) => /^bench$/i.test(name);
 
 /** Moves the item at `from` to `to` in a copy. */

@@ -29,7 +29,7 @@ pub(crate) fn worked_read(table: &Table, calculated: &[CalculatedColumn], at: us
 }
 
 /// A formula's source and that of the scripts it loads, which may read what it names.
-fn with_loaded(c: &CalculatedColumn, lookup: ParameterLookup<'_>) -> String {
+pub(crate) fn with_loaded(c: &CalculatedColumn, lookup: ParameterLookup<'_>) -> String {
     let loaded = crate::builtin::libraries_of(&|id| lookup.held(id), &c.scripts).unwrap_or_default();
     loaded.iter().fold(c.script.clone(), |all, (_, source)| all + "\n" + source)
 }

@@ -4,7 +4,8 @@
 //! block's own, and the formulas are worked out again on each part, so a month is added up as any other group is.
 //!
 //! Which digging a column is shared out by: the processes that dig that field; else the one the scenario's Reporting
-//! fields carry it with; else the hours every digging process worked on the block. The app never guesses which.
+//! fields carry it with; else the one that digs a formula worked out from it, so the in situ coal behind a dug ROM coal goes
+//! with the coal (decision 0159); else the hours every digging process worked on the block. The app never guesses which.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -39,6 +40,8 @@ pub(crate) struct Periods<'a> {
     processes: Vec<Process>,
     /// The process the scenario's Reporting fields carry a field with, both in lower case.
     carried: Vec<(String, String)>,
+    /// The columns read by a field that's a formula, and the processes digging that field, which dig them with it.
+    read_by: Vec<(String, u32)>,
     on: OnRows,
     pub said: Option<String>,
 }
@@ -171,7 +174,8 @@ impl<'a> Periods<'a> {
         let carried = crate::builtin::report_fields(project, scenario_id).unwrap_or_default().into_iter().map(|f| (f.field.trim().to_lowercase(), f.process.trim().to_lowercase())).collect();
         let taken = |n: &str| table.columns.iter().map(|c| &c.name).chain(table.calculated.iter().map(|c| &c.name)).any(|c| c.eq_ignore_ascii_case(n));
         let column = if taken(title) { format!("{title} dug") } else { title.to_string() };
-        Ok(Periods { whole: table, scenario: scenario_id, name, plural, column, labels, split: Arc::new(split), tasks, processes, carried, on, said })
+        let read_by = if own { Vec::new() } else { read_by_dug(table, &processes, lookup) };
+        Ok(Periods { whole: table, scenario: scenario_id, name, plural, column, labels, split: Arc::new(split), tasks, processes, carried, read_by, on, said })
     }
 
     fn label(&self, period: u32) -> &str {
@@ -188,7 +192,7 @@ impl<'a> Periods<'a> {
     }
 
     /// What shares a column out: the digging processes of that field, or any of it where none digs it; else the process
-    /// its Reporting field names.
+    /// its Reporting field names; else the one that digs a formula that reads it, where that's only one.
     fn shared_by(&self, column: &str) -> By {
         if matches!(self.on, OnRows::Each) {
             return By::Hours;
@@ -197,7 +201,13 @@ impl<'a> Periods<'a> {
         let of = |digs: bool| all().filter(|(_, p)| (p.digs || !digs) && !p.field.is_empty() && same_name(&p.field, column)).map(|(k, _)| k).collect::<Vec<_>>();
         let named = |process: &str| all().filter(|(_, p)| same_name(&p.name, process)).map(|(k, _)| k).collect::<Vec<_>>();
         let carried = || self.carried.iter().find(|(f, _)| same_name(f, column)).map(|(_, p)| named(p)).unwrap_or_default();
-        let by = [of(true), of(false), carried()].into_iter().find(|s| !s.is_empty());
+        let with_formula = || {
+            let mut by: Vec<u32> = self.read_by.iter().filter(|(f, _)| same_name(f, column)).map(|(_, k)| *k).collect();
+            by.sort_unstable();
+            by.dedup();
+            if by.len() == 1 { by } else { Vec::new() }
+        };
+        let by = [of(true), of(false), carried(), with_formula()].into_iter().find(|s| !s.is_empty());
         by.map_or(By::Hours, By::Dug)
     }
 
@@ -385,6 +395,19 @@ struct Dug {
     /// All of it in the one period.
     full: bool,
     in_doubt: bool,
+}
+
+/// Every column of values read by a digging process's field where that's a formula, through the formulas it reads too.
+fn read_by_dug(table: &Table, processes: &[Process], lookup: ParameterLookup<'_>) -> Vec<(String, u32)> {
+    let mut out = Vec::new();
+    for (k, p) in (0u32..).zip(processes).filter(|(_, p)| p.digs && !p.field.is_empty()) {
+        if table.columns.iter().any(|c| same_name(&c.name, &p.field)) || !table.calculated.iter().any(|c| same_name(&c.name, &p.field)) {
+            continue;
+        }
+        let worked = Worked::out(table, &|n| same_name(n, &p.field), &[], &|_| String::new(), lookup);
+        out.extend(table.columns.iter().filter(|c| worked.reads_by_name(&c.name)).map(|c| (c.name.clone(), k)));
+    }
+    out
 }
 
 /// How much of each process's field is at each place, a formula's worked out first.

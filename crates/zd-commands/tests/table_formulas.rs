@@ -16,7 +16,7 @@ use formula_pit::*;
 use serde_json::{Value, json};
 use zd_commands::table_calc::{bound, check, check_typed, trace, with_worked_out};
 use zd_commands::table_grid::{Cell, GridAsk, grid_with, rows_under};
-use zd_core::{CalculatedColumn, ColumnValues, FieldRule, Table, TableColumn, TableLevel, WeightBy};
+use zd_core::{Body, CalculatedColumn, ColumnValues, FieldRule, Table, TableColumn, TableLevel, WeightBy};
 
 /// A margin reads revenue and cost, which read other tables and a date: each block's, each strip's and the pit's.
 #[test]
@@ -284,5 +284,30 @@ fn timing_a_large_mine() {
             let want: f64 = (0..n).map(|i| (coal(i) * (price(i) - 30.0 - (i % 7) as f64) - waste(i) * 7.2) / 1_000.0).sum();
             near(number(&g.rows[0].cells[0]), want, "the mine's margin");
         }
+    }
+}
+
+/// Losses by seam read on a table whose seams are its Ply (decision 0159): U's 6% is for a Seam the rows haven't got, so each
+/// takes the 4% for any seam, and the column says so. By the table itself, by a lookup with the whole row and, given the seam
+/// by name, with nothing to say: 100 t of U and 200 t of L leave 96 + 192 = 288 t, and given it, 94 + 192 = 286 t.
+#[test]
+fn a_parameter_table_matched_on_a_column_the_table_hasnt_got_is_said() {
+    let mut s = session();
+    let plies = s.run("table.import", json!({ "name": "Plies", "csv": "Ply,coal (t)\nU,100\nL,200\n" })).unwrap().outputs[0].id;
+    let losses = s.run("parameters.save", json!({ "name": "Losses", "csv": "when Seam,loss (%)\nU,6\n,4\n" })).unwrap().outputs[0].id;
+    let mut put = |name: &str, script: &str, more: Value| {
+        let mut c = column(name, script, sum());
+        c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        s.run("table.calculate", json!({ "table": plies, "column": c })).unwrap_or_else(|e| panic!("{e}"));
+    };
+    put("looked", r#"row.coal * (1 - lookup("Losses", "loss", row) / 100)"#, json!({}));
+    put("own", "def formula(row, p):\n    row.own = row.coal * (1 - p.loss / 100)\n", json!({ "parameters": [losses] }));
+    put("given", r#"row.coal * (1 - lookup("Losses", "loss", row, Seam=row.Ply) / 100)"#, json!({}));
+    for (name, tonnes, said) in [("looked", 288.0, true), ("own", 288.0, true), ("given", 286.0, false)] {
+        let Body::Table(t) = &s.project().object(plies).unwrap().body else { panic!("a table") };
+        let g = grid_with(t, &GridAsk { columns: vec![name.into()], ..Default::default() }, s.project()).unwrap();
+        near(number(&g.rows[0].cells[0]), tonnes, name);
+        let words = format!("{name}: Losses has rows for a Seam and this table has no Seam column, so they're passed over and only its rows for any Seam are read");
+        assert_eq!(g.said, if said { vec![words] } else { vec![] }, "{name}");
     }
 }

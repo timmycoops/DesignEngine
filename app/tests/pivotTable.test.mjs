@@ -7,13 +7,13 @@ import { pivotAskOf, pivotField, pivotLead, pivotLevels, pivotTsv } from '../src
 const LEVELS = ['pit', 'strip', 'block', 'seam', 'bench'];
 
 test('it opens on seams down and strips across, under any pick that leaves both open', () => {
-  assert.deepEqual(pivotLevels(LEVELS, []), { down: 'seam', across: 'strip' });
-  assert.deepEqual(pivotLevels(LEVELS, ['Pit', '3']), { down: 'seam', across: 'block' }, 'a strip picked: its blocks across');
+  assert.deepEqual(pivotLevels(LEVELS, [], 'seam'), { down: 'seam', across: 'strip' });
+  assert.deepEqual(pivotLevels(LEVELS, ['Pit', '3'], 'seam'), { down: 'seam', across: 'block' }, 'a strip picked: its blocks across');
   assert.deepEqual(pivotLevels(['pit', 'stage', 'bench'], []), { down: 'bench', across: 'pit' });
-  assert.deepEqual(pivotLevels(LEVELS, ['Pit', '3', 'B7', 'M']), { down: 'seam', across: 'strip' }, 'one level left open: from all the levels');
+  assert.deepEqual(pivotLevels(LEVELS, ['Pit', '3', 'B7', 'M'], 'seam'), { down: 'seam', across: 'strip' }, 'one level left open: from all the levels');
   // One seam test everywhere (decision 0129, workstream 3): a seam level is seam or horizon, in any case.
-  assert.deepEqual(pivotLevels(['strip', 'Seam', 'bench'], []), { down: 'Seam', across: 'strip' });
-  assert.deepEqual(pivotLevels(['strip', 'block', 'Horizon', 'bench'], []), { down: 'Horizon', across: 'strip' });
+  assert.deepEqual(pivotLevels(['strip', 'Seam', 'bench'], [], 'Seam'), { down: 'Seam', across: 'strip' });
+  assert.deepEqual(pivotLevels(['strip', 'block', 'Ply', 'bench'], [], 'Ply'), { down: 'Ply', across: 'strip' }, 'the seam whatever it is called');
 });
 
 test('the field it opens on: ROM coal tonnes, else the first that adds up, whatever a model calls it', () => {

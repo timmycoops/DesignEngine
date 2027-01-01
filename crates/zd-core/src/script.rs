@@ -85,6 +85,24 @@ fn calls_in(source: &str, function: &str) -> Vec<(String, String)> {
     out
 }
 
+/// The tables a script looks up by a whole row, `lookup("Losses", "loss", row)`, each with the keys it gives by name beside
+/// it: what the table is matched on is read off the row, whatever it's called (decision 0159).
+pub fn looked_up_by_row(source: &str) -> Vec<(String, Vec<String>)> {
+    let p = pieces(source).0;
+    let mut out = Vec::new();
+    for i in 0..p.len() {
+        let called = p[i] == Piece::Name("lookup".into()) && p.get(i + 1) == Some(&Piece::Other('(')) && !(i > 0 && p[i - 1] == Piece::Other('.'));
+        let Some(table) = p.get(i + 2).and_then(Piece::words).filter(|_| called) else { continue };
+        let args = arguments(&p, i + 1).0;
+        // After the table and the column, the row.
+        let row = args.iter().find(|(k, _)| *k == Some("record")).or_else(|| args.iter().filter(|(k, _)| k.is_none()).nth(2));
+        if row.is_some_and(|(_, a)| p[a.clone()] != [Piece::Name("None".into())]) {
+            out.push((table.to_string(), args.iter().filter_map(|(k, _)| k.map(String::from)).collect()));
+        }
+    }
+    out
+}
+
 /// What a script reads of other rows (the Build Plan's "Table calculations plan", TC2,
 /// `docs/decisions/0151-other-rows.md`), read off its source: a `rows(…)` call and what follows it, or a `.total(…)` and
 /// the like on rows held in a name.
@@ -771,5 +789,11 @@ mod tests {
         assert_eq!(columns_looked_up_in(source, "Yield"), ["ash", "yield"]);
         assert!(columns_looked_up_in(source, "Other").is_empty());
         assert_eq!(columns_looked_up_in("f = lambda c: lookup(\"Rates\", c)\n", "Rates"), ["*"]);
+    }
+
+    #[test]
+    fn a_table_looked_up_by_the_whole_row_says_the_keys_given_beside_it() {
+        let by = looked_up_by_row("def formula(row, p):\n    a = lookup(\"Losses\", \"loss\", row) + lookup(\"Costs\", \"rate\", What=\"Waste\")\n    b = lookup(\"Rates\", \"rate\", row, seam=row[\"Ply\"], on=max(row.day, 3)) # lookup(\"Not this\", \"x\", row)\n    c = lookup(\"None\", \"x\", None)\n");
+        assert_eq!(by, vec![("Losses".to_string(), vec![]), ("Rates".to_string(), vec!["seam".to_string(), "on".to_string()])]);
     }
 }
