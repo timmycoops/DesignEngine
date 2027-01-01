@@ -128,6 +128,8 @@ fn a_fixed_list_is_the_record_and_rows_off_it_are_said_never_added() {
     let record = s.run("table.input_levels", json!({ "table": id, "at": 0, "levels": { "Seam": "horizon" } })).unwrap();
     assert!(!record.messages[0].contains("off a fixed"), "every row on its lists: {:?}", record.messages);
     let t = table(&s, id);
+    let changes = zd_commands::builtin::take_in_changes(s.project(), s.log(), id, None).unwrap();
+    assert!(changes.same > 0 && changes.table_changed.is_empty() && changes.both.is_empty(), "what fills a level isn't an edit: {changes:?}");
     assert_eq!(t.rows(), 8);
     assert!(t.off_lists().is_empty());
     // Strip 4 and B3 have no rows yet: kept, empty nodes a schedule can name before the design reaches them.

@@ -31,6 +31,7 @@ fn main() {
             commands::level_positions,
             commands::library_items,
             commands::library_add_preview,
+            commands::template_reads,
             commands::library_save,
             commands::template_holds,
             commands::library_changes,

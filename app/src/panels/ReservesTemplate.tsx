@@ -1,91 +1,66 @@
-import { Check as Tick } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { type BuildView, type CaseHeadline, caseHeadlines, dataflowStarter, joinRuns, objectDetails, objectsAttributes, type RunStep, tableBuildView, tableSetupView, undoMark } from '@/bridge';
-import { Check, Disclosure, FilterInput, ok, PanelButton, refused, type Said, SaidLine, Select } from '@/design-system/kit';
+import { useEffect, useState } from 'react';
+import { type CaseHeadline, caseHeadlines, dataflowStarter, joinRuns, libraryKind, objectDetails, type RunStep, tableSetupView, undoMark } from '@/bridge';
+import { Check, ok, PanelButton, refused, type Said, SaidLine, Select } from '@/design-system/kit';
 import { cn } from 'cn';
-import type { Attributes, When } from '../filters';
 import { useWorkspace } from '@/workspace/context';
+import { fileName, useLibraryFile } from '@/workspace/libraryFile';
 import { setTableView } from '@/workspace/tablesSide';
-import { numbered } from './format';
 import { openSheet } from './tableLook';
-import { blocksFitting } from './newCase';
 import { STARTER_CHECK } from './checks';
 import { useTableChecks } from './ChecksView';
 import { runTableSteps } from './tableRun';
-import { answered, blocksOf, interrogates, plainRefusal, progressLines, type Recipe, solidsLayer, stripWords, type TemplateAnswers, whatHappens, whyNot } from './templateAsk';
+import { SiteTemplate } from './SiteTemplate';
+import { useLibraryItems } from './libraryItems';
+import { BlocksQuestion, ProgressLines, Question, useBlocksAsked } from './templateParts';
+import { answered, interrogates, plainRefusal, progressLines, type Recipe, type TemplateAnswers, whatHappens, whyNot } from './templateAsk';
 
 /**
- * Use a template… on a table's bar (decision 0117, decision 1; the Build a table plan's workstream 2c). One template so
- * far, Reserves: Make a table's questions (decision 0116) asked of the table open, which blocks (only where it has no
- * solids yet), which geology and how they're worked out. It adds the solids input, an Interrogate step and the reserves
- * dataflow, its own copy, then runs it if asked: one undo for all of it. What it will add is said before it does.
+ * Use a template… on a table's bar (decision 0117, decision 1; 0160): one list, Reserves and the templates the site has saved to
+ * its library. Each asks which blocks, which geology and what it needs of its own, and is added and run if asked, one undo for
+ * all of it. What it will add is said before it does.
  */
 export function UseTemplate({ table, onDone }: { table: { id: string; name: string }; onDone: (s: Said) => void }) {
+  const library = useLibraryFile();
+  const { items } = useLibraryItems();
+  const templates = items.filter((i) => libraryKind(i) === 'template');
+  const [picked, setPicked] = useState<string | null>(null);
+  const item = templates.find((t) => t.name === picked) ?? null;
   return (
     <div className="mx-2 mb-1.5 space-y-2 rounded border border-border p-2" data-slot="template">
       <div className="flex flex-wrap items-center gap-2">
         <span className="w-24 text-muted-foreground">Template</span>
-        <button type="button" aria-pressed className="flex flex-col gap-0.5 rounded-md border border-primary bg-selection px-2.5 py-1.5 text-left" data-slot="template-card" data-template="reserves">
-          <span className="font-semibold">Reserves</span>
-          <span className="text-xs text-muted-foreground">Tonnes and qualities for every block, seam and bench, from block solids</span>
-        </button>
-        <span className="text-xs text-muted-foreground">Fills in what the table hasn't got. Everything it adds is a step in its Dataflow sheet, changed or taken out there.</span>
+        <TemplateCard lit={!item} name="Reserves" template="reserves" words="Tonnes and qualities for every block, seam and bench, from block solids" onClick={() => setPicked(null)} />
+        {templates.map((t) => (
+          <TemplateCard key={t.name} lit={item?.name === t.name} name={t.name} template={`library:${t.name}`} words={t.note || `From ${fileName(library ?? '')}, revision ${t.revision}`} onClick={() => setPicked(t.name)} />
+        ))}
+        <span className="text-xs text-muted-foreground">Fills in what the table hasn't got. Everything it adds is the table's own, changed or taken out there.</span>
       </div>
-      <ReservesTemplate table={table} onDone={onDone} />
+      {item && library ? <SiteTemplate key={item.name} table={table} library={library} item={item} onDone={onDone} /> : <ReservesTemplate table={table} onDone={onDone} />}
     </div>
+  );
+}
+
+function TemplateCard({ lit, name, template, words, onClick }: { lit: boolean; name: string; template: string; words: string; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={lit} className={cn('flex max-w-72 flex-col gap-0.5 rounded-md border px-2.5 py-1.5 text-left hover:border-input', lit ? 'border-primary bg-selection' : 'border-border bg-card')} onClick={onClick} data-slot="template-card" data-template={template}>
+      <span className="font-semibold">{name}</span>
+      <span className="truncate text-xs text-muted-foreground" title={words}>
+        {words}
+      </span>
+    </button>
   );
 }
 
 function ReservesTemplate({ table, onDone }: { table: { id: string; name: string }; onDone: (s: Said) => void }) {
   const { summary, runRecord, undoTo } = useWorkspace();
   const objects = summary?.objects ?? [];
-  const changed = objects.map((o) => `${o.id}:${o.revision}`).join(',');
-  const [build, setBuild] = useState<BuildView | null>(null);
-  useEffect(() => {
-    let live = true;
-    void tableBuildView(table.id).then((b) => live && setBuild(b));
-    return () => {
-      live = false;
-    };
-  }, [table.id, changed]);
-
-  // What it has: its own solids (decision 0110), and its steps.
-  const ownLayer = objects.find((o) => o.id === table.id)?.own_layer ?? null;
-  const hasSolids = !!build?.inputs.some((i) => i.kind === 'solids');
-  const own = useMemo(() => (ownLayer ? objects.filter((o) => o.kind === 'solid' && o.layer === ownLayer) : []), [ownLayer, changed]);
+  const b = useBlocksAsked(table);
+  const { build, hasSolids, layers, layer, move, picked, blocks } = b;
   const hasReserves = !!build?.steps.some((s) => s.step.kind === 'reserves');
   const hasInterrogate = !!build?.steps.some((s) => s.step.kind === 'interrogate');
   // Its checks (0117, workstream 4b): the starter check is added unless it balances its blocks already or has the name.
   const { checks } = useTableChecks(table.id);
   const hasCheck = !!checks?.some((c) => c.check.kind === 'balances' || c.check.name.toLowerCase() === STARTER_CHECK.name.toLowerCase());
-
-  // 1 Which blocks? Asked only where it has no solids yet; a table's own layer is never offered.
-  const owned = new Set(objects.flatMap((o) => (o.kind === 'table' && o.own_layer ? [o.own_layer] : [])));
-  const layers = (summary?.layers ?? []).flatMap((l) => {
-    const n = objects.filter((o) => o.layer === l.id && o.kind === 'solid').length;
-    return n > 0 && !owned.has(l.id) ? [{ id: l.id, name: l.name, count: n }] : [];
-  });
-  const [layer, setLayer] = useState(() => [...layers].sort((a, b) => b.count - a.count)[0]?.id ?? '');
-  const [someOnly, setSomeOnly] = useState(false);
-  const [when, setWhen] = useState<When>({});
-  const [move, setMove] = useState(false);
-  const asked = useMemo(() => (hasSolids ? own : objects.filter((o) => o.kind === 'solid' && o.layer === layer)), [hasSolids, own, layer, changed]);
-  const askedKey = asked.map((s) => s.id).join(',');
-  const [attributes, setAttributes] = useState<Attributes[]>([]);
-  useEffect(() => {
-    let live = true;
-    void objectsAttributes(asked.map((s) => s.id)).then((a) => live && setAttributes(a as Attributes[]));
-    return () => {
-      live = false;
-    };
-  }, [askedKey]);
-  const fits = attributes.length === asked.length;
-  const picked = hasSolids ? asked.map((s) => s.id) : blocksFitting(asked, attributes, layer, someOnly ? when : {});
-  const pickedAttributes = useMemo(() => {
-    const byId = new Map(asked.map((s, i) => [s.id, attributes[i] ?? {}]));
-    return picked.map((id) => byId.get(id) ?? {});
-  }, [picked.join(','), attributes]);
-  const blocks = blocksOf(fits ? pickedAttributes : picked.map(() => ({})));
 
   // 2 Which geology?
   const models = objects.filter((o) => o.kind === 'seam_model');
@@ -187,50 +162,7 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
   return (
     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]" data-slot="template-reserves" data-adding={lines ? 'yes' : 'no'}>
       <div className="min-w-0 space-y-2">
-        <Question n={1} title="Which blocks?" why="The block solids to work out, as cut on Design." done={done[0]} current={!done[0]}>
-          {hasSolids ? (
-            <span data-slot="template-has-solids">Its own solids, on {ownLayer ? (summary?.layers.find((l) => l.id === ownLayer)?.name ?? solidsLayer(table.name)) : solidsLayer(table.name)}</span>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="w-24 text-muted-foreground">Blocks on</span>
-                <Select className="h-7 w-64" aria-label="The layer the blocks are on" value={layer} onChange={(e) => setLayer(e.target.value)} data-slot="template-layer">
-                  {layers.length === 0 && <option value="">No design layer has solids yet</option>}
-                  {layers.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name} ({numbered(l.count, 'solid')})
-                    </option>
-                  ))}
-                </Select>
-                <Select className="h-7 w-48" aria-label="Copy or move them" value={move ? 'move' : 'copy'} onChange={(e) => setMove(e.target.value === 'move')}>
-                  <option value="copy">copied, the design kept</option>
-                  <option value="move">moved off the design</option>
-                </Select>
-              </div>
-              <Disclosure open={someOnly} onToggle={() => setSomeOnly((s) => !s)} slot="template-some-only">
-                Only some of them…
-              </Disclosure>
-              {someOnly && <FilterInput className="w-72" rows={attributes} value={when} onChange={setWhen} label="Which of the blocks: a filter, none for all" />}
-            </>
-          )}
-          <div className="flex flex-wrap gap-1.5" data-slot="template-blocks">
-            {blocks.count === 0 ? (
-              <span className="text-warning">{why}</span>
-            ) : (
-              <>
-                <Fact>
-                  <b>{blocks.count.toLocaleString('en-AU')}</b> blocks
-                </Fact>
-                {(blocks.coal > 0 || blocks.waste > 0) && (
-                  <Fact>
-                    {blocks.coal.toLocaleString('en-AU')} coal · {blocks.waste.toLocaleString('en-AU')} waste
-                  </Fact>
-                )}
-                {blocks.strips.length > 0 && <Fact>{stripWords(blocks.strips)}</Fact>}
-              </>
-            )}
-          </div>
-        </Question>
+        <BlocksQuestion table={table} asked={b} why={why} done={done[0]} />
 
         <Question n={2} title="Which geology?" why="The seam model the blocks were cut from: it orders each column, and its grids give the coal's thickness, density and qualities." done={done[1]} current={done[0] && !done[1]}>
           <div className="flex flex-wrap items-center gap-2">
@@ -316,14 +248,7 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
             {whatHappens(answers)}
           </p>
           {lines ? (
-            <ul className="space-y-1" data-slot="template-progress">
-              {lines.map((l, i) => (
-                <li key={l} className={cn('flex items-center gap-1.5', i < at ? 'text-foreground' : 'text-muted-foreground')} data-done={i < at ? 'yes' : 'no'}>
-                  <span className={cn('grid size-3.5 place-items-center rounded-full border', i < at ? 'border-ok bg-ok text-primary-foreground' : i === at ? 'border-primary' : 'border-input')}>{i < at && <Tick className="size-2.5" />}</span>
-                  {l}
-                </li>
-              ))}
-            </ul>
+            <ProgressLines lines={lines} at={at} />
           ) : (
             <>
               <Check checked={run} onChange={setRun} label="Run it once its steps are added" slot="template-run">
@@ -344,22 +269,6 @@ function ReservesTemplate({ table, onDone }: { table: { id: string; name: string
   );
 }
 
-/** One of the questions: its number, lit while it's the one to answer and ticked once answered. */
-function Question({ n, title, why, done, current, children }: { n: number; title: string; why: string; done: boolean; current: boolean; children: React.ReactNode }) {
-  return (
-    <section className={cn('grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-2.5 rounded-md border bg-card px-3 py-2.5', current ? 'border-primary ring-2 ring-selection' : 'border-border')} data-slot="template-question" data-n={n} data-done={done ? 'yes' : 'no'} data-current={current ? 'yes' : 'no'}>
-      <span className={cn('mt-0.5 grid size-6 place-items-center rounded-full text-xs font-bold', done ? 'bg-ok text-primary-foreground' : current ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground')}>{done ? <Tick className="size-3.5" /> : n}</span>
-      <div className="min-w-0 space-y-1.5">
-        <div>
-          <div className="text-sm font-semibold">{title}</div>
-          <div className="text-muted-foreground">{why}</div>
-        </div>
-        {children}
-      </div>
-    </section>
-  );
-}
-
 /** A recipe to choose (0116, decision 4): its name and what it gives, lit when chosen. */
 function RecipeCard({ lit, title, words, onClick, slot }: { lit: boolean; title: string; words: string; onClick: () => void; slot: string }) {
   return (
@@ -368,10 +277,6 @@ function RecipeCard({ lit, title, words, onClick, slot }: { lit: boolean; title:
       <span className="text-xs text-muted-foreground">{words}</span>
     </button>
   );
-}
-
-function Fact({ children }: { children: React.ReactNode }) {
-  return <span className="rounded bg-muted px-1.5 py-0.5 tabular-nums">{children}</span>;
 }
 
 /** Every reserves table's headline figures, read again as tables come and go. */

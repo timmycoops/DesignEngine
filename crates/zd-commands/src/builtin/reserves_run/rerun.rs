@@ -110,7 +110,7 @@ pub(crate) fn levels_differ(table: &Table, dataflow: &Dataflow) -> Option<String
 
 /// A table without the rows its solids input gave (its `input` column says `solids`), and how many there were; a column
 /// from its inputs left with no value goes with them, so the run's own column of that name is taken as the run writes it.
-pub(super) fn without_solid_rows(t: &Table) -> (std::borrow::Cow<'_, Table>, usize) {
+pub(in crate::builtin) fn without_solid_rows(t: &Table) -> (std::borrow::Cow<'_, Table>, usize) {
     let solid = |r: usize| matches!(t.column(zd_core::INPUT_COLUMN).map(|c| &c.values), Some(zd_core::ColumnValues::Text(v)) if v[r].as_deref() == Some("solids"));
     let keep: Vec<usize> = (0..t.rows()).filter(|&r| !solid(r)).collect();
     let gone = t.rows() - keep.len();

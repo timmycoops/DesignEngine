@@ -358,7 +358,7 @@ def a_template_holds_formulas_and_goes_on_other_names(tmp):
     first = s.run("table.import", name="Pits", csv="pit,waste (bcm),coal (t)\nNorth,480000,96000\nSouth,240000,192000\n")["outputs"][0]["id"]
     s.run("table.calculate", table=first, column={"name": "sales", "unit": "$", "script": "row.coal * 100", "rule": {"by": "sum"}})
     s.run("table.calculate", table=first, column={"name": "ratio", "script": "row.waste / row.coal", "rule": {"by": "from_inputs"}, "measure": True})
-    assert s.template_holds(first) == {"holds": ["1 formula, 1 measure"], "left": []}, s.template_holds(first)
+    assert s.template_holds(first) == {"holds": ["the levels pit and 2 fields", "1 formula, 1 measure"], "left": []}, s.template_holds(first)
     library = os.path.join(tmp, "templates.zdlib")
     assert s.library_save(library, first, "Pit sums") == 1
     other = s.run("table.import", name="Others", csv="pit,Overburden (bcm),ROM coal (t)\nNorth,480000,96000\nSouth,240000,192000\n")["outputs"][0]["id"]
@@ -373,6 +373,57 @@ def a_template_holds_formulas_and_goes_on_other_names(tmp):
     assert (changes["library"], changes["local"], changes["both"]) == (["the formula sales changed"], [], []), changes
     s.run("library.update", object=other, library=library)
     assert abs(total()[0] - 31_680_000) < 1e-3 and total()[1] == 2.5, total()
+
+
+def a_template_builds_a_table_from_another_pits_blocks(tmp):
+    """Table calculations plan, TC8b (0160): a reserves table of two 10 m cubes saved as a template, and an empty table in another
+    project built from it, whose blocks are called Panel, Ply and Type: the same fields, and its own 2,000 and 1,000 m3."""
+    faces = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]]
+    flow = {
+        "levels": [{"attribute": "strip"}, {"attribute": "seam"}],
+        "fields": [{"name": "volume", "unit": "m3", "kind": "volume", "rule": {"by": "sum"}, "from": "volume"},
+                   {"name": "thickness", "kind": "thickness", "rule": {"by": "block", "total": "stacked"}, "from": "thickness"},
+                   {"name": "rd", "kind": "density", "rule": {"by": "weighted_by", "field": "volume"}, "from": "attribute", "attribute": "rd"}],
+        "steps": [{"step": "initialise"}, {"step": "final"}],
+    }
+
+    def pit(names, size):
+        s = zd.Session()
+        solids = []
+        for k, (seam, material) in enumerate((("Upper", "waste"), ("Lower", "coal"))):
+            box = [[size[k] * (i & 1), 10 * (i >> 1 & 1), 10 * (i >> 2 & 1) - 10 * k] for i in range(8)]
+            solids.append(s.run("solid.from_mesh", name=f"{seam} block", layer="blocks", vertices=box, triangles=faces)["outputs"][0]["id"])
+            words = zip((*names, "horizon"), ("1", seam, material, seam))
+            s.run("object.set_attributes", cells=[{"object": solids[k], "attribute": n, "value": v} for n, v in words])
+        return s, solids
+
+    s, solids = pit(("strip", "seam", "material"), (10, 10))
+    flow["parameters"] = [s.run("parameters.save", name="Densities", csv="when material,rd (t/m3)\nwaste,2.3\ncoal,1.5\n")["outputs"][0]["id"]]
+    flow = s.run("dataflow.save", name="Volumes", content=flow)["outputs"][0]["id"]
+    first = s.run("table.new", name="North")["outputs"][0]["id"]
+    s.run("table.add_input", table=first, input={"kind": "solids", "solids": solids, "how": "copy"})
+    s.run("table.add_step", table=first, step={"kind": "reserves", "dataflow": flow, "stack": ["Upper", "Lower"]})
+    s.run_table(first)
+    library = os.path.join(tmp, "builds.zdlib")
+    assert s.library_save(library, first, "Volumes") == 1
+
+    o, solids = pit(("Panel", "Ply", "Type"), (20, 10))
+    south = o.run("table.new", name="South")["outputs"][0]["id"]
+    by_name = {r["name"]: r["from"] for r in o.template_reads(library, "Volumes", solids)["reads"]}
+    assert all(by_name[n] is None for n in ("strip", "seam", "material")), by_name
+    levels = {"strip": "Panel", "seam": "Ply", "material": "Type"}
+    reads = o.template_reads(library, "Volumes", solids, asked=levels)
+    assert all(r["blocks"] == 2 for r in reads["reads"] if r["name"] in levels), reads
+    o.run("library.add", table=south, library=library, item="Volumes")
+    o.run("table.add_input", table=south, input={"kind": "solids", "solids": solids, "how": "copy", "levels": levels})
+    o.run_table(south)
+    grid = lambda s, t: s.table_grid(t, {"group": ["strip"]})
+    names = lambda g: sorted(c["name"] for c in g["columns"])
+    assert names(grid(s, first)) == names(grid(o, south)), (names(grid(s, first)), names(grid(o, south)))
+    # Waste over coal: a seam's volume is in its own material's field.
+    volumes = [r"Imported\Waste\volume", r"Imported\Coal\volume"]
+    at = lambda s, t: {r["label"]: sum(v or 0 for v in r["cells"]) for r in s.table_grid(t, {"group": ["seam"], "columns": volumes})["rows"] if r["label"] != "All"}
+    assert at(s, first) == {"Upper": 1000, "Lower": 1000} and at(o, south) == {"Upper": 2000, "Lower": 1000}, (volumes, at(s, first), at(o, south))
 
 
 def a_table_keeps_its_charts():
@@ -976,6 +1027,7 @@ def main():
         a_table_keeps_its_levels_and_fields(tmp)
         a_table_owns_its_recipe_and_the_library_keeps_it(tmp)
         a_template_holds_formulas_and_goes_on_other_names(tmp)
+        a_template_builds_a_table_from_another_pits_blocks(tmp)
         a_table_writes_its_own_report(tmp)
     a_workflow_is_captured_and_run_again()
     several_strings_are_one_run()

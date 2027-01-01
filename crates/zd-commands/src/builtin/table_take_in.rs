@@ -14,6 +14,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use zd_core::{AttrValue, Attributes, Body, BlockPick, Change, LayerId, ObjectId, ObjectKind, ReservesStep, RunStep, SolidsIn, Table, TableIn};
 
+use super::template_structure::{checked_picks, filled};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// How the solids go onto the table's layer.
@@ -123,7 +124,7 @@ impl Command for TakeIn {
             None if p.stack.iter().all(|h| h.trim().is_empty()) => return Err(CommandError::Invalid("a table orders each column by a seam model, or by a stack of horizons top down: give one".into())),
             None => {}
         }
-        let taken = take_solids(inputs, &p.solids, &p.layers, &p.filter, p.how, &own)?;
+        let taken = take_solids(inputs, &p.solids, &p.layers, &p.filter, p.how, &own, None)?;
         let (picked, case, mut changes) = (taken.picked, taken.case, taken.changes);
         // Its solids an input (decision 0117), Interrogate and the dataflow its steps where given.
         let mut table = Table { ranges: taken.range.into_iter().collect(), ..Table::default() };
@@ -180,8 +181,10 @@ pub(super) struct Taken<'a> {
     pub picked: Vec<&'a Arc<zd_core::Object>>,
 }
 
-/// Takes solids onto a new layer `own`: exactly `solids`, or every solid on `layers` that fits `filter`.
-pub(super) fn take_solids<'a>(inputs: &Inputs<'a>, solids: &[ObjectId], layers: &[String], filter: &BTreeMap<String, String>, how: TakeHow, own: &str) -> Result<Taken<'a>, CommandError> {
+/// Takes solids onto a new layer `own`: exactly `solids`, or every solid on `layers` that fits `filter`. `levels` says what fills
+/// each level of the table whose name they don't share, put on the table's own solids under the level's name (decision 0160).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn take_solids<'a>(inputs: &Inputs<'a>, solids: &[ObjectId], layers: &[String], filter: &BTreeMap<String, String>, how: TakeHow, own: &str, levels: Option<(&zd_core::Object, &zd_core::Table, &BTreeMap<String, String>)>) -> Result<Taken<'a>, CommandError> {
     if zd_core::ranges::names_a_range(filter) {
         return Err(CommandError::Invalid("take solids in by the filter's words, which the table keeps as its range Taken in, not by a range".into()));
     }
@@ -194,12 +197,16 @@ pub(super) fn take_solids<'a>(inputs: &Inputs<'a>, solids: &[ObjectId], layers: 
         }
     }
     let case = case_of_solids(&picked)?;
+    let levels = match levels {
+        Some((o, t, picks)) => checked_picks(&o.name, t, picked.iter().map(|o| o.as_ref()), picks).map_err(CommandError::Invalid)?,
+        None => BTreeMap::new(),
+    };
     let layer = LayerId::new();
     let mut changes = vec![Change::CreateLayer { name: own.to_string(), colour: None, id: Some(layer) }];
     for o in &picked {
         changes.push(match how {
-            TakeHow::Copy => Change::Create { name: o.name.clone(), layer: own.to_string(), attributes: o.attributes.clone(), body: o.body.clone() },
-            TakeHow::Move => Change::Revise { id: o.id, base: o.revision, name: None, layer: Some(own.to_string()), attributes: None, body: None },
+            TakeHow::Copy => Change::Create { name: o.name.clone(), layer: own.to_string(), attributes: filled(&o.attributes, &levels), body: o.body.clone() },
+            TakeHow::Move => Change::Revise { id: o.id, base: o.revision, name: None, layer: Some(own.to_string()), attributes: (!levels.is_empty()).then(|| filled(&o.attributes, &levels)), body: None },
         });
     }
     // The words it took its solids in by, kept as its range Taken in (0113), and where they came from (0114), for Take in
@@ -217,7 +224,7 @@ pub(super) fn take_solids<'a>(inputs: &Inputs<'a>, solids: &[ObjectId], layers: 
         filter: range.as_ref().map(|r| BTreeMap::from([(zd_core::ranges::RANGE_KEY.to_string(), r.id.to_string())])).unwrap_or_default(),
         moved: how == TakeHow::Move,
     };
-    let input = SolidsIn { blocks: BlockPick { layers: vec![layer], ..BlockPick::default() }, own_layer: Some(layer), taken_from: Some(taken_from), levels: Default::default() };
+    let input = SolidsIn { blocks: BlockPick { layers: vec![layer], ..BlockPick::default() }, own_layer: Some(layer), taken_from: Some(taken_from), levels };
     Ok(Taken { changes, input, range, case, picked })
 }
 

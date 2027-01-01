@@ -208,7 +208,8 @@ pub enum LibraryBody {
 }
 
 /// A table's setup kept to add to another project (decision 0158): its dataflow and the parameter tables its setup reads in
-/// order, its ranges, views, charts and checks, its formulas and measures, the tables they look up, and its scenarios. Nothing
+/// order, its ranges, views, charts and checks, its formulas and measures, the tables they look up, and its scenarios. With
+/// them its structure (decision 0160): its levels and fields, and what its run reads, so an empty table is built from it. Nothing
 /// in it is the table's own data. Ids differ from project to project, so what one names is found again by what it stood for.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Template {
@@ -217,9 +218,24 @@ pub struct Template {
     pub flow: Option<LibraryFlow>,
     #[serde(default)]
     pub tables: Vec<NamedTable>,
-    /// The levels of the table it was saved from, top down.
+    /// The levels of the table it was saved from, top down: a Fixed one with its list, which is the record; any other's words
+    /// are its blocks' own, and not kept.
     #[serde(default)]
-    pub levels: Vec<String>,
+    pub levels: Vec<crate::TableLevel>,
+    /// Its fields beside its levels, each a column of no rows: a table built from it has them, as they are, before it's run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<crate::TableColumn>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fraction_sets: Vec<crate::FractionSet>,
+    /// Its Interrogate steps as they're set; which seam model they read is each pit's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interrogate: Vec<crate::InterrogateStep>,
+    /// What its reserves step says beside its dataflow.
+    #[serde(default, skip_serializing_if = "ReservesHeld::is_empty")]
+    pub reserves: ReservesHeld,
+    /// Its row dataflows, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<RowsHeld>,
     /// Its ranges (0113), their words naming other ranges by name, as its views, charts and checks do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<crate::Range>,
@@ -246,6 +262,37 @@ pub struct Template {
     /// The table it was saved from, which its formulas and scenarios name as their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<(ObjectId, String)>,
+}
+
+/// A reserves step's own settings in a template: where fields come from in place of its dataflow's, its own parameter rows
+/// (naming ranges by name), and the stack top down where no seam model gives it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReservesHeld {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sources: BTreeMap<String, crate::FieldSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<ParameterTable>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stack: Vec<String>,
+}
+
+impl ReservesHeld {
+    fn is_empty(&self) -> bool {
+        *self == ReservesHeld::default()
+    }
+}
+
+/// A row dataflow in a template: the dataflow, the parameter tables its step reads in its own list's place, and its rows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RowsHeld {
+    pub flow: LibraryFlow,
+    /// What it was called where it was saved, which the fields it writes are named for.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub called: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tables: Option<Vec<NamedTable>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub range: BTreeMap<String, String>,
 }
 
 /// A table or a script a template reads, by name.

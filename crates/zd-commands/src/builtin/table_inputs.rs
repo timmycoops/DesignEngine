@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use zd_core::{AttrValue, Body, Change, ColumnAs, ColumnKind, ColumnValues, CsvIn, CsvMapping, FieldRule, INPUT_COLUMN, ObjectId, ObjectKind, RunStep, Table, TableColumn, TableIn};
 
 use super::table_take_in::{TakeHow, take_solids};
+use super::template_structure::{checked_picks, filled};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// The column a row's name is in, a solid's own name: what an entered value is kept by when its rows are read again.
@@ -144,9 +145,11 @@ pub fn fill_levels(levels: &[zd_core::TableLevel], picks: Option<&BTreeMap<Strin
         let picked = picks.is_some_and(|p| p.contains_key(&level.name));
         if let Some(c) = column
             && c.name != level.name
-            && !out.columns.iter().any(|d| d.name == level.name)
+            && (picked || !out.columns.iter().any(|d| d.name == level.name))
         {
             if picked {
+                // In place of one of the level's own name: blocks taken in with it put there have both.
+                out.columns.retain(|d| d.name != level.name);
                 out.columns.push(TableColumn { kind: ColumnKind::Source, ..TableColumn::text(&level.name, as_words(&c.values)) });
             } else if let Some(o) = out.columns.iter_mut().find(|d| d.name == c.name) {
                 o.name = level.name.clone();
@@ -318,6 +321,10 @@ pub enum NewInput {
         /// The table's own layer; `{table} solids` unless given. It mustn't exist yet.
         #[serde(default)]
         solids_layer: Option<String>,
+        /// Which of their attributes fills each level whose name they don't share: put on the table's own solids under the
+        /// level's name, so its dataflow reads it (decision 0160). `material` and `horizon`, which a run reads, go so too.
+        #[serde(default)]
+        levels: BTreeMap<String, String>,
     },
     /// A CSV: the file at `path`, or its text in `csv`, named `name` in the `input` column (the file's name unless given),
     /// read through `mapping`, else through the guess (decision 0124), which is kept with it either way.
@@ -390,7 +397,7 @@ impl Command for AddInput {
             name: Self::NAME,
             summary: "Add solids or a CSV to a table already made: solids copied or moved onto its own layer, a CSV's rows read in, each row saying which input it came from",
             inputs: vec![Field::object("table", ObjectKind::Table, "The table")],
-            params: vec![Field::new("input", FieldType::Text, "{kind: solids, solids | layers and filter, how, solids_layer} or {kind: csv, path | csv, name}")],
+            params: vec![Field::new("input", FieldType::Text, "{kind: solids, solids | layers and filter, how, solids_layer, levels} or {kind: csv, path | csv, name}")],
             outputs: vec![Field::object("table", ObjectKind::Table, "The table, the input added"), Field::new("solids", FieldType::Objects, "Its solids, where solids were taken in")],
         }
     }
@@ -399,7 +406,7 @@ impl Command for AddInput {
         let (object, table) = table_of(inputs, p.table)?;
         let reserves = table.steps.iter().any(|s| matches!(s, RunStep::Reserves(_)));
         match &p.input {
-            NewInput::Solids { solids, layers, filter, how, solids_layer } => {
+            NewInput::Solids { solids, layers, filter, how, solids_layer, levels } => {
                 if table.inputs.iter().any(|i| matches!(i, TableIn::Solids(_) | TableIn::Table(_))) {
                     return Err(CommandError::Invalid(format!("{} has its solids already: Take in again adds to them, shows what changed first", object.name)));
                 }
@@ -407,7 +414,8 @@ impl Command for AddInput {
                 if inputs.layer(&own).is_ok() {
                     return Err(CommandError::Invalid(format!("the layer {own} is taken: a table's own layer is new, so name another")));
                 }
-                let taken = take_solids(inputs, solids, layers, filter, *how, &own)?;
+                let taken = take_solids(inputs, solids, layers, filter, *how, &own, Some((object, table, levels)))?;
+                let fills = taken.input.levels.clone();
                 let mut next = table.clone();
                 let mut attributes = object.attributes.clone();
                 if let Some(case) = &taken.case
@@ -427,12 +435,16 @@ impl Command for AddInput {
                 let n = taken.picked.len();
                 let mut said = format!("{}: {} {} onto {own}", object.name, plural(n, "solid"), if *how == TakeHow::Move { "moved" } else { "copied" });
                 if !reserves {
-                    let picked: Vec<&zd_core::Object> = taken.picked.iter().map(|o| o.as_ref()).collect();
+                    let as_taken: Vec<zd_core::Object> = taken.picked.iter().map(|o| zd_core::Object { attributes: filled(&o.attributes, &fills), ..(***o).clone() }).collect();
+                    let picked: Vec<&zd_core::Object> = as_taken.iter().collect();
                     let merged = merge_input_rows(&next, "solids", &first_label(table), &solid_rows(&picked, "solids"), false).map_err(CommandError::Invalid)?;
                     said = format!("{said}; {}", merged_words(&object.name, "solids", &merged).trim_start_matches(&format!("{}: ", object.name)));
                     next = merged.table;
                 } else {
                     said.push_str(", read by its reserves dataflow when it runs");
+                    if !fills.is_empty() {
+                        said.push_str(&format!("; {}", fills.iter().map(|(level, from)| format!("{level} ← {from}")).collect::<Vec<_>>().join(", ")));
+                    }
                 }
                 let mut changes = taken.changes;
                 changes.push(revised(object, next, Some(attributes)));
@@ -719,8 +731,8 @@ impl Command for InputLevels {
 
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let (object, table) = table_of(inputs, p.table)?;
-        if table.steps.iter().any(|s| matches!(s, RunStep::Reserves(_))) {
-            return Err(CommandError::Invalid(format!("{}'s rows are made by its reserves dataflow, which names its own levels", object.name)));
+        if table.reserves_step().is_some() {
+            return fill_own_solids(inputs, object, table, p);
         }
         let input = table.inputs.get(p.at).ok_or_else(|| CommandError::Invalid(format!("{} has no input {}", object.name, p.at + 1)))?;
         if input.level_picks().is_none() {
@@ -776,6 +788,38 @@ impl Command for InputLevels {
         next.check_nodes().map_err(CommandError::Invalid)?;
         Ok(Outcome::new(vec![revised(object, next, None)]).message(format!("{}, {}: {}", object.name, input.kind_words(), said.join("; "))))
     }
+}
+
+/// What fills each level of a table whose reserves dataflow reads its own solids (decision 0160): put on those solids under the
+/// level's name, for its next run.
+fn fill_own_solids(inputs: &Inputs<'_>, object: &zd_core::Object, table: &Table, p: &InputLevelsParams) -> Result<Outcome, CommandError> {
+    let Some(TableIn::Solids(s)) = table.inputs.get(p.at) else {
+        return Err(CommandError::Invalid(format!("{}'s input {} isn't solids: a table read in place of blocks is matched by its mapping", object.name, p.at + 1)));
+    };
+    let own = s.own_layer.ok_or_else(|| CommandError::Invalid(format!("{} follows a design layer: take its blocks in first", object.name)))?;
+    let solids: Vec<&zd_core::Object> = inputs.objects().filter(|o| o.layer == own && matches!(o.body, Body::Solid(_))).map(|o| o.as_ref()).collect();
+    let picks = checked_picks(&object.name, table, solids.iter().copied(), &p.levels).map_err(CommandError::Invalid)?;
+    let mut next = table.clone();
+    let held = &mut next.solids_in_mut().expect("its solids").levels;
+    let mut said = Vec::new();
+    for level in p.levels.iter().filter(|(_, from)| from.trim().is_empty()).map(|(l, _)| l) {
+        held.retain(|k, _| !k.eq_ignore_ascii_case(level));
+        said.push(format!("{level} filled by its own name again when its solids are next taken in"));
+    }
+    let mut changes = Vec::new();
+    for o in &solids {
+        let attributes = filled(&o.attributes, &picks);
+        if attributes != o.attributes {
+            changes.push(Change::Revise { id: o.id, base: o.revision, name: None, layer: None, attributes: Some(attributes), body: None });
+        }
+    }
+    for (level, from) in &picks {
+        let has = solids.iter().filter(|o| zd_core::attribute_ci(&o.attributes, from).is_some()).count();
+        said.push(format!("{level} ← {from}: on {has} of {}", plural(solids.len(), "solid")));
+    }
+    held.extend(picks);
+    changes.push(revised(object, next, None));
+    Ok(Outcome::new(changes).message(format!("{}: {}; out of date until it runs", object.name, said.join("; "))))
 }
 
 /// `table.read_solids`: a table with no reserves dataflow reads its rows again from its own solids, as they are now (after

@@ -1,4 +1,5 @@
 import { STARTER_CHECK } from './checks.ts';
+import type { BlockRead, BlockReads } from '@/bridge';
 import type { Attributes } from '../filters.ts';
 
 /**
@@ -135,6 +136,60 @@ export function progressLines(a: TemplateAnswers): string[] {
     `Adding the reserves dataflow, ${a.recipe?.kind === 'starter' ? 'a fresh starter' : 'its own copy'}`,
     ...(a.hasCheck ? [] : [`Adding the check ${STARTER_CHECK.name}`]),
     ...(a.run ? ['Running it'] : []),
+  ];
+}
+
+/** What fills each level of the table from its solids, where that's not by its own name (decision 0160): `table.add_input`'s. */
+export const levelPicks = (reads: BlockRead[]): Record<string, string> => picks(reads.filter((r) => r.level));
+
+/** What this pit calls each attribute the template's dataflow reads, where that's another name: `library.add`'s. */
+export const readPicks = (reads: BlockRead[]): Record<string, string> => picks(reads.filter((r) => !r.level));
+
+const picks = (reads: BlockRead[]) => Object.fromEntries(reads.flatMap((r) => (r.from && r.from !== r.name ? [[r.name, r.from]] : [])));
+
+/** What's said of one thing the template reads: how many blocks have it, or why none does. */
+export function readWords(r: BlockRead, blocks: number): { text: string; missing: boolean } {
+  if (r.interrogated) return { text: 'read from the seam model', missing: false };
+  if (!r.from) return { text: r.default ? `none: all go in ${r.default}` : r.level ? 'not found' : 'not found: no value', missing: !r.default };
+  return { text: r.blocks === blocks ? 'on every block' : `on ${fmt(r.blocks)} of ${plural(blocks, 'block')}`, missing: false };
+}
+
+/** What the template uses it for: a level, whether a block is coal, its place in the column, or the fields it fills. */
+export const readUse = (r: BlockRead) => (!r.level ? (r.fields ?? []).join(', ') : r.name === 'material' ? 'coal or waste' : r.name === 'horizon' ? 'its place in the column' : 'a level of the table');
+
+/** The answers to a site's template, and what the table has already. */
+export interface SiteAnswers {
+  table: string;
+  template: string;
+  /** What the table can take of it: with no `dataflow` among them, the table has rows or a dataflow of its own. */
+  parts: string[];
+  /** It has a dataflow, so it wants blocks; one without gives a table its levels, fields and formulas. */
+  hasFlow: boolean;
+  hasSolids: boolean;
+  blocks: number;
+  from: string;
+  move: boolean;
+  model: string | null;
+  reads: BlockReads | null;
+  run: boolean;
+}
+
+/** Why a site's template can't be added yet, in words; none when it can. */
+export function whySiteNot(a: SiteAnswers): string | null {
+  if (!a.parts.includes('structure') || (a.hasFlow && !a.parts.includes('dataflow'))) return `${a.table} has its own rows or dataflow: Add from library… puts the template's formulas, views and scenarios on it, its fields matched.`;
+  if (!a.hasFlow) return null;
+  if (a.blocks === 0) return a.hasSolids ? `${a.table}'s solids input has no solids: Take in again, or remove that input.` : 'Pick the layer the blocks are on (question 1).';
+  if (!a.reads) return 'Reading the blocks…';
+  if (a.reads.wants_model && !a.model) return 'Pick the seam model the blocks were cut from (question 2).';
+  return null;
+}
+
+/** The lines ticked off while a site's template is added, in the order done. */
+export function siteLines(a: SiteAnswers): string[] {
+  return [
+    `Adding ${a.template}: its levels, fields, ${a.hasFlow ? 'dataflow, ' : ''}formulas and the rest`,
+    ...(a.hasFlow ? [a.hasSolids ? 'Matching its solids to the levels' : `${a.move ? 'Moving' : 'Copying'} ${plural(a.blocks, 'block')} onto ${solidsLayer(a.table)}`] : []),
+    ...(a.hasFlow && a.run ? ['Running it'] : []),
   ];
 }
 

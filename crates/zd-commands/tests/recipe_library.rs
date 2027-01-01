@@ -330,7 +330,7 @@ fn a_recipe_saved_to_the_library_and_added_to_another_table_runs_the_same() {
     let LibraryBody::Recipe(t) = &lib.item("Coal reserves", None).unwrap().body else { panic!("a template") };
     let (flow, levels) = (t.flow.as_ref().unwrap(), &t.levels);
     assert_eq!(flow.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["assumptions"], "named without the table");
-    assert!(levels.contains(&"strip".to_string()));
+    assert!(levels.iter().any(|l| l.name == "strip"));
     let before = numbers(&table(&s, b));
     let record = s.run("library.add", json!({ "table": b, "library": lib_path, "item": "Coal reserves" })).unwrap();
     assert!(said(&record).contains("Coal reserves rev 2 added its dataflow"), "{}", said(&record));

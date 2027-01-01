@@ -1996,6 +1996,18 @@ pub async fn library_add_preview(table: ObjectId, library: String, item: String,
     .await?
 }
 
+/// What a library template reads off a pit's blocks, matched to these solids and this seam model (0160).
+#[tauri::command]
+pub async fn template_reads(library: String, item: String, solids: Vec<ObjectId>, model: Option<ObjectId>, asked: std::collections::BTreeMap<String, String>, state: State<'_, AppState>) -> Result<zd_commands::builtin::BlockReads, String> {
+    let app = state.app.clone();
+    blocking(move || {
+        let lib = zd_commands::builtin::read_library(&library).map_err(|e| e.to_string())?;
+        let app = app.lock();
+        zd_commands::builtin::template_reads(app.session.project(), &lib, &item, &solids, model, &asked)
+    })
+    .await?
+}
+
 /// What saving a table as a template would keep, and what it wouldn't (0158).
 #[tauri::command]
 pub async fn template_holds(table: ObjectId, state: State<'_, AppState>) -> Result<zd_commands::builtin::TemplateHolds, String> {

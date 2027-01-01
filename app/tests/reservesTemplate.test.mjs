@@ -3,7 +3,7 @@
 // words. On made-up blocks. Run with `pnpm test`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { answered, blocksOf, coalCount, interrogates, plainRefusal, progressLines, solidsLayer, stripWords, whatHappens, whyNot } from '../src/panels/templateAsk.ts';
+import { answered, blocksOf, coalCount, interrogates, levelPicks, plainRefusal, progressLines, readPicks, readWords, siteLines, solidsLayer, stripWords, whatHappens, whyNot, whySiteNot } from '../src/panels/templateAsk.ts';
 
 const block = (material, strip) => ({ material, strip });
 const blocks = blocksOf([block('coal', '2'), block('waste', '10'), block('Coal', 1), block('waste', '2'), {}]);
@@ -96,4 +96,40 @@ test('the starter check (0117, workstream 4b): added, said and ticked off, unles
   );
   assert.deepEqual(progressLines(a).slice(-2), ['Adding the check Every block balances', 'Running it']);
   assert.equal(progressLines(answers()).includes('Adding the check Every block balances'), false);
+});
+
+// A template the site saved (decision 0160): what these blocks call each thing it reads, and why it can't be added yet.
+const read = (over) => ({ name: 'strip', level: true, words: true, from: 'strip', interrogated: false, blocks: 8, ...over });
+const reads = [read({}), read({ name: 'seam', from: 'Ply' }), read({ name: 'material', from: 'Type' }), read({ name: 'block', from: null, blocks: 0 }), read({ name: 'ash', level: false, from: 'raw_ash', blocks: 4 }), read({ name: 'rd', level: false, from: 'rd', blocks: 0, interrogated: true }), read({ name: 'cv', level: false, from: null, blocks: 0 })];
+
+test('a level goes to the solids as they come in, a quality to the step that reads it, and one of its own name nowhere', () => {
+  assert.deepEqual(levelPicks(reads), { seam: 'Ply', material: 'Type' });
+  assert.deepEqual(readPicks(reads), { ash: 'raw_ash' });
+});
+
+test('each says how many blocks have it, and only one nothing gives is missing', () => {
+  const said = reads.map((r) => readWords(r, 8));
+  assert.deepEqual(said.map((s) => s.text), ['on every block', 'on every block', 'on every block', 'not found', 'on 4 of 8 blocks', 'read from the seam model', 'not found: no value']);
+  assert.deepEqual(said.map((s) => s.missing), [false, false, false, true, false, false, true]);
+  assert.deepEqual(readWords(read({ from: null, blocks: 0, default: 'Main' }), 8), { text: 'none: all go in Main', missing: false });
+});
+
+const site = (over = {}) => ({
+  table: 'South', template: 'Mine plan', parts: ['structure', 'dataflow', 'formulas'], hasFlow: true, hasSolids: false, blocks: 8, from: 'blocks', move: false, model: 'Seam model',
+  reads: { blocks: 8, reads, attributes: [], variables: [], interrogates: true, wants_model: true }, run: true, ...over,
+});
+
+test('a site template says why it can’t be added, the first thing that wants an answer', () => {
+  assert.equal(whySiteNot(site()), null);
+  assert.match(whySiteNot(site({ parts: ['formulas'] })), /^South has its own rows or dataflow: Add from library…/);
+  assert.match(whySiteNot(site({ blocks: 0 })), /question 1/);
+  assert.match(whySiteNot(site({ model: null })), /question 2/);
+  assert.equal(whySiteNot(site({ model: null, reads: { ...site().reads, wants_model: false } })), null);
+  assert.equal(whySiteNot(site({ hasFlow: false, parts: ['structure', 'formulas'], blocks: 0, reads: null })), null, 'one of a file’s rows asks nothing');
+});
+
+test('its lines are ticked off in the order done', () => {
+  assert.deepEqual(siteLines(site()), ['Adding Mine plan: its levels, fields, dataflow, formulas and the rest', 'Copying 8 blocks onto South solids', 'Running it']);
+  assert.deepEqual(siteLines(site({ hasSolids: true, run: false })), ['Adding Mine plan: its levels, fields, dataflow, formulas and the rest', 'Matching its solids to the levels']);
+  assert.equal(siteLines(site({ hasFlow: false })).length, 1);
 });

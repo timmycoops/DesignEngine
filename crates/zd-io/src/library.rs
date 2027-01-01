@@ -18,8 +18,9 @@ const ENTRY: &str = "library.json";
 
 /// The version of what a library file holds. It moves when a library item's JSON changes shape, with a rewrite in
 /// [`bring_up`] for the files before it. Version 2: a dataflow's field holds its `rule` (decision 0129). Version 3: a recipe
-/// holds formulas, the tables they look up and scenarios (decision 0158); one before is read as it is, with none.
-pub const ZDLIB_VERSION: u32 = 3;
+/// holds formulas, the tables they look up and scenarios (decision 0158); one before is read as it is, with none. Version 4: its
+/// levels are whole, not names alone, and it holds its fields and what its run reads (decision 0160).
+pub const ZDLIB_VERSION: u32 = 4;
 
 /// Brings an older library's JSON up to this build's, in place: each step a file's version is behind, in order.
 fn bring_up(library: &mut Value) -> Result<(), String> {
@@ -44,6 +45,16 @@ fn bring_up(library: &mut Value) -> Result<(), String> {
             let name = item.get("name").and_then(Value::as_str).unwrap_or("").to_string();
             if let Some(flow) = item.get_mut("body").and_then(|b| b.get_mut("flow")) {
                 flow_rules(flow).map_err(|e| format!("the library item '{name}': {e}"))?;
+            }
+        }
+    }
+    if version < 4 {
+        // A template's levels were their names.
+        for item in library.get_mut("items").and_then(Value::as_array_mut).into_iter().flatten() {
+            for level in item.get_mut("body").and_then(|b| b.get_mut("levels")).and_then(Value::as_array_mut).into_iter().flatten() {
+                if level.is_string() {
+                    *level = serde_json::json!({ "name": level.take() });
+                }
             }
         }
     }
@@ -146,6 +157,8 @@ mod tests {
         let read = read_library(&path).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), bytes, "reading leaves the file as it is");
         assert_eq!(read.items.len(), 3);
+        let LibraryBody::Recipe(t) = &read.items[2].body else { panic!("a template") };
+        assert_eq!(t.levels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["strip", "block", "seam"], "its levels were names alone");
         let flows: Vec<&zd_core::recipe::LibraryFlow> = read
             .items
             .iter()

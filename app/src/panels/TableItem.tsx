@@ -1,7 +1,7 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import { BookDown, BookUp, Copy, LayoutTemplate, RefreshCw } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryItems, libraryKind, librarySave, objectsAttributes, type OwnObject, type TableComparison, tableCompare, tableRecipe, type TemplateAdded, type TemplateHolds, templateHolds, type TemplatePart } from '@/bridge';
+import { type AddPreview, libraryAddPreview, type LibraryChanges, libraryChanges, type LibraryItem, libraryKind, librarySave, objectsAttributes, type OwnObject, type TableComparison, tableCompare, tableRecipe, type TemplateAdded, type TemplateHolds, templateHolds, type TemplatePart } from '@/bridge';
 import { CellInput, Check, Disclosure, ObjectMenu, ok, PanelButton, refused, type Said, SaidLine, Select, TextButton } from '@/design-system/kit';
 import { inFolders, sizeWords } from './parameterRows';
 import { cn } from 'cn';
@@ -10,6 +10,7 @@ import { fileName, setLibraryFile, useLibraryFile } from '@/workspace/libraryFil
 import { openItem, takeNaming } from '@/workspace/tablesSide';
 import { numbered } from './format';
 import { freeName } from './newCase';
+import { LIBRARY_CHANGED, useLibraryItems } from './libraryItems';
 import { useTableRanges } from './RangesView';
 import { UseTemplate } from './ReservesTemplate';
 import { TakeInAgain } from './TakeInAgain';
@@ -337,36 +338,6 @@ function SaveToLibrary({ table, onDone }: { table: { id: string; name: string };
   );
 }
 
-/** The library file's items, read again whenever the file changes. */
-export function useLibraryItems(): { items: LibraryItem[]; error: string | null } {
-  const library = useLibraryFile();
-  const [items, setItems] = useState<LibraryItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const again = () => setTick((t) => t + 1);
-    window.addEventListener(LIBRARY_CHANGED, again);
-    return () => window.removeEventListener(LIBRARY_CHANGED, again);
-  }, []);
-  useEffect(() => {
-    let current = true;
-    setError(null);
-    if (!library) {
-      setItems([]);
-      return;
-    }
-    void libraryItems(library)
-      .then((i) => current && setItems(i))
-      .catch((e) => current && (setItems([]), setError(String(e))));
-    return () => {
-      current = false;
-    };
-  }, [library, tick]);
-  return { items, error };
-}
-/** Told when a save wrote the library file, so its lists read it again. */
-export const LIBRARY_CHANGED = 'zd-library-changed';
-
 /** A table's recipe objects, read again whenever anything moves. */
 export function useOwnObjects(table: string | null): OwnObject[] {
   const { summary } = useWorkspace();
@@ -385,7 +356,7 @@ export function useOwnObjects(table: string | null): OwnObject[] {
   return own;
 }
 
-const PART_WORDS: Record<TemplatePart, string> = { dataflow: 'Its dataflow', formulas: 'Formulas and measures', analysis: 'Ranges, views, charts and checks', scenarios: 'Scenarios' };
+const PART_WORDS: Record<TemplatePart, string> = { structure: 'Its levels and fields', dataflow: 'Its dataflow', formulas: 'Formulas and measures', analysis: 'Ranges, views, charts and checks', scenarios: 'Scenarios' };
 
 /** The templates noted on a table (decision 0158), read again whenever anything moves. */
 function useTemplatesOn(table: string): TemplateAdded[] {
@@ -481,6 +452,7 @@ export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; 
         {preview?.note && <span className="text-muted-foreground">{preview.note}</span>}
       </div>
       {preview?.holds && <div className="mt-1 text-muted-foreground">Holds {preview.holds.join('; ')}</div>}
+      {has.includes('structure') && has.includes('dataflow') && <div className="mt-1 text-muted-foreground">This table has no dataflow yet: Use a template… builds it from this one, its blocks and seam model matched as it goes.</div>}
       {has.length > 1 && (
         <div className="mt-1 flex flex-wrap items-center gap-x-3" data-slot="add-library-parts">
           {has.map((p) => (

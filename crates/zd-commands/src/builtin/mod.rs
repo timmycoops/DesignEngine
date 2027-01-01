@@ -62,6 +62,7 @@ mod object_script;
 mod recipe;
 mod template;
 mod template_names;
+mod template_structure;
 mod ranges;
 mod table_fields;
 mod table_import;
@@ -170,8 +171,9 @@ pub use take_again::{SolidTable, TakeBlocksIn, TakeBlocksInParams, TakeInAgain, 
 pub use case_state::{CaseHeadline, CaseState, DataflowState, case_headlines, case_state};
 pub use row_dataflows::{RowAt, RowColumnAt, RowDataflowAtStep, RowFlow, RowStepInfo, RowsRan, row_dataflow_at_step, check_case, row_columns_of, row_flow, row_flows, row_flows_of, run_row_flow, run_row_steps};
 pub use object_script::{ObjectScript, ObjectScriptParams};
+pub use template_structure::{BlockRead, BlockReads};
 pub use template::{FieldChoice, FieldMatch, TEMPLATES, TemplateAdded, TemplateHolds, TemplatePart, template_holds, templates_on};
-pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, LibraryChanges, LibraryUpdate, LibraryUpdateParams, OwnRecipe, OwnRecipeParams, TableComparison, TotalDiff, AddPreview, KeyMap, OwnObject, library_add_preview, library_changes, library_save, map_keys, table_recipe, read_library, table_compare, write_library};
+pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, LibraryChanges, LibraryUpdate, LibraryUpdateParams, OwnRecipe, OwnRecipeParams, TableComparison, TotalDiff, AddPreview, KeyMap, OwnObject, library_add_preview, library_changes, library_save, map_keys, table_recipe, template_reads, read_library, table_compare, write_library};
 pub use parameter_rows::{ParameterRows, parameter_rows, parameters_for_solid, range_of_solids, ranges_by_name, solid_in_words};
 pub use parameters_split::{SplitPart, SplitSuggestion, split_suggestion};
 pub use ranges::{DeleteRange, DeleteRangeParams, MakeRanges, MakeRangesParams, RangeView, RenameRange, RenameRangeParams, SaveRange, SaveRangeParams, has_old_filters, range_uses, ranges_changed_since, table_ranges};
