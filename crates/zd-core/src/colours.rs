@@ -54,7 +54,7 @@ pub enum RunField {
     TruckFleet,
     DateDug,
     DateStarted,
-    /// The scenario's reporting period it was finished in.
+    /// The month, quarter or year it was finished in, the finest the scenario is reported by that can be told apart.
     Period,
     Process,
     /// Dug, Part dug, Not dug or Nowhere to tip; a dump's Full, Part full or Empty.

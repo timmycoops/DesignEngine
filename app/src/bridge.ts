@@ -1212,10 +1212,14 @@ export const scheduleTree = () => invoke<ScheduleTreeView>('schedule_tree');
 
 /**
  * The output cut into periods when shown (0130, S3), as columns: a row a period; `done[process][period]`, `worked` and
- * `operating` `[unit][period]`. `reporting` is the scenario's reporting periods, shifts to years.
+ * `operating` `[unit][period]`. Months, quarters and years are always there, `ticked` or not; shifts, days and weeks only ticked.
  */
 export interface PeriodsView {
-  what: 'by month' | 'by quarter' | 'by year' | 'reporting';
+  what: 'by shift' | 'by day' | 'by week' | 'by month' | 'by quarter' | 'by year';
+  /** Whether the scenario is reported by them (decision 0154). */
+  ticked: boolean;
+  /** The clock hour they run to: the schedule's end, or where its shifts, days or weeks stop. */
+  until: number;
   labels: string[];
   from: string[];
   to: string[];
@@ -1272,7 +1276,10 @@ export interface ScheduleResultsView {
   units: string[];
   processes: { name: string; unit: string; done: number; in_table: number | null; field: string; digs: boolean | null }[];
   unit_hours: { unit: string; worked: number; operating: number; deadhead: number; tasks: number }[];
+  /** Finest first. */
   periods: PeriodsView[];
+  /** Every period it could be reported by, finest first: whether it is, and how many of each the run makes. */
+  reporting: { period: string; length: number; to: string; ticked: boolean; count: number }[];
   /** Why the scenario's reporting periods table doesn't read, its default used meanwhile. */
   reporting_said: string | null;
   /** False for an older output whose setup no longer checks: its periods split a task by clock hours. */
@@ -2184,7 +2191,7 @@ export async function scheduleGround(schedule: string, of?: string | null): Prom
 }
 
 /** The periods the ground commands go by, as the engine names them. */
-export type GroundPeriod = 'month' | 'quarter' | 'year' | 'reporting';
+export type GroundPeriod = 'shift' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 /** What a run dug in each period, outlined: each segment's two ends, the periods in order, from the view's origin. */
 export interface ScheduleOutlines {
   positions: Float32Array;

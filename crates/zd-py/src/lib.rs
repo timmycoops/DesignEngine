@@ -427,13 +427,13 @@ impl PySession {
         self.scenario_table(py, scenario, "output")
     }
 
-    /// A scenario's output cut into periods, `by` month, quarter, year or reporting (its reporting periods), as By period
-    /// shows it: `labels`, `from`, `to`, each process's work (`processes[name]` with `unit` and `values`), each unit's
+    /// A scenario's output cut into periods, `by` month, quarter or year, or by shift, day or week where it's reported by
+    /// them (0154): `labels`, `from`, `to`, each process's work (`processes[name]` with `unit` and `values`), each unit's
     /// hours `worked`, `operating` and walking deadheads (`deadhead`, 0141), each reporting field (`fields[name]` with `unit`, `rule`, `values`), `dug`, and
     /// `trucks` (None with no Trucks table, 0136): `limited`, each fleet's truck hours `there`, `used` and `short` and the
     /// trucks `wanted`, and the operating hours each unit `waited`. `run("schedule.set", schedule=..., truck_limit=True)`
     /// limits the runs from then on by the trucks; without it they're only counted.
-    #[pyo3(signature = (scenario, by="reporting"))]
+    #[pyo3(signature = (scenario, by="month"))]
     fn output_periods(&self, py: Python<'_>, scenario: &str, by: &str) -> PyResult<Py<PyAny>> {
         let v = zd_commands::builtin::named_periods(self.inner.project(), scenario, by).map_err(CommandError::new_err)?;
         to_py(py, &json!(v))
@@ -570,8 +570,8 @@ impl PySession {
     }
 
     /// A scenario's report worked out from its last run and its last blend (decision 0138); nothing is written. `name` is which
-    /// of its reports, the first where it's empty; `by` (`months`, `quarters`, `years`, `months then quarters`, `reporting
-    /// periods`) and `year` (`January`, `July`) are put in place of what the report says. `physicals`, `by_month`, `by_year`,
+    /// of its reports, the first where it's empty; `by` (`months`, `quarters`, `years`, `months then quarters`, `days then
+    /// months`, and the same by shifts or weeks) and `year` (`January`, `July`) are put in place of what the report says. `physicals`, `by_month`, `by_year`,
     /// `pits`, `equipment`, `trucks` and `costs` are each `labels`, `from`, `to`, `years` and `rows`; a row has its `values`, its
     /// `total` and `how` they're made. `pits` is by the table's level called Pit, else its top one, which `pits_by` names. `headline` names the rows the top of a page says, `left_out` says which sections have nothing behind them, `changed` what is other than it
     /// was when it was run, `checks` the figures that should agree, and `ran_at` when it was run, in ms since 1970.

@@ -234,25 +234,27 @@ pub struct FieldSeries {
     pub values: Vec<Option<f64>>,
 }
 
-/// The periods a set's words name: `month`, `quarter`, `year` or `reporting`, with or without `by`, any case.
+/// The periods words name: `shift` to `year`, with or without `by`, one or many, any case.
 fn periods_what(words: &str) -> Option<&'static str> {
     let w = words.trim().to_ascii_lowercase();
     let w = w.strip_prefix("by ").unwrap_or(&w).trim_end_matches('s');
-    match w {
-        "month" | "monthly" => Some("by month"),
-        "quarter" | "quarterly" => Some("by quarter"),
-        "year" | "yearly" | "annual" => Some("by year"),
-        "reporting" | "reporting period" | "period" => Some("reporting"),
-        _ => None,
-    }
+    let grain = match w {
+        "daily" => zd_sched::Grain::Day,
+        "weekly" => zd_sched::Grain::Week,
+        "monthly" => zd_sched::Grain::Month,
+        "quarterly" => zd_sched::Grain::Quarter,
+        "yearly" | "annual" => zd_sched::Grain::Year,
+        w => zd_sched::Grain::read(w)?,
+    };
+    Some(grain.by())
 }
 
-/// A scenario's output cut into periods by name; refused until it's run, or for a set of periods there isn't.
+/// A scenario's output cut into periods by name; refused until it's run, or for shifts, days or weeks it isn't reported by.
 pub fn named_periods(project: &Project, scenario: &str, by: &str) -> Result<NamedPeriodsView, String> {
     let o = scenario_named(project, scenario)?;
-    let what = periods_what(by).ok_or_else(|| format!("no periods called {}: say month, quarter, year or reporting", by.trim()))?;
+    let what = periods_what(by).ok_or_else(|| format!("no periods called {}: say shift, day, week, month, quarter or year", by.trim()))?;
     let r = super::schedule_results::schedule_results(project, o.id)?.ok_or_else(|| format!("{} has no output schedule yet: run it", o.name))?;
-    let p = r.periods.iter().find(|p| p.what == what).ok_or_else(|| format!("{} has no {what} periods", o.name))?;
+    let p = r.periods.iter().find(|p| p.what == what).ok_or_else(|| format!("{} isn't reported {what}: tick it in its reporting periods", o.name))?;
     let processes = r.processes.iter().zip(&p.done).map(|(pr, done)| (pr.name.clone(), PeriodSeries { unit: pr.unit.clone(), values: done.clone() })).collect();
     let worked = r.units.iter().cloned().zip(p.worked.iter().cloned()).collect();
     let operating = r.units.iter().cloned().zip(p.operating.iter().cloned()).collect();

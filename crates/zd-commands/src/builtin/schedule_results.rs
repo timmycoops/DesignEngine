@@ -1,5 +1,5 @@
 //! What a schedule's Results tab shows (decision 0100, S2; 0120; 0130, S3): read from the one output its last run wrote,
-//! its periods (months, quarters, years and the scenario's reporting periods) cut from it when shown, by the operating
+//! its periods (each one the scenario is reported by, 0154) cut from it when shown, by the operating
 //! hours its units' clocks counted, with the scenario's reporting fields (S4) cut by the same shares. The tasks go as columns of numbers (a unit, a process, a leaf, a start and a finish
 //! each) for the Gantt; a task's words and why it started then are read one at a time, as the Gantt is hovered.
 
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use chrono::{Duration, NaiveDateTime};
 use serde::Serialize;
 use zd_core::{AttrValue, Attributes, Body, ColumnValues, ObjectId, Project, Table};
-use zd_sched::periods::{Cut, PeriodEdges, PeriodKind, ReportingRow, TaskSpans, level_column_in, level_said};
+use zd_sched::periods::{Cut, Grain, PeriodEdges, ReportingRow, TaskSpans, Until, level_column_in, level_said};
 use zd_sched::{Timeline, UnitClock};
 
 use super::schedule::{OLDER_RESULT_TABLES, OUTPUT_TABLE, SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, UNIT_CLOCKS_ATTRIBUTE};
@@ -51,8 +51,11 @@ pub struct ScheduleResultsView {
     pub processes: Vec<ProcessDoneView>,
     /// Each unit's hours worked and its operating hours to the end, over the whole schedule.
     pub unit_hours: Vec<UnitDoneView>,
-    /// A month, quarter and year at a time, then the scenario's reporting periods (`reporting`).
+    /// The run cut into each period it's reported by, finest first, and into months, quarters and years whether it is or not
+    /// (`ticked`), as pages that go by them always have them.
     pub periods: Vec<PeriodsView>,
+    /// Every period it could be reported by, finest first, and how many of each the run makes.
+    pub reporting: Vec<ReportingView>,
     /// Why the scenario's reporting periods table can't be read, its default used meanwhile; none when it reads.
     pub reporting_said: Option<String>,
     /// Whether the periods split a task by its units' clocks as the run counted them: false for an output from before
@@ -100,11 +103,27 @@ pub struct UnitDoneView {
     pub tasks: usize,
 }
 
+/// A period a scenario is or could be reported by: as its table's row would say it, and how many the run makes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReportingView {
+    pub period: &'static str,
+    pub length: f64,
+    /// How far it runs, `6 months`; empty for the whole schedule.
+    pub to: String,
+    pub ticked: bool,
+    pub count: usize,
+}
+
 /// The output cut into periods, as columns: a row a period.
 #[derive(Debug, Clone, Serialize)]
 pub struct PeriodsView {
-    /// `by month`, `by quarter`, `by year` or `reporting`.
+    /// `by shift`, `by day`, `by week`, `by month`, `by quarter` or `by year`.
     pub what: String,
+    /// Whether the scenario is reported by them.
+    pub ticked: bool,
+    /// The clock hour they run to: the schedule's end, or where its shifts, days or weeks stop. What's done after is in
+    /// none of them.
+    pub until: f64,
     pub labels: Vec<String>,
     pub from: Vec<String>,
     pub to: Vec<String>,
@@ -316,9 +335,9 @@ pub(crate) fn reporting_rows(project: &Project, id: ObjectId) -> (Vec<ReportingR
 }
 
 /// A set of periods and the output cut into them, as the view has them.
-fn periods_view(what: &str, p: PeriodEdges, c: Cut, deadhead: Vec<Vec<f64>>, fields: Vec<Vec<Option<f64>>>, trucks: Option<zd_sched::TruckCut>) -> PeriodsView {
+fn periods_view((what, ticked, until): (&str, bool, f64), p: PeriodEdges, c: Cut, deadhead: Vec<Vec<f64>>, fields: Vec<Vec<Option<f64>>>, trucks: Option<zd_sched::TruckCut>) -> PeriodsView {
     let trucks = trucks.map(|t| PeriodTrucksView { trucks: t.trucks, there: t.there, used: t.used, short: t.short, wanted: t.wanted, waited: t.waited });
-    PeriodsView { what: what.into(), labels: p.labels, from: p.from, to: p.to, edges: p.edges, done: c.done, worked: c.worked, operating: c.operating, deadhead, dug: c.dug, fields, trucks }
+    PeriodsView { what: what.into(), ticked, until, labels: p.labels, from: p.from, to: p.to, edges: p.edges, done: c.done, worked: c.worked, operating: c.operating, deadhead, dug: c.dug, fields, trucks }
 }
 
 /// A schedule's last run read from its output, for its views and its reports (0138) to cut into periods the one way.
@@ -371,6 +390,23 @@ impl RunRead<'_> {
             parts: self.reported.carried.iter().map(|f| cut.by_ref().take(f.parts.len()).collect()).collect(),
             trucks: zd_sched::cut_trucks(spans, self.units.len(), edges, self.end_hour, &self.clocks),
         }
+    }
+}
+
+/// What's in the last of a cut's periods left out of it, the whole of the rest of a run whose periods stop before it does.
+fn without_the_rest(c: &mut RunCut, deadhead: &mut [Vec<f64>]) {
+    fn last<T>(rows: &mut [Vec<T>]) {
+        rows.iter_mut().for_each(|r| {
+            r.pop();
+        });
+    }
+    c.cut.dug.pop();
+    [&mut c.cut.done, &mut c.cut.worked, &mut c.cut.operating].into_iter().for_each(|r| last(r));
+    c.parts.iter_mut().for_each(|f| last(f));
+    last(deadhead);
+    if let Some(t) = &mut c.trucks {
+        [&mut t.trucks, &mut t.wanted].into_iter().for_each(|r| last(r));
+        [&mut t.there, &mut t.used, &mut t.short, &mut t.waited].into_iter().for_each(|r| last(r));
     }
 }
 
@@ -488,33 +524,43 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
     let results = result_tables(project.objects(), &o.name);
     let start = run.first.map(|d| d.to_string()).unwrap_or_default();
     let by_operating_hours = run.clocks.iter().all(Option::is_some);
-    // The periods, cut from the output now: months, quarters and years, then the scenario's reporting periods.
-    let (reporting, reporting_said) = reporting_rows(project, id);
-    let mut periods = Vec::new();
+    // The periods, cut from the output now.
+    let (rows, reporting_said) = reporting_rows(project, id);
+    let (mut periods, mut reporting) = (Vec::new(), Vec::new());
     if let Some(first) = run.first {
         let line = Timeline { start: first };
-        let cut_into = |what: &str, p: PeriodEdges| {
-            let c = run.cut_into(&p.edges);
+        for grain in Grain::ALL {
+            let ticked = rows.iter().find(|r| r.grain == grain);
+            let row = ticked.copied().unwrap_or_else(|| zd_sched::periods::usual_row(grain));
+            let p = zd_sched::periods::grain_edges(&row, &line, run.end_hour);
+            reporting.push(ReportingView { period: grain.word(), length: row.length, to: row.to.map(Until::words).unwrap_or_default(), ticked: ticked.is_some(), count: p.edges.len() });
+            if ticked.is_none() && grain.may_stop() {
+                continue;
+            }
+            // Where they stop before the run does, the rest is cut off as one more and left out.
+            let until = p.ends.last().map_or(run.end_hour, |e| e.min(run.end_hour));
+            let stops = until < run.end_hour;
+            let edges: Vec<f64> = p.edges.iter().copied().chain(stops.then_some(until)).collect();
+            let (mut c, mut deadhead) = (run.cut_into(&edges), run.deadhead_hours(&edges));
+            if stops {
+                without_the_rest(&mut c, &mut deadhead);
+            }
             let fields = run.reported.carried.iter().zip(&c.parts).map(|(f, parts)| zd_sched::fields::period_values(f.how, parts)).collect();
-            let deadhead = run.deadhead_hours(&p.edges);
-            periods_view(what, p, c.cut, deadhead, fields, c.trucks)
-        };
-        for kind in PeriodKind::ALL {
-            periods.push(cut_into(kind.words(), zd_sched::kind_edges(kind, &line, run.end_hour)));
+            periods.push(periods_view((grain.by(), ticked.is_some(), until), p, c.cut, deadhead, fields, c.trucks));
         }
-        periods.push(cut_into("reporting", zd_sched::period_edges(&reporting, &line, run.end_hour)));
     }
     let RunRead { output, deadheads, levels, units, processes, tasks, hours, leaves, end, end_hour, trucks, reported, .. } = run;
     let fields_part = match &o.body {
         Body::Schedule(s) => s.fields,
         _ => None,
     };
+    let whole = periods.iter().find(|p| p.what == Grain::Year.by());
     let unit_hours = units
         .iter()
         .enumerate()
         .map(|(u, name)| {
             let mine = || tasks.unit.iter().enumerate().filter(move |(_, x)| **x as usize == u).map(|(r, _)| r);
-            let operating = periods.first().map_or(0.0, |p| p.operating[u].iter().sum());
+            let operating = whole.map_or(0.0, |p| p.operating[u].iter().sum());
             let deadhead = deadheads.iter().filter(|d| d.unit == *name).map(|d| d.hours).sum();
             UnitDoneView { unit: name.clone(), worked: mine().map(|r| hours[r]).sum(), operating, deadhead, tasks: tasks.count(mine()) }
         })
@@ -531,6 +577,7 @@ pub fn schedule_results(project: &Project, id: ObjectId) -> Result<Option<Schedu
         processes,
         unit_hours,
         periods,
+        reporting,
         reporting_said,
         by_operating_hours,
         fields: reported.views,

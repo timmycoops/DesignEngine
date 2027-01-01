@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cellsNaming, freeName, paramsOnGrouping, rangedParameterCsv, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess, USUAL_PERIODS } from '../src/panels/schedulePages.ts';
+import { cellsNaming, freeName, paramsOnGrouping, rangedParameterCsv, ratesGrid, ratesOrder, ratesToFix, rulesOfKind, rulesOfProcess } from '../src/panels/schedulePages.ts';
 
 const fleet = [
   { name: 'EX1', cls: 'PC' },
@@ -86,8 +86,4 @@ test('the setup cells naming a parameter table, and the tables filtered on a gro
   ];
   assert.deepEqual(paramsOnGrouping(params, 'AREA').map((p) => p.name), ['Area settings', 'Both']);
   assert.deepEqual(paramsOnGrouping(params, ' '), []);
-});
-
-test('the usual horizon is the engine default: shifts, days, months, years', () => {
-  assert.deepEqual(USUAL_PERIODS.map((p) => [p.period, p.length, p.to]), [['shift', '12', '6 months'], ['day', '', '2 years'], ['month', '', '5 years'], ['year', '', '']]);
 });

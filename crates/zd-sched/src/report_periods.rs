@@ -4,7 +4,7 @@
 use chrono::{Datelike, Duration, NaiveDate};
 
 use crate::calendar::Timeline;
-use crate::periods::{PeriodEdges, ReportingRow, period_edges};
+use crate::periods::{Grain, PeriodEdges, ReportingRow, period_edges, usual_row};
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -20,12 +20,24 @@ pub enum ReportBy {
     /// Months for the first year, on to the end of the quarter the twelfth is in so that no quarter is a short one, then quarters.
     #[default]
     MonthsThenQuarters,
-    /// The scenario's own reporting periods.
-    Reporting,
+    /// The scenario's shifts for as far as it's reported by them, then months to the end.
+    Shifts,
+    Days,
+    Weeks,
 }
 
 impl ReportBy {
-    pub const ALL: [ReportBy; 5] = [ReportBy::Months, ReportBy::Quarters, ReportBy::Years, ReportBy::MonthsThenQuarters, ReportBy::Reporting];
+    pub const ALL: [ReportBy; 7] = [ReportBy::Months, ReportBy::Quarters, ReportBy::Years, ReportBy::MonthsThenQuarters, ReportBy::Shifts, ReportBy::Days, ReportBy::Weeks];
+
+    /// The shift, day or week a report starts by, where it does.
+    pub fn short(self) -> Option<Grain> {
+        match self {
+            ReportBy::Shifts => Some(Grain::Shift),
+            ReportBy::Days => Some(Grain::Day),
+            ReportBy::Weeks => Some(Grain::Week),
+            _ => None,
+        }
+    }
 
     /// As a report's row says it.
     pub fn words(self) -> &'static str {
@@ -34,7 +46,9 @@ impl ReportBy {
             ReportBy::Quarters => "quarters",
             ReportBy::Years => "years",
             ReportBy::MonthsThenQuarters => "months then quarters",
-            ReportBy::Reporting => "reporting periods",
+            ReportBy::Shifts => "shifts then months",
+            ReportBy::Days => "days then months",
+            ReportBy::Weeks => "weeks then months",
         }
     }
 
@@ -43,10 +57,13 @@ impl ReportBy {
         let w = words.trim().to_lowercase();
         Some(match w.as_str() {
             "" => ReportBy::default(),
-            "month" => ReportBy::Months,
+            // Before 0154 a scenario's reporting periods were one list, and a report could be by it.
+            "month" | "reporting" | "reporting periods" => ReportBy::Months,
             "quarter" => ReportBy::Quarters,
             "year" => ReportBy::Years,
-            "reporting" => ReportBy::Reporting,
+            "shift" | "shifts" => ReportBy::Shifts,
+            "day" | "days" => ReportBy::Days,
+            "week" | "weeks" => ReportBy::Weeks,
             w => return ReportBy::ALL.into_iter().find(|b| b.words() == w),
         })
     }
@@ -118,10 +135,12 @@ fn starts_a_quarter(d: NaiveDate) -> bool {
 }
 
 /// The periods a report cuts a schedule into, from its start to its end `end` clock hours in, whole periods but for the first,
-/// which starts when the schedule does. `reporting` is the scenario's own, for a report by those.
+/// which starts when the schedule does. `reporting` is the scenario's
+/// own, for how long its shifts, days or weeks are and how far they run.
 pub fn report_edges(by: ReportBy, year: YearStart, reporting: &[ReportingRow], line: &Timeline, end: f64) -> PeriodEdges {
-    if by == ReportBy::Reporting {
-        return period_edges(reporting, line, end);
+    if let Some(grain) = by.short() {
+        let row = reporting.iter().find(|r| r.grain == grain).copied().unwrap_or_else(|| usual_row(grain));
+        return period_edges(&[row, usual_row(Grain::Month)], line, end);
     }
     let mut out = PeriodEdges::default();
     let mut from = line.start;
@@ -196,10 +215,24 @@ mod tests {
     }
 
     #[test]
+    fn a_report_by_days_has_as_many_as_the_scenario_then_months_to_the_end() {
+        use crate::periods::Until;
+        let line = Timeline { start: day(2027, 1, 30) };
+        let of = |reporting: &[ReportingRow]| report_edges(ReportBy::Days, YearStart::July, reporting, &line, 90.0 * 24.0);
+        // Four days to 3 February, then the rest of February, March and April.
+        let four = of(&[ReportingRow { to: Some(Until::Date(day(2027, 2, 3))), ..usual_row(Grain::Day) }]);
+        assert_eq!(four.labels, ["2027-01-30", "2027-01-31", "2027-02-01", "2027-02-02", "2027-02", "2027-03", "2027-04"]);
+        assert_eq!(four.from[4], "2027-02-03");
+        // One with no days of its own has the usual: six months of them, more than this run.
+        assert_eq!(of(&[]).labels.len(), 90);
+        assert_eq!((ReportBy::read("reporting periods"), ReportBy::read("Days")), (Some(ReportBy::Months), Some(ReportBy::Days)));
+    }
+
+    #[test]
     fn what_a_report_is_by_reads_back_as_it_s_written() {
         for by in ReportBy::ALL {
             assert_eq!(ReportBy::read(&by.words().to_uppercase()), Some(by));
         }
-        assert_eq!((ReportBy::read(""), ReportBy::read("week"), YearStart::read("Jul"), YearStart::read("June")), (Some(ReportBy::MonthsThenQuarters), None, Some(YearStart::July), None));
+        assert_eq!((ReportBy::read(""), ReportBy::read("fortnight"), YearStart::read("Jul"), YearStart::read("June")), (Some(ReportBy::MonthsThenQuarters), None, Some(YearStart::July), None));
     }
 }

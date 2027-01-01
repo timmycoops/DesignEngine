@@ -522,7 +522,7 @@ fn what_cannot_be_blended_is_refused() {
     assert!(e.contains("1 block of coal has no washability, first S1 › B1 › L"), "{e}");
     given(&mut s, id, "process,source\nCoal dig,Ply\n", PRODUCTS, CURVES);
     assert!(refused(&mut s, id).contains("source names Ply, which isn't a level, field or grouping of Reserves"));
-    assert!(s.run("schedule.blend", json!({ "schedule": id, "by": "week" })).unwrap_err().to_string().contains("reporting, month, quarter or year"));
+    assert!(s.run("schedule.blend", json!({ "schedule": id, "by": "week" })).unwrap_err().to_string().contains("months then years, month, quarter or year"));
     assert!(!s.project().objects().any(|o| o.name.contains("blend")));
 
     // A scenario not run has no coal.

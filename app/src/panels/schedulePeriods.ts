@@ -4,8 +4,23 @@ import type { PeriodsView, ScheduleResultsView } from '../bridge';
 import { dayWords, timeWords } from './format.ts';
 
 export type PeriodKey = PeriodsView['what'];
-export const PERIOD_KEYS: readonly PeriodKey[] = ['by month', 'by quarter', 'by year', 'reporting'];
-export const PERIOD_WORDS: Record<PeriodKey, string> = { 'by month': 'Month', 'by quarter': 'Quarter', 'by year': 'Year', reporting: 'Reporting period' };
+export const PERIOD_WORDS: Record<PeriodKey, string> = { 'by shift': 'Shift', 'by day': 'Day', 'by week': 'Week', 'by month': 'Month', 'by quarter': 'Quarter', 'by year': 'Year' };
+
+/** The periods a run is reported by, finest first (decision 0154). */
+export const tickedKeys = (view: { periods: readonly Pick<PeriodsView, 'what' | 'ticked'>[] }): PeriodKey[] => view.periods.filter((p) => p.ticked).map((p) => p.what);
+
+/** The list of those picked: the kind asked for if it's ticked, else months, else the coarsest that is. */
+export function shownBy<P extends Pick<PeriodsView, 'what' | 'ticked'>>(view: { periods: readonly P[] }, kind: PeriodKey): P | undefined {
+  const on = view.periods.filter((p) => p.ticked);
+  return on.find((p) => p.what === kind) ?? on.find((p) => p.what === 'by month') ?? on[on.length - 1] ?? view.periods.find((p) => p.what === 'by month');
+}
+
+/** The same at a date: months where it's after the shifts, days or weeks stop, and `stopped` says so. */
+export function shownAt<P extends Pick<PeriodsView, 'what' | 'ticked' | 'until'>>(view: { periods: readonly P[]; end_hour: number }, kind: PeriodKey, hour: number): { periods: P | undefined; stopped: P | null } {
+  const periods = shownBy(view, kind);
+  if (!periods || hour <= periods.until || periods.until >= view.end_hour) return { periods, stopped: null };
+  return { periods: view.periods.find((p) => p.what === 'by month') ?? periods, stopped: periods };
+}
 
 /**
  * Clock hours from the start's midnight as a date and time, to the minute (`5 Feb 2027 20:34`), or the day alone. Kept to
@@ -53,9 +68,9 @@ export function periodAt(edges: number[], hour: number): number {
   return k;
 }
 
-/** A period's first and last clock hour, the last period's to the schedule's end. */
-export function periodSpan(p: PeriodsView, k: number, end: number): [number, number] {
-  return [p.edges[k] ?? 0, k + 1 < p.edges.length ? p.edges[k + 1] : end];
+/** A period's first and last clock hour. */
+export function periodSpan(p: Pick<PeriodsView, 'edges' | 'until'>, k: number): [number, number] {
+  return [p.edges[k] ?? 0, k + 1 < p.edges.length ? p.edges[k + 1] : p.until];
 }
 
 /** Leaves finished up to and in period `k`. */

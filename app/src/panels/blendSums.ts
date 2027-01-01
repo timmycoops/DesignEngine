@@ -60,11 +60,11 @@ export function leadView(view: BlendView): BlendView {
   };
 }
 
-export type BlendBy = 'month' | 'quarter' | 'year' | 'reporting';
-export const BLEND_BYS: readonly BlendBy[] = ['month', 'quarter', 'year', 'reporting'];
-export const BY_WORDS: Record<BlendBy, string> = { month: 'Month', quarter: 'Quarter', year: 'Year', reporting: 'Reporting' };
+export type BlendBy = 'month' | 'quarter' | 'year' | 'months then years';
+export const BLEND_BYS: readonly BlendBy[] = ['month', 'quarter', 'year', 'months then years'];
+export const BY_WORDS: Record<BlendBy, string> = { month: 'Month', quarter: 'Quarter', year: 'Year', 'months then years': 'Months, then years' };
 /** One of them, in a sentence. */
-export const oneOf = (by: string) => (by === 'reporting' ? 'period' : by || 'month');
+export const oneOf = (by: string) => (by === 'months then years' ? 'period' : by || 'month');
 
 /** A sum weighted by tonnes, none where any part of it with tonnes has no value. */
 function weighted(parts: { tonnes: number; value: number | null }[]): number | null {

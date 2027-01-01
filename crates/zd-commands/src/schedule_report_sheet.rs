@@ -8,7 +8,7 @@ use serde::Serialize;
 use zd_core::{ObjectId, Project};
 use zd_sched::{ReportBy, YearStart};
 
-use crate::builtin::{PictureAt, ReportAsk, ReportRows, ReportSection, ScheduleReportView, SetupCache, pits_by, schedule_ran_at, schedule_report, schedule_report_days, schedule_reports, scheduled_levels};
+use crate::builtin::{PictureAt, ReportAsk, ReportRows, ReportSection, ScheduleReportView, SetupCache, pits_by, reporting_rows, schedule_ran_at, schedule_report, schedule_report_days, schedule_reports, scheduled_levels};
 use crate::report::{file_safe, now_ms, reports_folder, reports_named, write_report_file};
 use crate::schedule_report_html::{PageMade, page};
 use crate::{CommandError, Session};
@@ -82,13 +82,17 @@ pub fn schedule_reports_listed(project: &Project, schedule: ObjectId) -> Result<
         reports.push(ReportRows::first());
     }
     let levels = scheduled_levels(project, schedule);
+    // Shifts, days and weeks where it's reported by them, or a report is already.
+    let ticked = reporting_rows(project, schedule).0;
+    let by = ReportBy::ALL.into_iter().filter(|b| b.short().is_none_or(|g| ticked.iter().any(|r| r.grain == g)) || reports.iter().any(|r| r.by == *b));
+    let by = by.map(ReportBy::words).collect();
     let listed = |r: ReportRows| ReportListed { sections: r.sections.iter().map(|s| s.words()).collect(), by: r.by.words(), year_starts: r.year.words(), view: r.view, look: r.look, name: r.name };
     Ok(ReportsListed {
         own,
         reports: reports.into_iter().map(listed).collect(),
         sections: ReportSection::ALL.map(ReportSection::words).to_vec(),
         by_pit: ReportSection::ByPit.heading(&pits_by(&levels)),
-        by: ReportBy::ALL.map(ReportBy::words).to_vec(),
+        by,
         years: [YearStart::January, YearStart::July].map(YearStart::words).to_vec(),
     })
 }

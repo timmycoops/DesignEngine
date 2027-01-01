@@ -861,8 +861,7 @@ fn new_rows<'a>(part: &str, columns: &[&'a str], day: &'a str) -> Vec<Vec<&'a st
     match part {
         "calendars" if !day.is_empty() => vec![vec!["Site", day, "24", "", "", "", ""]],
         "dependencies" => DEPENDENCY_ROWS.iter().map(|r| std::iter::once(*r).chain(std::iter::repeat_n("", columns.len() - 1)).collect()).collect(),
-        // The reporting periods a scenario starts with (0130, S3): shifts to six months, days to two years, months to five,
-        // years after.
+        // The reporting periods a scenario starts with (0154): days for six months, months and years.
         "periods" => zd_sched::periods::default_reporting_words().into_iter().map(|r| r.to_vec()).collect(),
         // One density, a day's campaign, four changes a month, 800 t/h and usual moistures (0135, CB3 and CB4).
         "plant" => vec![zd_sched::blend_inputs::PLANT_ROW.to_vec()],

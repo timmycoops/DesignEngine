@@ -32,7 +32,7 @@ cost off a fuel price had to be worked out somewhere else and typed in.
 reads them as it reads a field and knows nothing of formulas. The rest are filled in on a copy of their table first, in the order they read
 each other. What a setup's formulas look up marks the run, so a changed table makes it out of date and one put back doesn't. A case that moves
 a number moves a formula's answer. `assign.rs` groups the rows a date changes; `paths.rs` keeps each task's dated rates, and `sequence.rs`
-takes the one in force when the task starts. A rates table gets its `from` column when a date is first typed. File version 32.
+takes the one in force when the task starts. A rates table gets its `from` column when a date is first typed. File version 33.
 
 **In the app**, typing `=` in a number of the setup opens a card at the cell: the formula with the names it can read, and what it gives, on the
 first block of each strip for a rate (each block, where it's for one strip). Clicking a formula opens it again, and a right-click has By a formula. It's one card for every page,

@@ -37,8 +37,8 @@ pub struct Schedule {
     /// project. A copy may start from another survey.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<ObjectId>,
-    /// Its reporting periods (decision 0130, S3): a row a grain and how far it runs (shifts to six months, days to two
-    /// years, months to five, years after), the output cut into them when shown. None reads that default.
+    /// Its reporting periods (decision 0154): a row a period it's reported by, each a list of its own over the run, and how far shifts,
+    /// days and weeks go. None reads days for six months, months and years.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub periods: Option<ObjectId>,
     /// Its equipment paths (0130, S5): a row a line of a unit's path (unit or class, line, process, place, advance),

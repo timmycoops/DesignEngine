@@ -111,7 +111,7 @@ export function compareRows(all: readonly Compared[], base: number): CompareRow[
     row('waiting', 'Most coal waiting', 'kt', mostWaiting),
   ];
   const by = from.state.by;
-  if (views.every((v) => v.state.by === by)) rows.push(row('periods', `${by === 'reporting' ? 'Periods' : `${oneOf(by).charAt(0).toUpperCase()}${oneOf(by).slice(1)}s`} to wash it all`, '', periodsWashing));
+  if (views.every((v) => v.state.by === by)) rows.push(row('periods', `${oneOf(by) === 'period' ? 'Periods' : `${oneOf(by).charAt(0).toUpperCase()}${oneOf(by).slice(1)}s`} to wash it all`, '', periodsWashing));
   // The first of the base's products by rank, by the end of its first year.
   const first = [...from.products].sort((a, b) => a.rank - b.rank)[0];
   const year = from.periods[0]?.from.slice(0, 4);
@@ -210,7 +210,7 @@ export function unlikeKind(base: Compared, other: Compared): string[] {
     const cuts = (c: Compared) => (c.view.plant?.used ? `washed on ${c.view.plant.name}'s yields` : 'cut perfectly');
     out.push(`${other.name}'s coal is ${cuts(other)}, ${base.name}'s ${cuts(base)}`);
   }
-  if (a.state.by !== b.state.by) out.push(`${other.name} is blended by ${b.state.by === 'reporting' ? 'its reporting periods' : oneOf(b.state.by)}, ${base.name} by ${a.state.by === 'reporting' ? 'its reporting periods' : oneOf(a.state.by)}`);
+  if (a.state.by !== b.state.by) out.push(`${other.name} is blended by ${oneOf(b.state.by) === 'period' ? b.state.by : oneOf(b.state.by)}, ${base.name} by ${oneOf(a.state.by) === 'period' ? a.state.by : oneOf(a.state.by)}`);
   return out;
 }
 /** What else sets a scenario apart from the base besides its digging, so a difference isn't taken for the digging's. */

@@ -24,7 +24,7 @@ export function amountSaid(v: number, unit: string): string {
   return `${fmt(v)} ${unitName(unit)}`.trim();
 }
 
-const SPAN: Record<string, string> = { 'by month': 'month', 'by quarter': 'quarter', 'by year': 'year' };
+const SPAN: Record<string, string> = { 'by shift': 'shift', 'by day': 'day', 'by week': 'week', 'by month': 'month', 'by quarter': 'quarter', 'by year': 'year' };
 const MOST_UNITS = 4;
 /** At or over this share of its hours a unit is busy throughout. */
 const ALL = 0.995;

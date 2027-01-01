@@ -32,7 +32,7 @@ use zd_sched::blend::{Blend, Fraction, Left, Limit, Made, Product, SAME_CUT, Sou
 use zd_sched::blend_highs::Highs;
 use zd_sched::blend_inputs::{Bypass, Curve, Feed, Moisture, PlantRows, ProductRows, Washability, approximate, feed_from_table, mix, plant_from_table, products_from_table, washability_from_table};
 use zd_sched::campaign::{AtDensities, Dug, Plan, Wash, at_the_plant, campaign_plans};
-use zd_sched::periods::{PeriodEdges, PeriodKind, TaskSpans, a_month_at_the_least, each_share};
+use zd_sched::periods::{PeriodEdges, PeriodKind, TaskSpans, each_share};
 use zd_sched::paths::Mark;
 use zd_sched::plant_run::{Beside, Heap, Held, Ran};
 use zd_sched::{Timeline, amount};
@@ -42,7 +42,7 @@ use super::schedule_blend_plant::{ASH, Asked, PlantYields, no_yield_said, plant_
 use super::schedule_blend_price::{BY_PRICE, Goods, WORTH_TABLE, goods, money, worth_said, worth_written};
 use super::schedule_blend_run::{BALANCE_TABLE, PILES_TABLE, PLANT_RUN_TABLE, RUN_ON, Rated, ran, rated, run_said, run_written, water_added};
 use super::schedule::{SCHEDULE_ATTRIBUTE, SCHEDULE_TABLE_ATTRIBUTE, SCHEDULES_LAYER};
-use super::schedule_results::{ScheduleResultsView, first_day, numbers, output_of, reporting_rows, result_tables, schedule_results, unit_clocks, words};
+use super::schedule_results::{ScheduleResultsView, first_day, numbers, output_of, result_tables, schedule_results, unit_clocks, words};
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// Which of a schedule's tables each table of a blend is, and the end of its name.
@@ -64,13 +64,16 @@ pub struct BlendSchedule;
 #[serde(deny_unknown_fields)]
 pub struct BlendScheduleParams {
     pub schedule: ObjectId,
-    /// `reporting` (the scenario's reporting periods, those shorter than a month as months), `month`, `quarter` or `year`.
-    #[serde(default = "by_reporting")]
+    /// `months then years` (months for five years, then years), `month`, `quarter` or `year`.
+    #[serde(default = "months_then_years")]
     pub by: String,
 }
 
-fn by_reporting() -> String {
-    "reporting".into()
+/// What a blend goes by unless told otherwise. One made before 0154 was by `reporting`, the scenario's own.
+pub(super) const MONTHS_THEN_YEARS: &str = "months then years";
+
+fn months_then_years() -> String {
+    MONTHS_THEN_YEARS.into()
 }
 
 /// A table of a scenario's part, its calculated columns and its cells' formulas worked out.
@@ -328,13 +331,9 @@ fn coal_dug(project: &Project, schedule: &Object, s: &Schedule, by: &str, given:
     // The run's own are the first of them, the same however far they go on.
     let until = results.end_hour + RUN_ON;
     let periods = match by {
-        "reporting" => {
-            let (rows, why) = reporting_rows(project, schedule.id);
-            said.extend(why.map(|w| format!("{w}: the usual reporting periods are used")));
-            zd_sched::period_edges(&a_month_at_the_least(&rows), &line, until)
-        }
+        MONTHS_THEN_YEARS | "reporting" => zd_sched::period_edges(&zd_sched::periods::months_then_years(), &line, until),
         w => {
-            let kind = [("month", PeriodKind::Month), ("quarter", PeriodKind::Quarter), ("year", PeriodKind::Year)].into_iter().find(|(k, _)| *k == w).ok_or_else(|| format!("blend by {w:?}: reporting, month, quarter or year"))?.1;
+            let kind = [("month", PeriodKind::Month), ("quarter", PeriodKind::Quarter), ("year", PeriodKind::Year)].into_iter().find(|(k, _)| *k == w).ok_or_else(|| format!("blend by {w:?}: {MONTHS_THEN_YEARS}, month, quarter or year"))?.1;
             zd_sched::kind_edges(kind, &line, until)
         }
     };
@@ -1243,24 +1242,23 @@ fn table_mark(t: &Table) -> String {
 }
 
 /// What a blend reads, a mark of what each says: the run, the table scheduled and the blender's own tables.
-fn read_marks<'a>(project: &'a Project, schedule: &'a Object, s: &Schedule, by: &str) -> Vec<(&'a Object, String)> {
+fn read_marks<'a>(project: &'a Project, schedule: &'a Object, s: &Schedule) -> Vec<(&'a Object, String)> {
     let mut out = Vec::new();
     let output = output_of(project, &schedule.name).map(|(o, _)| o);
     out.extend(output.into_iter().chain(s.table.and_then(|id| project.object(id)).map(|o| &**o)).filter_map(|o| if let Body::Table(t) = &o.body { Some((o, table_mark(t))) } else { None }));
-    out.extend(own_marks(project, s, by));
+    out.extend(own_marks(project, s));
     // Which way its products are made is on the scenario itself.
     out.extend((s.made_by == BY_PRICE).then(|| (schedule, BY_PRICE.to_string())));
     out
 }
 
 /// The same of the blender's own tables and what else they read, but not the run or the table scheduled.
-pub(super) fn own_marks<'a>(project: &'a Project, s: &Schedule, by: &str) -> Vec<(&'a Object, String)> {
+pub(super) fn own_marks<'a>(project: &'a Project, s: &Schedule) -> Vec<(&'a Object, String)> {
     let mut out: Vec<(&Object, String)> = Vec::new();
-    let periods = s.periods.filter(|_| by == "reporting");
     // The plant's hours and piles, read only where it has a rate.
     let rate = part_table(project, s.plant).ok().flatten().is_some_and(|t| plant_from_table(&t).is_ok_and(|p| p.rate.is_some()));
     let [stockpiles, calendars, downtime] = [s.stockpiles, s.calendars, s.downtime].map(|id| id.filter(|_| rate));
-    for id in [s.feed, s.products, s.prices, s.plant, s.washability, periods, stockpiles, calendars, downtime].into_iter().flatten() {
+    for id in [s.feed, s.products, s.prices, s.plant, s.washability, stockpiles, calendars, downtime].into_iter().flatten() {
         let Some(o) = project.object(id) else { continue };
         if let Body::Table(t) = &o.body {
             // Worked out, so a parameter its calculated columns read is part of what it says.
@@ -1298,12 +1296,12 @@ pub fn blend_table<'a>(project: &'a Project, id: ObjectId, what: &str) -> Option
     }
 }
 
-/// The periods a scenario was last blended by, else its reporting periods.
+/// The periods a scenario was last blended by, else months then years.
 pub(super) fn blended_by(project: &Project, id: ObjectId) -> String {
     let written = project.object(id).and_then(|o| result_tables(project.objects(), &o.name).into_iter().find(|r| r.what == BLEND_TABLES[0]));
     match written.and_then(|r| project.object(r.id)).and_then(|t| t.attributes.get(BLEND_BY_ATTRIBUTE)) {
-        Some(AttrValue::Text(by)) if !by.is_empty() => by.clone(),
-        _ => by_reporting(),
+        Some(AttrValue::Text(by)) if !by.is_empty() && by != "reporting" => by.clone(),
+        _ => months_then_years(),
     }
 }
 
@@ -1315,9 +1313,9 @@ pub fn schedule_blend_state(project: &Project, id: ObjectId) -> Result<BlendStat
         _ => String::new(),
     };
     let Some(t) = result_tables(project.objects(), &o.name).into_iter().find(|r| r.what == BLEND_TABLES[0]).and_then(|r| project.object(r.id)) else { return Ok(BlendState { mode: s.blend.clone(), ..BlendState::default() }) };
-    let (kept, by) = (text(&t.attributes, BLEND_READ_ATTRIBUTE), text(&t.attributes, BLEND_BY_ATTRIBUTE));
+    let (kept, by) = (text(&t.attributes, BLEND_READ_ATTRIBUTE), blended_by(project, id));
     let was: HashMap<&str, &str> = kept.lines().filter_map(|l| l.split_once('\t')).collect();
-    let now = read_marks(project, o, s, &by);
+    let now = read_marks(project, o, s);
     let output = output_of(project, &o.name).map(|(o, _)| o.id);
     let changed = match now.iter().find(|(x, m)| was.get(x.id.to_string().as_str()) != Some(&m.as_str())) {
         Some((x, _)) if Some(x.id) == output => Some(format!("{} has been run since", o.name)),
@@ -1371,7 +1369,7 @@ impl Command for BlendSchedule {
             name: Self::NAME,
             summary: "Blend the coal a scenario's run dug into its products, by rank or by price as the scenario says, a period at a time: the most its washability allows at the specs, what each spec holds back, and where every tonne went; and with a plant, the campaigns it can run beside it; where the table has a plant step, the best its own yields allow as well; the run is only read",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "The scenario, run, with its feed, products and washability tables")],
-            params: vec![Field::new("by", FieldType::Text, "reporting (its reporting periods, a month at the shortest), month, quarter or year")],
+            params: vec![Field::new("by", FieldType::Text, "months then years (months for five years, the default), month, quarter or year")],
             outputs: vec![
                 Field::object("products", ObjectKind::Table, "A row a product a period: its tonnes, its qualities, what held it back and, with prices, what it sells for"),
                 Field::object("specs", ObjectKind::Table, "A row a spec of each: what it came to and the tonnes, or by price the money, easing it by one adds"),
@@ -1415,7 +1413,7 @@ impl Command for BlendSchedule {
         if let Some(b) = &goods.beside {
             tables.push((WORTH_TABLE, worth_written(&rows, b).map_err(invalid)?));
         }
-        let read = read_marks(project, o, s, &by).into_iter().map(|(o, m)| format!("{}\t{m}", o.id)).collect::<Vec<_>>().join("\n");
+        let read = read_marks(project, o, s).into_iter().map(|(o, m)| format!("{}\t{m}", o.id)).collect::<Vec<_>>().join("\n");
 
         let earlier = result_tables(inputs.objects(), &o.name);
         let layer = if s.layer.is_empty() { SCHEDULES_LAYER.to_string() } else { s.layer.clone() };

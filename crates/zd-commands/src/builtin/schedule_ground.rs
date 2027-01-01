@@ -12,7 +12,7 @@ use chrono::{Duration, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use zd_core::{AttrValue, Attributes, Body, Change, Grid, ObjectId, ObjectKind, Surface, TriMesh};
 use zd_geom::{Dug, ExactGround, MOST_MERGE_NODES, MinedOut, PolygonBoolean, at_most, dug_outline, lattice_over, sample_surface_on_grid, triangulate_grid};
-use zd_sched::{Timeline, amount};
+use zd_sched::{Grain, Timeline, amount};
 
 use super::schedule::SCHEDULE_ATTRIBUTE;
 use super::schedule_results::{PeriodsView, ScheduleResultsView, schedule_results, solid_leaves_of};
@@ -22,26 +22,32 @@ use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcom
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EveryPeriod {
+    Shift,
+    Day,
+    Week,
+    /// Before 0154 a scenario's reporting periods were one list, and one could be made every `reporting`.
+    #[serde(alias = "reporting")]
     Month,
     Quarter,
     Year,
-    /// The scenario's own reporting periods.
-    Reporting,
 }
 
 impl EveryPeriod {
     /// As the results name them.
     fn words(self) -> &'static str {
         match self {
-            EveryPeriod::Month => "by month",
-            EveryPeriod::Quarter => "by quarter",
-            EveryPeriod::Year => "by year",
-            EveryPeriod::Reporting => "reporting",
+            EveryPeriod::Shift => Grain::Shift,
+            EveryPeriod::Day => Grain::Day,
+            EveryPeriod::Week => Grain::Week,
+            EveryPeriod::Month => Grain::Month,
+            EveryPeriod::Quarter => Grain::Quarter,
+            EveryPeriod::Year => Grain::Year,
         }
+        .by()
     }
 
     pub(super) fn of(self, view: &ScheduleResultsView) -> Result<&PeriodsView, CommandError> {
-        view.periods.iter().find(|p| p.what == self.words() && !p.edges.is_empty()).ok_or_else(|| CommandError::Invalid(format!("{} has no periods {}: run it again", view.name, self.words())))
+        view.periods.iter().find(|p| p.what == self.words() && !p.edges.is_empty()).ok_or_else(|| CommandError::Invalid(format!("{} isn't reported {}: tick it in its reporting periods", view.name, self.words())))
     }
 }
 
@@ -164,10 +170,10 @@ impl<'a> RunBlocks<'a> {
     }
 
     /// The period a leaf is of: the one its digging ends in, an end on an edge the earlier one's, as the period tables
-    /// count; none for one nothing digs.
+    /// count; none for one nothing digs, or dug after they stop.
     fn period_of(&self, leaf: usize, periods: &PeriodsView) -> Option<usize> {
         let finish = self.dug.finish[leaf];
-        finish.is_finite().then(|| periods.edges.partition_point(|e| *e < finish).max(1) - 1)
+        (finish.is_finite() && finish <= periods.until).then(|| periods.edges.partition_point(|e| *e < finish).max(1) - 1)
     }
 
     /// Each period's outline in plan of what was finished in it, how many slivers it left out, and its leaves in order;
@@ -292,7 +298,7 @@ impl Command for SurfaceAt {
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "A schedule that has been run and names its starting surface")],
             params: vec![
                 Field::new("at", FieldType::Text, "The date: 2027-03-31 (the end of that day) or 2027-03-31 14:30. This or `every`"),
-                Field::new("every", FieldType::Text, "One at the end of every `month`, `quarter`, `year` or `reporting` period. This or `at`"),
+                Field::new("every", FieldType::Text, "One at the end of every `month`, `quarter` or `year`, or every `shift`, `day` or `week` the schedule is reported by. This or `at`"),
                 Field::new("output", FieldType::Text, "`grid` (the default) or `surface` (exact)"),
                 Field::new("cell", FieldType::Number { unit: "m" }, "The grid's cell; 5 m unless set, or the starting grid's own"),
                 Field::new("layer", FieldType::Layer, "Layer for what's made"),
@@ -315,7 +321,7 @@ impl Command for SurfaceAt {
             (None, Some(every)) => {
                 let periods = every.of(&run.view)?;
                 (0..periods.edges.len())
-                    .map(|k| GroundDate { label: periods.labels[k].clone(), period: Some(periods.labels[k].clone()), date: periods.to[k].clone(), hour: periods.edges.get(k + 1).copied().unwrap_or(f64::MAX) })
+                    .map(|k| GroundDate { label: periods.labels[k].clone(), period: Some(periods.labels[k].clone()), date: periods.to[k].clone(), hour: periods.edges.get(k + 1).copied().unwrap_or(if periods.until < run.view.end_hour { periods.until } else { f64::MAX }) })
                     .collect()
             }
             _ => return Err(CommandError::Invalid("give the date (`at`) or a surface every period (`every`), one of the two".into())),
@@ -490,7 +496,7 @@ impl Command for PeriodPolygons {
             summary: "The outline in plan of what a schedule dug in each period, as closed strings with the period and its units as attributes",
             inputs: vec![Field::object("schedule", ObjectKind::Schedule, "A schedule that has been run")],
             params: vec![
-                Field::new("every", FieldType::Text, "Every `month` (the default), `quarter`, `year` or `reporting` period"),
+                Field::new("every", FieldType::Text, "Every `month` (the default), `quarter` or `year`, or every `shift`, `day` or `week` the schedule is reported by"),
                 Field::new("layer", FieldType::Layer, "Layer for the polygons"),
                 Field::new("name", FieldType::Text, "What each is called, its period after it"),
             ],
