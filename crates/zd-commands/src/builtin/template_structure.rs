@@ -228,6 +228,8 @@ pub struct BlockRead {
     pub from: Option<String>,
     /// The seam model gives it as the blocks are interrogated, so none has it yet.
     pub interrogated: bool,
+    /// Measured off each solid as the table runs, as none has a volume yet (0161).
+    pub measured: bool,
     /// How many of the blocks have it.
     pub blocks: usize,
 }
@@ -274,7 +276,7 @@ pub(super) fn block_reads(project: &Project, template: &Template, solids: &[Obje
     let read = |name: &str, level: bool, default: Option<String>, words: bool, fields: Vec<String>| {
         let from = find(name);
         let blocks = from.as_ref().and_then(|f| have.get(f)).copied().unwrap_or(0);
-        BlockRead { name: name.to_string(), level, default, words, fields, interrogated: blocks == 0 && from.as_ref().is_some_and(|f| variables.contains(f)), from, blocks }
+        BlockRead { name: name.to_string(), level, default, words, fields, interrogated: blocks == 0 && from.as_ref().is_some_and(|f| variables.contains(f)), measured: false, from, blocks }
     };
     let mut reads: Vec<BlockRead> = template.levels.iter().map(|l| read(&l.name, true, l.default.clone(), true, Vec::new())).collect();
     if let Some(flow) = &template.flow {
@@ -294,6 +296,12 @@ pub(super) fn block_reads(project: &Project, template: &Template, solids: &[Obje
             if !reads.iter().any(|r| r.name.eq_ignore_ascii_case(attribute)) {
                 reads.push(read(attribute, false, None, words, fields));
             }
+        }
+    }
+    // No volume on any block: the run measures them all, so each measure the dataflow reads comes from that.
+    if reads.iter().any(|r| r.name.eq_ignore_ascii_case("volume") && r.from.is_none()) {
+        for r in reads.iter_mut().filter(|r| !r.level && r.from.is_none()) {
+            r.measured = super::MEASURES.iter().any(|m| m.eq_ignore_ascii_case(&r.name));
         }
     }
     Ok(BlockReads { blocks: solids.len(), reads, attributes: have.into_keys().collect(), variables: variables.into_iter().collect(), interrogates, wants_model: template.flow.is_some() && (interrogates || template.reserves.stack.is_empty()) })

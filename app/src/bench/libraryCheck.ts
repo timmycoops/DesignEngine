@@ -304,6 +304,7 @@ async function driven(path: string, log: (line: string) => void, show: Show, api
   await checkTabs(path, base.id, other.id, show, expect, picture);
   await checkTemplate(show, expect, picture);
   await checkStructure(base.id, show, expect, picture);
+  await checkShipped(show, expect, picture);
   return { ...results, failures };
 }
 
@@ -538,6 +539,40 @@ async function checkStructure(base: string, show: Show, expect: (what: string, o
   const differs = was.names.filter((n, i) => !n.startsWith('Summary\\Audit\\') && was.cells.some((r, k) => !same(r[i], now.cells[k]?.[now.names.indexOf(n)])));
   expect('added and run, the new table has the same fields and the same number in every strip, one undo', !!done && was.names.length > 5 && was.rows > 1 && was.rows === now.rows && JSON.stringify([...was.names].sort()) === JSON.stringify([...now.names].sort()) && differs.length === 0 && (await undoMark()) === undos + 1, { said: done?.slice(0, 400), fields: [was.names.length, now.names.length], rows: [was.rows, now.rows], differs: differs.slice(0, 8), undos: (await undoMark()) - undos });
   await picture?.('library-17-built');
+}
+
+/**
+ * The mine plan template that comes with the app (decision 0161): in Use a template… with no work by the site, its note said,
+ * and put on the demo's blocks it gives the money columns, a scenario that runs, and a margin in every strip.
+ */
+async function checkShipped(show: Show, expect: (what: string, ok: boolean, detail?: unknown) => void, picture: ((name: string) => Promise<void>) | null) {
+  const made = (await runCommand('table.new', { name: 'Planned pit' })).record.outputs[0].id;
+  await show(await projectSummary());
+  (await until(() => row('case', 'Planned pit'), 15_000))?.click();
+  await until(() => q('[data-slot="table-bar"]')?.dataset.table === made, 15_000);
+  const at = (sel: string) => tablePart(made, sel);
+  if (!at('[data-slot="template"]')) (await formButton('setup', 'table-template'))?.click();
+  (await until(() => at('[data-slot="template-card"][data-template="library:Mine plan"]'), 15_000))?.click();
+  const note = (await until(() => at('[data-slot="template-note"]'), 10_000))?.textContent ?? '';
+  const layer = await until(() => at('[data-slot="template-layer"]') as HTMLSelectElement | null, 10_000);
+  pick(layer, [...(layer?.options ?? [])].find((o) => o.textContent?.startsWith('9 blocks ('))?.value ?? '');
+  const go = () => at('[data-slot="template-go"]') as HTMLButtonElement | null;
+  await until(() => go()?.disabled === false && document.querySelectorAll('[data-slot="template-reads"] [data-read]').length > 0, 30_000);
+  await wait(500);
+  await picture?.('library-18-mine-plan');
+  expect('the app lists its own mine plan template, and says its rates and prices are made up', /made up/.test(note), { note });
+  go()?.click();
+  const done = await until(() => [...document.querySelectorAll('[data-slot="table-said"], [data-slot="template-refused"]')].map((e) => e.textContent ?? '').find((t) => t.includes('Ran Planned pit') || t.includes('refused')) ?? null, 180_000);
+  const plan = (await projectSummary()).objects.find((o) => o.kind === 'schedule' && o.name.startsWith('Base plan'));
+  if (plan) await runCommand('schedule.run', { schedule: plan.id });
+  await show(await projectSummary());
+  const columns = ['Scheduled\\Coal\\tonnes', 'Revenue', 'Waste cost', 'Coal cost', 'Margin'];
+  const g = await tableGrid({ of: 'table', table: made }, { group: ['strip'], columns, open: [] });
+  // Margin is revenue less both costs on every row, the total's too.
+  const adds = g.rows.filter((r) => typeof r.cells[4] === 'number' && Math.abs((r.cells[1] as number) - (r.cells[2] as number) - (r.cells[3] as number) - (r.cells[4] as number)) <= 1e-6 * Math.abs(r.cells[1] as number));
+  expect('put on a pit and its schedule run, every strip has its margin', !!done && !!plan && g.rows.length > 1 && adds.length === g.rows.length, { done: done?.slice(0, 200), plan: !!plan, rows: g.rows.length, adds: adds.length, said: g.said });
+  await wait(800);
+  await picture?.('library-19-mine-plan-run');
 }
 
 /**

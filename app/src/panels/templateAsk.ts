@@ -149,6 +149,7 @@ const picks = (reads: BlockRead[]) => Object.fromEntries(reads.flatMap((r) => (r
 
 /** What's said of one thing the template reads: how many blocks have it, or why none does. */
 export function readWords(r: BlockRead, blocks: number): { text: string; missing: boolean } {
+  if (r.measured) return { text: 'measured as it runs', missing: false };
   if (r.interrogated) return { text: 'read from the seam model', missing: false };
   if (!r.from) return { text: r.default ? `none: all go in ${r.default}` : r.level ? 'not found' : 'not found: no value', missing: !r.default };
   return { text: r.blocks === blocks ? 'on every block' : `on ${fmt(r.blocks)} of ${plural(blocks, 'block')}`, missing: false };

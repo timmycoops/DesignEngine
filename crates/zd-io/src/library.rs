@@ -70,10 +70,14 @@ pub fn read_library(path: impl AsRef<Path>) -> Result<Library, StoreError> {
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(path)?)).map_err(|e| StoreError::Format(format!("{}: {e}", path.display())))?;
     let mut text = String::new();
     zip.by_name(ENTRY).map_err(|e| StoreError::Format(format!("{}: {ENTRY}: {e}", path.display())))?.read_to_string(&mut text)?;
-    let bad = |e: String| StoreError::Format(format!("{}: {ENTRY}: {e}", path.display()));
-    let mut value: Value = serde_json::from_str(&text).map_err(|e| bad(e.to_string()))?;
-    bring_up(&mut value).map_err(bad)?;
-    serde_json::from_value(value).map_err(|e| bad(e.to_string()))
+    library_of(&text).map_err(|e| StoreError::Format(format!("{}: {ENTRY}: {e}", path.display())))
+}
+
+/// A library from its JSON, one saved by an older build brought up to this one's.
+pub fn library_of(text: &str) -> Result<Library, String> {
+    let mut value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    bring_up(&mut value)?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
 /// Writes a library file, beside it first and then swapped in.
@@ -109,7 +113,7 @@ mod tests {
         let path = dir.join("site.zdlib");
         assert_eq!(read_library(&path).unwrap(), Library::default());
         let mut lib = Library::default();
-        let item = |note: &str| LibraryItem { name: "Site densities".into(), note: note.into(), revision: 0, saved: String::new(), body: LibraryBody::ParameterTable { table: ParameterTable::default() } };
+        let item = |note: &str| LibraryItem { name: "Site densities".into(), note: note.into(), revision: 0, saved: String::new(), shipped: false, body: LibraryBody::ParameterTable { table: ParameterTable::default() } };
         assert_eq!(lib.add(item("first")), 1);
         assert_eq!(lib.add(item("second")), 2);
         write_library(&path, &lib).unwrap();

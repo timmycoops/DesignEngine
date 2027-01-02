@@ -14,7 +14,8 @@ use super::template::{Ask, FieldChoice, FieldMatch, Newer, TEMPLATES, TemplateAd
 use crate::{Command, CommandError, CommandSpec, Field, FieldType, Inputs, Outcome};
 
 /// A library file read and written, for Python and the shell, which reach the engine through this crate.
-pub use zd_io::{read_library, write_library};
+pub use super::app_library::read_library;
+pub use zd_io::write_library;
 
 fn table_of<'a>(inputs: &'a Inputs<'_>, id: ObjectId) -> Result<(&'a Object, &'a Table), CommandError> {
     let object = inputs.object(id)?;
@@ -332,7 +333,7 @@ impl Command for LibraryAdd {
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let (object, table) = table_of(inputs, p.table)?;
         let project = inputs.project();
-        let library = zd_io::read_library(&p.library).map_err(|e| CommandError::Invalid(e.to_string()))?;
+        let library = read_library(&p.library).map_err(|e| CommandError::Invalid(e.to_string()))?;
         let item = library.item(&p.item, p.revision).ok_or_else(|| CommandError::Invalid(format!("the library has no {}", p.item)))?;
         let (mut changes, mut said, mut chosen) = (Vec::new(), Vec::new(), BTreeSet::new());
         let mut next = table.clone();
@@ -550,7 +551,7 @@ impl Command for LibraryUpdate {
 
     fn run(&self, inputs: &Inputs<'_>, p: &Self::Params) -> Result<Outcome, CommandError> {
         let o = inputs.object(p.object)?;
-        let library = zd_io::read_library(&p.library).map_err(|e| CommandError::Invalid(e.to_string()))?;
+        let library = read_library(&p.library).map_err(|e| CommandError::Invalid(e.to_string()))?;
         if let Body::Table(t) = &o.body {
             let (at, from, n) = template_newer(inputs.project(), o, t, p.item.as_deref(), &library)?;
             let (kept, both) = (n.local.len() + n.both.len(), n.both.len());
@@ -665,7 +666,10 @@ pub fn library_save(project: &Project, path: &str, table: ObjectId, object: Opti
         }
     };
     let mut library = zd_io::read_library(path).map_err(|e| e.to_string())?;
-    let r = library.add(LibraryItem { name: name.trim().to_string(), note: note.trim().to_string(), revision: 0, saved: String::new(), body });
+    if let (Some(own), None) = (super::app_library::shipped_name(name), library.item(name.trim(), None)) {
+        return Err(format!("{own} is the app's own template: give yours another name"));
+    }
+    let r = library.add(LibraryItem { name: name.trim().to_string(), note: note.trim().to_string(), revision: 0, saved: String::new(), shipped: false, body });
     zd_io::write_library(path, &library).map_err(|e| e.to_string())?;
     Ok(r)
 }

@@ -3,6 +3,7 @@
 //! from DXF and CSV, objects out to DXF and CSV. Deswik drawings in (decision 0036), Spry projects in (decision 0039),
 //! and closed surfaces an import couldn't make solids fixed by repair (decision 0040).
 
+mod app_library;
 mod attributes;
 mod scripts;
 mod table_script;
@@ -171,6 +172,7 @@ pub use take_again::{SolidTable, TakeBlocksIn, TakeBlocksInParams, TakeInAgain, 
 pub use case_state::{CaseHeadline, CaseState, DataflowState, case_headlines, case_state};
 pub use row_dataflows::{RowAt, RowColumnAt, RowDataflowAtStep, RowFlow, RowStepInfo, RowsRan, row_dataflow_at_step, check_case, row_columns_of, row_flow, row_flows, row_flows_of, run_row_flow, run_row_steps};
 pub use object_script::{ObjectScript, ObjectScriptParams};
+pub use app_library::shipped_items;
 pub use template_structure::{BlockRead, BlockReads};
 pub use template::{FieldChoice, FieldMatch, TEMPLATES, TemplateAdded, TemplateHolds, TemplatePart, template_holds, templates_on};
 pub use recipe::{CopyTable, CopyTableParams, LibraryAdd, LibraryAddParams, LibraryChanges, LibraryUpdate, LibraryUpdateParams, OwnRecipe, OwnRecipeParams, TableComparison, TotalDiff, AddPreview, KeyMap, OwnObject, library_add_preview, library_changes, library_save, map_keys, table_recipe, template_reads, read_library, table_compare, write_library};

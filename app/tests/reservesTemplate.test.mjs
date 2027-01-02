@@ -112,6 +112,8 @@ test('each says how many blocks have it, and only one nothing gives is missing',
   assert.deepEqual(said.map((s) => s.text), ['on every block', 'on every block', 'on every block', 'not found', 'on 4 of 8 blocks', 'read from the seam model', 'not found: no value']);
   assert.deepEqual(said.map((s) => s.missing), [false, false, false, true, false, false, true]);
   assert.deepEqual(readWords(read({ from: null, blocks: 0, default: 'Main' }), 8), { text: 'none: all go in Main', missing: false });
+  // No block measured yet: the run measures them first (decision 0161).
+  assert.deepEqual(readWords(read({ name: 'volume', level: false, from: null, blocks: 0, measured: true }), 8), { text: 'measured as it runs', missing: false });
 });
 
 const site = (over = {}) => ({

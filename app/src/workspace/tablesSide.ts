@@ -63,14 +63,14 @@ export const ownerOf = (o: Listed): string | null => (typeof o.attributes?.owner
 
 /**
  * The library's page (decision 0112; decision 0117, question 1): the project's dataflows and parameter tables no table
- * owns, its scripts, then the library file's items.
+ * owns, its scripts, then the library file's items and the templates that come with the app.
  */
-export function libraryRows(objects: readonly Listed[], library: readonly { name: string; kind: string; revision: number }[] = []): ListRow[] {
+export function libraryRows(objects: readonly Listed[], library: readonly { name: string; kind: string; revision: number; shipped?: boolean }[] = []): ListRow[] {
   const rows: ListRow[] = [];
   const free = objects.filter((o) => (o.kind === 'dataflow' || o.kind === 'parameter_table') && !ownerOf(o));
   for (const o of free) rows.push({ section: 'dataflows', id: o.id, name: o.name, note: o.attributes?.library === 'yes' ? 'in the project' : o.kind === 'dataflow' ? 'dataflow' : 'parameter table' });
   for (const o of objects) if (o.kind === 'script') rows.push({ section: 'dataflows', id: o.id, name: o.name, note: 'script' });
-  for (const i of library) rows.push({ section: 'dataflows', id: `${LIBRARY_PREFIX}${i.name}`, name: i.name, note: `${i.kind} r${i.revision}` });
+  for (const i of library) rows.push({ section: 'dataflows', id: `${LIBRARY_PREFIX}${i.name}`, name: i.name, note: `${i.kind} r${i.revision}${i.shipped ? ', with the app' : ''}` });
   return rows;
 }
 

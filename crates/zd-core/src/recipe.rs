@@ -390,6 +390,9 @@ pub struct LibraryItem {
     pub revision: u32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub saved: String,
+    /// It comes with the app, not from the site's library file (decision 0161).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shipped: bool,
     pub body: LibraryBody,
 }
 

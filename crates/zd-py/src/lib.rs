@@ -221,10 +221,10 @@ impl PySession {
     }
 
     /// A library file's items, the latest revision of each (Recipe and library plan, decision 4): name, kind, revision
-    /// and what it's for.
+    /// and what it's for, and whether it comes with the app (0161).
     fn library_items(&self, py: Python<'_>, library: &str) -> PyResult<Py<PyAny>> {
         let lib = zd_commands::builtin::read_library(library).map_err(|e| ProjectError::new_err(e.to_string()))?;
-        let items: Vec<serde_json::Value> = lib.latest().iter().map(|i| json!({ "name": i.name, "kind": i.kind(), "revision": i.revision, "note": i.note })).collect();
+        let items: Vec<serde_json::Value> = lib.latest().iter().map(|i| json!({ "name": i.name, "kind": i.kind(), "revision": i.revision, "note": i.note, "shipped": i.shipped })).collect();
         to_py(py, &json!(items))
     }
 

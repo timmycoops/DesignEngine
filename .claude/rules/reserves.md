@@ -66,6 +66,11 @@ Decisions: 0065 to 0075 and 0077 (workflows, reserves dataflow, working sections
   old name to a table that hasn't it. It holds the table's structure too (0160, `template_structure.rs`): levels, fields, how its solids are
   interrogated and read. A table with no rows of its own is built from it under the template's names, and a pit's blocks are matched to those
   (`template_reads`, `table.add_input`'s `levels`); anything new that makes up a table's structure goes in it.
+- The app ships templates (0161, `crates/zd-commands/templates/mine_plan.json`, `app_library.rs`): ordinary library items read into every
+  library list and never written to a site's file. Read a library through `zd-commands`' `read_library`, not `zd-io`'s. Make a new revision with
+  `testdata/synthetic/mine_plan_template.py --write`, never by hand, and never change one that has gone out. What a template needs that
+  the tools can't do goes in the tools, for every table.
+- A run measures the solids taken in with no `volume` before its reserves step (0161), and one cut again is measured afresh.
 
 ## Reserves conventions
 

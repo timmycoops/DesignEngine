@@ -10,7 +10,7 @@ import { fileName, setLibraryFile, useLibraryFile } from '@/workspace/libraryFil
 import { openItem, takeNaming } from '@/workspace/tablesSide';
 import { numbered } from './format';
 import { freeName } from './newCase';
-import { LIBRARY_CHANGED, useLibraryItems } from './libraryItems';
+import { LIBRARY_CHANGED, useLibrary, useLibraryItems } from './libraryItems';
 import { useTableRanges } from './RangesView';
 import { UseTemplate } from './ReservesTemplate';
 import { TakeInAgain } from './TakeInAgain';
@@ -383,7 +383,7 @@ function useTemplatesOn(table: string): TemplateAdded[] {
  */
 export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; item?: string; onDone: (s: Said) => void }) {
   const { runRecord } = useWorkspace();
-  const library = useLibraryFile();
+  const library = useLibrary();
   const { items, error } = useLibraryItems();
   const [item, setItem] = useState(fixed ?? '');
   useEffect(() => {
@@ -403,7 +403,7 @@ export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; 
   useEffect(() => {
     let current = true;
     setPreviewError(null);
-    if (library && item)
+    if (item)
       void libraryAddPreview(table, library, item, map, taken)
         .then((p) => current && setPreview(p))
         .catch((e) => current && setPreviewError(String(e)));
@@ -413,7 +413,7 @@ export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; 
   }, [library, item, table, JSON.stringify(map), without.join()]);
   const [busy, setBusy] = useState(false);
   const add = async () => {
-    if (!library || !preview) return;
+    if (!preview) return;
     setBusy(true);
     try {
       const keys = Object.fromEntries([...preview.keys.map((k) => [k.key, k.to]), ...(preview.fields ?? []).map((f) => [f.name, f.to])]);
@@ -426,15 +426,6 @@ export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; 
       setBusy(false);
     }
   };
-  if (!library)
-    return (
-      <div className={FORM} data-slot="add-library-form">
-        <span className="text-muted-foreground">No library file set on this machine.</span>
-        <TextButton tone="primary" onClick={() => void chooseLibraryFile()}>
-          Choose one…
-        </TextButton>
-      </div>
-    );
   return (
     <div className="mx-2 mb-1.5 rounded border border-border p-1.5" data-slot="add-library-form">
       <div className="flex flex-wrap items-center gap-2">
@@ -447,7 +438,6 @@ export function AddFromLibrary({ table, item: fixed, onDone }: { table: string; 
             ))}
           </Select>
         )}
-        {items.length === 0 && !error && <span className="text-muted-foreground">{fileName(library)} holds nothing yet: Save to library puts a table there as a template, or one of its parameter tables.</span>}
         {(error || previewError) && <span className="text-destructive">{error ?? previewError}</span>}
         {preview?.note && <span className="text-muted-foreground">{preview.note}</span>}
       </div>
@@ -748,7 +738,7 @@ export function LibraryItemView({ name }: { name: string }) {
   const [table, setTable] = useState(tables[0]?.id ?? '');
   const [said, setSaid] = useState<Said | null>(null);
   if (!item) return <div className="p-3 text-muted-foreground">{error ?? `${library ? fileName(library) : 'The library'} has no ${name}.`}</div>;
-  const body = item.body as { kind: LibraryItem['body']['kind']; table?: { name?: string }; flow?: { name: string; tables: { name: string }[] }; tables?: { name: string }[]; levels?: string[] };
+  const body = item.body as { kind: LibraryItem['body']['kind']; table?: { name?: string }; flow?: { name: string; tables: { name: string }[] }; tables?: { name: string }[]; levels?: { name: string }[] };
   const holds = [
     body.flow && `the dataflow ${body.flow.name}`,
     ...(body.flow?.tables ?? []).map((t) => `${t.name}`),
@@ -759,13 +749,13 @@ export function LibraryItemView({ name }: { name: string }) {
       <div className="border-b border-border px-3 py-2">
         <div className="font-semibold">
           {item.name} <span className="font-normal text-muted-foreground">
-            {libraryKind(item)}, revision {item.revision}
+            {libraryKind(item)}{item.shipped ? ' that comes with the app' : ''}, revision {item.revision}
             {item.saved ? `, saved ${item.saved}` : ''}
           </span>
         </div>
         {item.note && <div className="mt-0.5">{item.note}</div>}
         {body.kind !== 'recipe' && holds.length > 0 && <div className="mt-0.5 text-muted-foreground">Holds {holds.join(', ')}</div>}
-        {body.levels && body.levels.length > 0 && <div className="mt-0.5 text-muted-foreground">Expects levels {body.levels.join(', ')}</div>}
+        {body.levels && body.levels.length > 0 && <div className="mt-0.5 text-muted-foreground">Expects levels {body.levels.map((l) => l.name).join(', ')}</div>}
       </div>
       <div className="flex items-center gap-2 px-3 pt-2">
         <span className="text-muted-foreground">Add to</span>

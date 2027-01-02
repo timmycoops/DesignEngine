@@ -343,10 +343,11 @@ def a_table_owns_its_recipe_and_the_library_keeps_it(tmp):
     table = s.run("table.import", name="Blocks", csv=csv)["outputs"][0]["id"]
     rates = s.run("parameters.save", name="rates", csv="when seam,rate (t/h)\nU,900\n")["outputs"][0]["id"]
     library = os.path.join(tmp, "site.zdlib")
-    assert s.library_items(library) == []
+    # The app's own template alone, with no file yet (decision 0161).
+    assert [(i["name"], i["shipped"]) for i in s.library_items(library)] == [("Mine plan", True)]
     # A parameter table of the project's saved as a library item, then added to the table, keys kept.
     assert s.library_save(library, table, "Site rates", object=rates, note="dig rates") == 1
-    items = s.library_items(library)
+    items = [i for i in s.library_items(library) if not i["shipped"]]
     assert [(i["name"], i["kind"], i["revision"]) for i in items] == [("Site rates", "parameter table", 1)], items
     assert s.table_compare(table, table) == {"recipe": [], "totals": []}
 
